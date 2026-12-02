@@ -26,6 +26,7 @@ from fastapi.responses import Response, StreamingResponse
 from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
+from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import (
@@ -69,7 +70,11 @@ def create_captain_app(
 
     if orchestrator is None:
         provider = llm if llm is not None else GeminiLLMProvider()
-        orchestrator = CaptainOrchestrator(snapshot_dir=snapshot_dir, llm=provider)
+        orchestrator = CaptainOrchestrator(
+            snapshot_dir=snapshot_dir,
+            llm=provider,
+            sms=sms_sender_from_env(),
+        )
     captain = orchestrator
 
     @asynccontextmanager
