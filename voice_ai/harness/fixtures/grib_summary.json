@@ -1,0 +1,16 @@
+{
+  "source": "embedded:voice_ai.harness.fixtures",
+  "fetched_at": "2026-12-02T06:00:00Z",
+  "naviguide_cycle": "2026-12-02T06:00:00Z",
+  "cycle": "2026-12-02T06:00:00Z",
+  "stale": false,
+  "payload": {
+    "provider": "fixture",
+    "wind": {"speed_kn": 12, "direction_deg": 40, "gusts_kn": 16},
+    "pressure_hpa": 1013,
+    "spoken": {
+      "en": "Wind 12 knots from 40 degrees, gusts 16 knots. Pressure 1013 hPa.",
+      "fr": "Vent 12 nœuds depuis 40 degrés, rafales 16 nœuds. Pression 1013 hPa."
+    }
+  }
+}

@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "berry-mappemonde-voice-ai"
+version = "0.0.0"
+description = "Phone-callable voice agent for the Berry-Mappemonde sailing expedition."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "pydantic",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio",
+    "ruff",
+]
+
+[tool.setuptools]
+packages = [
+    "voice_ai",
+    "voice_ai.actions",
+    "voice_ai.app",
+    "voice_ai.audio_sim",
+    "voice_ai.compliance",
+    "voice_ai.eval",
+    "voice_ai.harness",
+    "voice_ai.load",
+    "voice_ai.narration",
+    "voice_ai.naviguide_ext",
+    "voice_ai.naviguide",
+    "voice_ai.offline_pack",
+    "voice_ai.orchestrator",
+    "voice_ai.persona",
+    "voice_ai.release_check",
+    "voice_ai.resilience",
+    "voice_ai.security",
+    "voice_ai.speech_qa",
+    "voice_ai.tools",
+    "voice_ai.twilio_config",
+    "voice_ai.upstream",
+    "voice_ai.voice",
+    "voice_ai.worker",
+]
+
+[tool.setuptools.package-dir]
+"voice_ai.naviguide" = "vendor/naviguide"
+
+[tool.setuptools.package-data]
+"voice_ai.naviguide" = ["LICENSE-NAVIGUIDE-MIT"]
+"voice_ai.tools" = ["data/*.json"]
+"voice_ai.harness" = ["fixtures/*.json"]
+"voice_ai.offline_pack" = ["knowledge.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [
+    "vendor/naviguide/longitude.py",
+    "vendor/naviguide/ai_transparency.py",
+    "vendor/naviguide/spoken_guard.py",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["voice_ai"]

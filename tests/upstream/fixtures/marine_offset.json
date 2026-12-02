@@ -1,0 +1,23 @@
+{
+  "latitude": 14.625,
+  "longitude": -170.0,
+  "utc_offset_seconds": 3600,
+  "timezone": "CET",
+  "timezone_abbreviation": "CET",
+  "current_units": {
+    "time": "iso8601",
+    "wave_height": "m",
+    "wave_direction": "°",
+    "wave_period": "s",
+    "ocean_current_velocity": "km/h",
+    "ocean_current_direction": "°"
+  },
+  "current": {
+    "time": "2026-12-02T08:00",
+    "wave_height": 1.8,
+    "wave_direction": 370,
+    "wave_period": 9.5,
+    "ocean_current_velocity": 1.4,
+    "ocean_current_direction": 90
+  }
+}
