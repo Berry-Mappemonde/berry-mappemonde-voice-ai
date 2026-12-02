@@ -25,12 +25,18 @@ dev = [
 [tool.setuptools]
 packages = [
     "voice_ai",
+    "voice_ai.actions",
     "voice_ai.app",
-    "voice_ai.worker",
+    "voice_ai.eval",
     "voice_ai.harness",
-    "voice_ai.persona",
+    "voice_ai.narration",
     "voice_ai.naviguide_ext",
     "voice_ai.naviguide",
+    "voice_ai.orchestrator",
+    "voice_ai.persona",
+    "voice_ai.resilience",
+    "voice_ai.tools",
+    "voice_ai.worker",
 ]
 
 [tool.setuptools.package-dir]
@@ -38,6 +44,8 @@ packages = [
 
 [tool.setuptools.package-data]
 "voice_ai.naviguide" = ["LICENSE-NAVIGUIDE-MIT"]
+"voice_ai.tools" = ["data/*.json"]
+"voice_ai.harness" = ["fixtures/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

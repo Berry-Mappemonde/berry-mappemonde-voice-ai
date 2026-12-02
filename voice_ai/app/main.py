@@ -1,8 +1,9 @@
-"""FastAPI entrypoint for the Conversation Relay voice plane.
+"""Library FastAPI app for ``RelaySession`` tests.
 
-Run with ``uvicorn voice_ai.app.main:app --host 0.0.0.0 --port ${PORT:-8000}``.
-``POST /twiml`` checks ``X-Twilio-Signature`` and returns Conversation Relay
-TwiML. ``/ws`` speaks only to sockets that present the per-call token.
+The served Captain is ``voice_ai.orchestrator.app:create_captain_app``.
+``create_app`` stays so the relay library tests can mount ``RelaySession``
+without opening a second unguarded Captain. ``app`` is that served Captain,
+built on first access. ``run`` starts the factory.
 """
 
 from __future__ import annotations
@@ -92,15 +93,28 @@ async def _require_twilio_signature(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
-app = create_app()
+def __getattr__(name: str) -> object:
+    if name == "app":
+        from voice_ai.orchestrator.app import create_captain_app
+
+        application = create_captain_app()
+        globals()["app"] = application
+        return application
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def run() -> None:
-    """Serve on ``0.0.0.0:$PORT``. Access logs are off so the call token is not written."""
+    """Serve the Captain on ``0.0.0.0:$PORT``. Access logs stay off."""
     import uvicorn
 
     port = int(os.environ.get("PORT", "8000"))
-    uvicorn.run("voice_ai.app.main:app", host="0.0.0.0", port=port, access_log=False)
+    uvicorn.run(
+        "voice_ai.orchestrator.app:create_captain_app",
+        factory=True,
+        host="0.0.0.0",
+        port=port,
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":

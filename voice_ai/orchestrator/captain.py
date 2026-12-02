@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,12 +30,19 @@ from voice_ai.actions import (
 )
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
-from voice_ai.app.signatures import install_secret_redaction
+from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
 from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency, guard_spoken_reply
 from voice_ai.orchestrator.films import open_narration_directory
 from voice_ai.orchestrator.health import health_report
-from voice_ai.orchestrator.routing import select_tool, stop_id, wants_handoff
+from voice_ai.orchestrator.routing import (
+    select_tool,
+    stop_id,
+    unavailable_topic,
+    wants_handoff,
+    wants_narration,
+    wants_public_link,
+)
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
 from voice_ai.persona.prompts import normalize_language
 from voice_ai.resilience import (
@@ -55,7 +63,7 @@ logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
 _RECENT_LIMIT = 200
-_DEV_CALLER_SALT = "dev-caller-salt"
+MONEY_HISTORY_PLACEHOLDER = "[redacted money request]"
 _LANGUAGE_ACK = {
     "en": "Captain speaking. I will continue in English.",
     "fr": "Le capitaine à l'appareil. Je continue en français.",
@@ -68,6 +76,19 @@ _BLOCKED = {
     "en": "Captain speaking. I need a moment before I answer another question.",
     "fr": "Le capitaine à l'appareil. J'ai besoin d'un instant avant de répondre.",
 }
+_NARRATION_ACK = {
+    "en": "Captain speaking. I will tell the voyage.",
+    "fr": "Le capitaine à l'appareil. Je raconte le voyage.",
+}
+_UNAVAILABLE_REPLY = {
+    "en": "That is not in the logbook yet.",
+    "fr": "Ce n'est pas encore dans le journal de bord.",
+}
+_NO_SMS = {
+    "en": "I can send the public expedition page when I have a phone number for this call.",
+    "fr": "Je peux envoyer la page publique de l'expédition quand j'ai un numéro pour cet appel.",
+}
+_SALT_WARNING = "VOICE_AI_CALLER_SALT is unset; caller memory will stay in the call only"
 
 
 class _PersonaGate:
@@ -100,6 +121,7 @@ class CaptainTurn:
     fraud_allowed: bool
     fraud_reasons: tuple[str, ...]
     detour: DetourTurn | None
+    start_narration: bool = False
 
 
 @dataclass
@@ -114,6 +136,7 @@ class _Draft:
     sms: SmsDelivery | None = None
     handoff: HandoffTicket | None = None
     filler: str | None = None
+    start_narration: bool = False
 
 
 def _mark(
@@ -162,9 +185,22 @@ class CaptainOrchestrator:
         llm_model: str | None = None,
         memory_ttl_seconds: float = 86_400,
         reconnect_window_seconds: float = 120,
+        bus: EventBus | None = None,
+        owns_llm: bool = True,
+        owns_memory: bool = True,
+        persist_memory: bool | None = None,
+        load_narration: bool = True,
     ) -> None:
         self.language = normalize_language(language)
-        self._caller_salt = _salt(caller_salt)
+        resolved_salt, persist = _resolve_salt(caller_salt)
+        self._caller_salt = resolved_salt
+        self._persist_memory = persist if persist_memory is None else persist_memory
+        self._owns_llm = owns_llm
+        self._owns_memory = owns_memory
+        self._llm_source = llm_source
+        self._llm_model = llm_model
+        self._memory_ttl_seconds = memory_ttl_seconds
+        self._reconnect_window_seconds = reconnect_window_seconds
         self.filler_elapsed_s = filler_elapsed_s
         self.llm_calls = 0
         self.history: list[dict[str, str]] = []
@@ -197,14 +233,14 @@ class CaptainOrchestrator:
                 ttl_seconds=memory_ttl_seconds,
             )
         self.memory = memory
-        self.bus = EventBus()
+        self.bus = bus if bus is not None else EventBus()
         self._recent: list[NarrationEvent] = []
         self.bus.add_listener(self._remember_event)
         self.snapshot_dir = resolve_snapshot_dir(snapshot_dir)
         self._narration_dir: Path | None = None
         self._narration_owner: tempfile.TemporaryDirectory[str] | None = None
         self.narration: LiveNarration | None = None
-        if self.snapshot_dir is not None:
+        if load_narration and self.snapshot_dir is not None:
             self.narration = self._open_narration(self.language)
 
     @property
@@ -225,6 +261,43 @@ class CaptainOrchestrator:
 
     def health(self) -> dict[str, Any]:
         return health_report(self.snapshot_dir)
+
+    def fork_call(self) -> CaptainOrchestrator:
+        """One call. History, language, and the narration cursor are new.
+
+        The tool registry, snapshot directory, model, caller-memory store,
+        reconnect store, SMS sender, and event bus stay shared.
+        """
+
+        return CaptainOrchestrator(
+            snapshot_dir=self.snapshot_dir,
+            llm=self._llm,
+            caller_salt=self._caller_salt,
+            memory=self.memory,
+            sessions=self.sessions,
+            sms=self.sms,
+            handoff=self.handoff,
+            fillers=self.fillers,
+            anti_fraud=self.anti_fraud,
+            registry=self.registry,
+            language="en",
+            filler_elapsed_s=self.filler_elapsed_s,
+            llm_source=self._llm_source,
+            llm_model=self._llm_model,
+            memory_ttl_seconds=self._memory_ttl_seconds,
+            reconnect_window_seconds=self.sessions.window_seconds,
+            bus=self.bus,
+            owns_llm=False,
+            owns_memory=False,
+            persist_memory=self._persist_memory,
+        )
+
+    def stored_user_text(self, text: str) -> str:
+        """Text safe to keep. A money turn is replaced; card-like runs are masked."""
+
+        if is_money_request(text):
+            return MONEY_HISTORY_PLACEHOLDER
+        return mask_card_runs(text)
 
     def switch_language(self, language: str) -> NarrationCursor | None:
         """Keep the narration cursor and speak the other local film."""
@@ -249,8 +322,16 @@ class CaptainOrchestrator:
         caller_id: str,
         call_id: str,
         sms_to: str | None = None,
+        history_override: list[dict[str, str]] | None = None,
+        token_sink: Callable[[str], Awaitable[None]] | None = None,
+        commit: bool = True,
     ) -> CaptainTurn:
-        """Answer one barge-in. A payment request never reaches the model."""
+        """Answer one barge-in. A payment request never reaches the model.
+
+        ``commit`` False leaves history to the caller. ``history_override`` is
+        the history the model sees, without the current user turn.
+        ``token_sink`` receives guarded deltas while the model is streaming.
+        """
 
         if not isinstance(text, str) or not text.strip():
             raise ValueError("utterance must not be empty")
@@ -261,12 +342,20 @@ class CaptainOrchestrator:
             draft = self._blocked()
         elif _language_only(text):
             draft = self._language_ack(text)
+        elif wants_narration(text):
+            draft = self._narration_ack()
         elif select_tool(text) is not None:
             draft = self._answer_with_tool(text)
+        elif unavailable_topic(text):
+            draft = self._unavailable()
+        elif wants_public_link(text):
+            draft = self._public_link(call_id, sms_to)
         else:
-            draft = await self._answer_with_model(text)
-        detour = self._detour(text, draft.text)
-        self._remember(caller_id, text, draft.text)
+            history = self.history if history_override is None else history_override
+            draft = await self._answer_with_model(text, history=history, token_sink=token_sink)
+        detour = self._detour(self.stored_user_text(text), draft.text)
+        if commit:
+            self._remember(caller_id, text, draft.text)
         return self._finish(draft, decision, detour)
 
     def checkpoint(self, session_id: str) -> SessionSnapshot:
@@ -280,17 +369,12 @@ class CaptainOrchestrator:
             cursor=cursor,
         )
 
-    async def reconnect(
-        self,
-        session_id: str,
-        *,
-        max_sentences: int | None = 1,
-    ) -> tuple[SpokenLine, ...]:
-        """Reload the film and speak again from the saved sentence."""
+    async def restore_session(self, session_id: str) -> bool:
+        """Load a reconnect checkpoint into this call. Does not speak it."""
 
         snapshot = self.sessions.restore(session_id)
         if snapshot is None or self.snapshot_dir is None:
-            return ()
+            return False
         short = normalize_language(snapshot.language)
         self.language = short
         self._persona = Captain(self._gate, language=short)
@@ -299,27 +383,41 @@ class CaptainOrchestrator:
         ]
         self.narration = self._open_narration(short)
         await self._align(snapshot.cursor)
+        return True
+
+    async def reconnect(
+        self,
+        session_id: str,
+        *,
+        max_sentences: int | None = 1,
+    ) -> tuple[SpokenLine, ...]:
+        """Reload the film and speak again from the saved sentence."""
+
+        if not await self.restore_session(session_id):
+            return ()
         return await self._play(max_sentences=max_sentences)
 
     def close(self) -> None:
-        """Release memory files and the process-local film copy."""
+        """Release this call's film copy. Shared stores stay open."""
 
         if self._closed:
             return
         self._closed = True
-        closer = getattr(self.memory, "close", None)
-        if callable(closer):
-            closer()
-        if self._memory_owner is not None:
-            self._memory_owner.cleanup()
-            self._memory_owner = None
+        self.bus.remove_listener(self._remember_event)
+        if self._owns_memory:
+            closer = getattr(self.memory, "close", None)
+            if callable(closer):
+                closer()
+            if self._memory_owner is not None:
+                self._memory_owner.cleanup()
+                self._memory_owner = None
         if self._narration_owner is not None:
             self._narration_owner.cleanup()
             self._narration_owner = None
 
     async def aclose(self) -> None:
         self.close()
-        if self._llm_closed:
+        if not self._owns_llm or self._llm_closed:
             return
         self._llm_closed = True
         closer = getattr(self._llm, "aclose", None)
@@ -372,6 +470,53 @@ class CaptainOrchestrator:
             model_transparency=transparency,
         )
 
+    def _narration_ack(self) -> _Draft:
+        spoken = _NARRATION_ACK[self.language]
+        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        transparency = _mark(guard.text, source="narration", model=None, engine="narration")
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+            start_narration=True,
+        )
+
+    def _unavailable(self) -> _Draft:
+        spoken = _UNAVAILABLE_REPLY[self.language]
+        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        transparency = _mark(guard.text, source="logbook", model=None, engine="logbook")
+        logger.info("caller asked for data that is not in the logbook")
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+        )
+
+    def _public_link(self, call_id: str, sms_to: str | None) -> _Draft:
+        delivery = None
+        if sms_to:
+            try:
+                delivery = self.sms.send_link(
+                    call_id=call_id,
+                    to=sms_to,
+                    url=allowlisted_url("project", self.language),
+                    language=self.language,
+                )
+            except (SmsLinkError, ValueError):
+                logger.info("sms link was not recorded")
+        spoken = _SMS_NOTE[self.language] if delivery is not None else _NO_SMS[self.language]
+        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        transparency = _mark(guard.text, source="sms-link", model=None, engine="sms")
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+            sms=delivery,
+        )
+
     def _language_ack(self, text: str) -> _Draft:
         requested = language_intent(text)
         if requested is not None:
@@ -408,18 +553,29 @@ class CaptainOrchestrator:
             filler=filler,
         )
 
-    async def _answer_with_model(self, text: str) -> _Draft:
+    async def _answer_with_model(
+        self,
+        text: str,
+        *,
+        history: list[dict[str, str]],
+        token_sink: Callable[[str], Awaitable[None]] | None = None,
+    ) -> _Draft:
         started = time.perf_counter()
         self.llm_calls += 1
-        raw = await self._stream(text)
-        filler = self.fillers.line_for_latency(
-            language=self.language,
-            elapsed_s=self._elapsed(started),
-        )
+        raw, spoken_live = await self._stream(text, history=history, token_sink=token_sink)
         source, model = self._model_labels()
         model_transparency = _mark(raw, source=source, model=model, engine=source)
         guard = guard_spoken_reply(raw, {}, lang=self.language)
-        if guard.used_fallback:
+        if token_sink is not None and spoken_live:
+            spoken = spoken_live
+            filler = None
+        else:
+            filler = self.fillers.line_for_latency(
+                language=self.language,
+                elapsed_s=self._elapsed(started),
+            )
+            spoken = _with_filler(filler, guard.text)
+        if guard.used_fallback and not spoken_live:
             transparency = _mark(
                 guard.text,
                 source="spoken-guard",
@@ -427,9 +583,9 @@ class CaptainOrchestrator:
                 engine="spoken-guard",
             )
         else:
-            transparency = _mark(guard.text, source=source, model=model, engine=source)
+            transparency = _mark(spoken, source=source, model=model, engine=source)
         return _Draft(
-            text=_with_filler(filler, guard.text),
+            text=spoken,
             llm_invoked=True,
             guard=guard,
             transparency=transparency,
@@ -437,26 +593,47 @@ class CaptainOrchestrator:
             filler=filler,
         )
 
-    async def _stream(self, text: str) -> str:
+    async def _stream(
+        self,
+        text: str,
+        *,
+        history: list[dict[str, str]],
+        token_sink: Callable[[str], Awaitable[None]] | None = None,
+    ) -> tuple[str, str]:
         parts: list[str] = []
+        sent = ""
         stream = self.fallback.stream(
             system=system_prompt(self.language),
             user=text,
-            history=self.history,
+            history=history,
             language=self.bcp47,
         )
         try:
             async for token in stream:
-                if isinstance(token, str) and token:
-                    parts.append(token)
+                if not isinstance(token, str) or token == "":
+                    continue
+                parts.append(token)
+                if token_sink is None:
+                    continue
+                raw_so_far = "".join(parts)
+                guarded_now = guard_spoken_reply(raw_so_far, {}, lang=self.language).text
+                # A kept reply may lose only trailing whitespace. Speak the
+                # provider token so a space between tokens is not dropped.
+                if guarded_now == raw_so_far or guarded_now == raw_so_far.strip():
+                    await token_sink(token)
+                    sent = raw_so_far
+                elif guarded_now.startswith(sent) and len(guarded_now) > len(sent):
+                    await token_sink(guarded_now[len(sent) :])
+                    sent = guarded_now
         finally:
             aclose = getattr(stream, "aclose", None)
             if aclose is not None:
                 await aclose()
         raw = "".join(parts).strip()
         if raw:
-            return raw
-        return canned_captain_reply(self.bcp47)
+            return raw, sent
+        canned = canned_captain_reply(self.bcp47)
+        return canned, sent
 
     def _model_labels(self) -> tuple[str, str | None]:
         report: Mapping[str, object] = self.fallback.ai_transparency
@@ -543,8 +720,17 @@ class CaptainOrchestrator:
             return None
 
     def _remember(self, caller_id: str, user: str, assistant: str) -> None:
-        self.history.append({"role": "user", "content": user})
-        self.history.append({"role": "assistant", "content": assistant})
+        stored_user = self.stored_user_text(user)
+        stored_assistant = mask_card_runs(assistant)
+        self.history.append({"role": "user", "content": stored_user})
+        self.history.append({"role": "assistant", "content": stored_assistant})
+        self.persist_caller(caller_id, stored_assistant)
+
+    def persist_caller(self, caller_id: str, summary: str) -> None:
+        """Write caller memory when a salt is configured and the film has a cursor."""
+
+        if not self._persist_memory:
+            return
         film = self._film_position()
         if film is None:
             return
@@ -552,7 +738,7 @@ class CaptainOrchestrator:
             hash_caller_id(caller_id, salt=self._caller_salt),
             language=self.bcp47,
             film=film,
-            summary=assistant,
+            summary=mask_card_runs(summary),
         )
 
     def _finish(self, draft: _Draft, decision: FraudDecision, detour: DetourTurn | None) -> CaptainTurn:
@@ -580,6 +766,7 @@ class CaptainOrchestrator:
             fraud_allowed=decision.allowed,
             fraud_reasons=decision.reasons,
             detour=detour,
+            start_narration=draft.start_narration,
         )
 
     def _elapsed(self, started: float) -> float:
@@ -628,13 +815,16 @@ class CaptainOrchestrator:
             raise RuntimeError("narration cursor was not restored")
 
 
-def _salt(caller_salt: str | None) -> str:
+def _resolve_salt(caller_salt: str | None) -> tuple[str, bool]:
+    """Return ``(salt, persist)``. A missing salt is ephemeral and is not logged."""
+
     if isinstance(caller_salt, str) and len(caller_salt) >= 8:
-        return caller_salt
-    configured = os.environ.get("CALLER_HASH_SALT", "").strip()
+        return caller_salt, True
+    configured = os.environ.get("VOICE_AI_CALLER_SALT", "").strip()
     if len(configured) >= 8:
-        return configured
-    return _DEV_CALLER_SALT
+        return configured, True
+    logger.warning(_SALT_WARNING)
+    return secrets.token_hex(16), False
 
 
 def _language_only(text: str) -> bool:

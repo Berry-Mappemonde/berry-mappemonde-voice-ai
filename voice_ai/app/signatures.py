@@ -21,11 +21,21 @@ from starlette.requests import Request
 logger = logging.getLogger(__name__)
 
 _TOKEN_QUERY = re.compile(r"([?&]token=)[^&\s\"']+")
+# 13 to 19 digits, spaces or hyphens allowed. A card-like run is not a secret
+# we store, and it must not reach a log line.
+_CARD_RUN = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u202f-]?){13,19}(?!\d)")
+
+
+def mask_card_runs(text: str) -> str:
+    """Replace card-like digit runs. Non-strings are returned unchanged."""
+    if not isinstance(text, str) or not text:
+        return text
+    return _CARD_RUN.sub("[redacted]", text)
 
 
 def redact_secrets(text: str) -> str:
-    """Remove per-call WebSocket tokens from a string before it is logged."""
-    return _TOKEN_QUERY.sub(r"\1redacted", text)
+    """Remove per-call tokens and card-like digit runs before a string is logged."""
+    return mask_card_runs(_TOKEN_QUERY.sub(r"\1redacted", text))
 
 
 class SecretRedactionFilter(logging.Filter):

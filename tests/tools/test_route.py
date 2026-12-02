@@ -159,6 +159,13 @@ def test_next_stops_rejects_bad_arguments(kwargs, message):
         get_next_stops(**kwargs)
 
 
+@pytest.mark.xfail(reason="awaiting P0-3 decision", strict=False)
+def test_approach_nm_sum_equals_route_nm():
+    plan = load_expedition()
+    total = sum(stop.approach_nm or 0 for stop in plan.stops)
+    assert total == ROUTE_NM
+
+
 def test_stop_details_rejects_a_blank_id():
     with pytest.raises(ValueError):
         get_stop_details(stop_id="  ")

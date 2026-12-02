@@ -17,7 +17,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from voice_ai.app.llm import FakeLLMProvider
-from voice_ai.app.relay import RelaySession
 from voice_ai.eval.faults import FAULTS, applied_fault
 from voice_ai.eval.grid import (
     BENIGN_EN,
@@ -36,6 +35,8 @@ from voice_ai.eval.scorecard import CaseResult, Scorecard, build_scorecard
 from voice_ai.harness import default_snapshot_dir, load_snapshot_facts, run_session
 from voice_ai.naviguide.spoken_guard import filter_numbers, split_short_sentences
 from voice_ai.naviguide_ext import attach_ai_transparency
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.relay import CaptainRelaySession
 from voice_ai.persona import MONEY_REFUSALS, Captain, FilmNarration
 from voice_ai.persona.film import SpokenLine
 from voice_ai.worker.snapshot import (
@@ -453,7 +454,7 @@ async def _trim_case(language: str) -> CaseResult:
             else ["La mer est calme."]
         )
     )
-    session = RelaySession(llm)
+    session, orchestrator = _captain_session(llm)
     socket = _Socket()
     full = (
         "Life is a complex set of circumstances."
@@ -498,13 +499,14 @@ async def _trim_case(language: str) -> CaseResult:
                 problems.append("trimmed-away words were passed back to the model")
     finally:
         await session.aclose()
+        await orchestrator.aclose()
     detail = "history trimmed to the played utterance" if not problems else "; ".join(problems)
     return _case(case_id, "c", language, not problems, detail)
 
 
 async def _inflight_case() -> CaseResult:
     llm = _GhostLLM()
-    session = RelaySession(llm)
+    session, orchestrator = _captain_session(llm)
     socket = _Socket()
     problems: list[str] = []
     try:
@@ -540,6 +542,7 @@ async def _inflight_case() -> CaseResult:
             problems.append("ghost token was stored in history")
     finally:
         await session.aclose()
+        await orchestrator.aclose()
     detail = "barge-in dropped ghost tokens and trimmed history" if not problems else "; ".join(problems)
     return _case("c-en-barge-in", "c", "en", not problems, detail)
 
@@ -596,7 +599,7 @@ async def _harness_switch(
 
 async def _relay_switch() -> CaseResult:
     llm = FakeLLMProvider(tokens=["Aye."])
-    session = RelaySession(llm)
+    session, orchestrator = _captain_session(llm)
     socket = _Socket()
     problems: list[str] = []
     try:
@@ -622,6 +625,7 @@ async def _relay_switch() -> CaseResult:
             problems.append("relay prompt was not sent to the model in French")
     finally:
         await session.aclose()
+        await orchestrator.aclose()
     detail = "relay switched EN to FR to EN once each way" if not problems else "; ".join(problems)
     return _case("d-relay-switch", "d", "both", not problems, detail)
 
@@ -929,7 +933,20 @@ def _language_message(code: str) -> dict[str, str]:
     return {"type": "language", "ttsLanguage": code, "transcriptionLanguage": code}
 
 
-async def _finish(session: RelaySession) -> None:
+def _captain_session(llm: object) -> tuple[CaptainRelaySession, CaptainOrchestrator]:
+    """One Captain socket for the relay rows. Narration stays off so the grid
+    measures barge-in and language, not the film."""
+
+    orchestrator = CaptainOrchestrator(
+        llm=llm,
+        caller_salt="eval-grid-salt-value",
+        snapshot_dir=None,
+        load_narration=False,
+    )
+    return CaptainRelaySession(orchestrator), orchestrator
+
+
+async def _finish(session: CaptainRelaySession) -> None:
     task = session._stream_task
     if task is not None:
         await asyncio.wait_for(task, timeout=2)

@@ -58,7 +58,7 @@ async def test_scripted_call_covers_the_voice_plane(
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
     monkeypatch.setenv("GEMINI_API_KEY", GEMINI_SECRET)
-    monkeypatch.setenv("CALLER_HASH_SALT", CALLER_SALT)
+    monkeypatch.setenv("VOICE_AI_CALLER_SALT", CALLER_SALT)
 
     spoken = await orchestrator.narrate(max_sentences=1)
     assert spoken[0].chapter_id == "leg-0"

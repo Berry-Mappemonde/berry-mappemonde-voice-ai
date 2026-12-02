@@ -17,12 +17,12 @@ No credential belongs in git. `.env.example` and `render.yaml` hold placeholders
 The image command is:
 
 ```text
-uvicorn voice_ai.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
+uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
 ```
 
-Access logs stay off so the per-call WebSocket token is not written.
+That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off so the per-call WebSocket token is not written.
 
-**Do not attach a phone number to this revision.** `GET /healthz` is the blueprint health path, and Render treats any status outside `2xx`/`3xx` as a failed check (five-second budget). The FastAPI app on the VA-5 parent does not implement `GET /healthz`, so a deploy of that app fails the check and never goes live. Add the route in a later app change, confirm `200`, then walk Q1, Q2, and Q3 below.
+**Do not attach a phone number until Q1, Q2, and Q3 pass.** `GET /healthz` on `create_captain_app` returns `200`. The body reports snapshot freshness and `"secrets": []`. `status` is `ok` when a snapshot directory is configured and `degraded` when it is not. Render treats any status outside `2xx`/`3xx` as a failed check (five-second budget). Confirm `200` on the commit you are about to serve, then walk the gates below.
 
 Routes that do exist today:
 
@@ -30,7 +30,7 @@ Routes that do exist today:
 - `GET` is not accepted on `/twiml`.
 - `/ws` accepts only a socket whose `token` query was issued by that same process in the last 120 seconds. The token store is in memory, so the web service must stay at one instance.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `KILL_SWITCH`, `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_CALLER_SALT`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are reserved the same way: present in the contract, not read by this process.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read. When it is set, caller memory is stored under a salted hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `KILL_SWITCH`, `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
@@ -66,7 +66,7 @@ Set these in the dashboard when Render prompts. Do not put them in git.
 | `ELEVENLABS_VOICE_ID` | ElevenLabs **voice id**, not the display name. Empty uses the provider default |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
-| `VOICE_AI_CALLER_SALT` | Long random string. Reserved so week 6 can hash caller numbers. Unused today |
+| `VOICE_AI_CALLER_SALT` | Long random string. The process hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_HANDOFF_NUMBER` | Crew number in E.164. Reserved for handoff. This image does not dial it |
 | `DAILY_CALL_MINUTES_CAP` | Integer minutes. Reserved. Not enforced by this process |
 
@@ -154,9 +154,9 @@ This repository speaks raw Conversation Relay: the app returns `<Connect><Conver
 
 Walk this before the number is public, and again before any SMS, handoff, or caller memory ships.
 
-- [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. It is not in git. No log line and no snapshot file contains a raw caller number. This revision does not hash anything yet; the salt has to exist before week 6 stores an identity.
+- [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
 - [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
-- [ ] `VOICE_AI_HANDOFF_NUMBER` is the crew number, in E.164, you would dial later. This TwiML has no `<Dial>`. Do not tell a caller they are being transferred.
+- [ ] `VOICE_AI_HANDOFF_NUMBER` is the crew number, in E.164, kept for a later human callback. This TwiML has no `<Dial>`. A handoff is a ticket recorded by the Captain, not a live transfer. Do not tell a caller they are being transferred.
 - [ ] `KILL_SWITCH` is the string `false`. The process does not read it yet. The operational stop today is: unassign the phone number from the TwiML App, or clear the Voice URL. Do that before debugging a bad deploy.
 - [ ] The worker has completed one cycle with boat coordinates set, and `/var/snapshots` contains the four snapshot files.
 - [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.

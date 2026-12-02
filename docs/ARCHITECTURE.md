@@ -6,9 +6,7 @@ The stack decision this map assumes is the raw Conversation Relay spike in
 ([PR #3](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/3),
 branch `docs/va-7-tac-vs-cr`). That file is not copied into this pull request.
 
-This branch is `feat/va-5-text-harness` at `4cebfd9` plus these three documents.
-Mission 2 packages were read from their branches and are not merged here.
-Each row below names the branch a reviewer can `git show` without merging.
+The served process is one Captain: `uvicorn voice_ai.orchestrator.app:create_captain_app --factory`. Each `/ws` gets its own `CaptainOrchestrator` (history, language, narration cursor, reconnect checkpoint). The tool registry, snapshot reader, model, caller-memory store, and reconnect store are shared. `RelaySession` remains a library used by the VA-4 tests. It is not a second served Captain.
 
 ## Runtime independence
 
@@ -45,8 +43,8 @@ flowchart TB
   caller[Caller]
   browser[Browser map and film player]
   twilio[Twilio Conversation Relay]
-  app["voice_ai.app<br/>POST /twiml and WebSocket /ws"]
-  loop["Call loop<br/>RelaySession and TextSession today<br/>voice_ai.orchestrator in W7"]
+  app["create_captain_app<br/>POST /twiml and WebSocket /ws"]
+  loop["CaptainOrchestrator<br/>one instance per call"]
   persona[voice_ai.persona]
   narration[voice_ai.narration]
   tools[voice_ai.tools]
@@ -87,12 +85,12 @@ flowchart TB
   loop -. zero HTTP .-> blocked
 ```
 
-One caller turn, once W7 has composed the packages. Today the same steps are split between `RelaySession` (transport) and `TextSession` (guards, snapshots, language):
+One caller turn on `CaptainRelaySession`. The socket keeps reading while a reply or the film is generating. A generation counter is checked before every `send_json`. `TextSession` remains the text harness used by part of the eval grid:
 
 ```mermaid
 sequenceDiagram
   participant Caller
-  participant Relay as voice_ai.app.relay
+  participant Relay as CaptainRelaySession
   participant Orch as Call loop
   participant Mem as resilience
   participant Nar as narration
@@ -118,13 +116,13 @@ sequenceDiagram
   end
 ```
 
-`dtmf` frames stop in `RelaySession`: the handler logs the event and returns. Digits are not appended to history and are not passed to a model or a payment API.
+`dtmf` frames stop in `CaptainRelaySession`: the handler logs the event and returns. Digits are not appended to history and are not passed to a model or a payment API. Handoff is a ticket from `MockHandoffManager`. The TwiML has no `<Dial>`.
 
 ## Module map
 
 | Package | Path | Responsibility | Branch | Tests |
 |---|---|---|---|---|
-| `app` | `voice_ai/app/` | FastAPI Conversation Relay orchestrator entry. `create_app` serves `POST /twiml` (Twilio signature) and WebSocket `/ws` (per-call token). `run` binds `0.0.0.0:$PORT`. `RelaySession` streams tokens, trims history on `interrupt` to `utteranceUntilInterrupt`, switches `en-US` / `fr-FR` with a `language` message, and drops `dtmf`. | `feat/va-5-text-harness` `4cebfd9`, [PR #9](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/9). Relay starter is [PR #4](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/4). Barge-in and language are [PR #8](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/8). | `tests/app/test_relay.py`, `tests/app/test_twiml.py`, `tests/app/test_signatures.py`, `tests/app/test_barge_in_language.py`, `tests/app/test_llm.py` |
+| `app` | `voice_ai/app/` | Library Conversation Relay pieces: TwiML, Twilio signatures, `RelaySession`, and `CallTokenStore`. `create_app` is the test app for that library. The served process does not use `voice_ai.app.main:app`. | `feat/va-5-text-harness` `4cebfd9`, [PR #9](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/9). Relay starter is [PR #4](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/4). Barge-in and language are [PR #8](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/8). | `tests/app/test_relay.py`, `tests/app/test_twiml.py`, `tests/app/test_signatures.py`, `tests/app/test_barge_in_language.py`, `tests/app/test_llm.py` |
 | `worker` | `voice_ai/worker/` | Off-call snapshot writer and `read_snapshot` / `read_snapshots`. Film from `film_data.py`. Weather from the two Open-Meteo GETs, gated by `assert_public_upstream`. One run per GFS cycle (`gfs_cycle_id`). | `4cebfd9`, also [PR #6](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/6) | `tests/worker/test_snapshot.py` |
 | `persona` | `voice_ai/persona/` | Captain prompts, `FilmNarration` cursor `(chapter_id, sentence_index)`, and the money gate `refuse_money` / `Captain.reply`. | `4cebfd9`, persona [PR #5](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/5) | `tests/persona/test_prompts.py`, `tests/persona/test_film.py`, `tests/persona/test_guard.py` |
 | `naviguide_ext` | `voice_ai/naviguide_ext/` | `guard_spoken_reply` over vendored `filter_numbers`, and `attach_ai_transparency` (Gemini plus the vendored sources). Vendored modules stay in `vendor/naviguide/`, imported as `voice_ai.naviguide`. | `4cebfd9`, [PR #7](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/7) | `tests/naviguide_ext/test_guard.py`, `tests/naviguide_ext/test_transparency.py`, `tests/naviguide_ext/test_exports.py`, `tests/test_spoken_guard.py`, `tests/naviguide/test_ai_transparency.py` |
@@ -134,13 +132,13 @@ sequenceDiagram
 | `actions` | `voice_ai/actions/` | `MockSmsSender` for allowlisted `https://www.berrymappemonde.org` pages only. `MockHandoffManager` tickets for the crew. `FillerLineProvider` when latency exceeds the threshold. No live SMS, no SIP transfer, no payment fields. | `feat/va-10-sms-handoff-fillers` `8616aa8`, [PR #10](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/10) | `tests/actions/test_sms_link.py`, `tests/actions/test_handoff.py`, `tests/actions/test_fillers.py` |
 | `resilience` | `voice_ai/resilience/` | Salted SHA-256 caller memory (`JsonMemoryStore`, `SqliteMemoryStore`), `SessionReconnectManager`, `FallbackLLMProvider`, `AntiFraudGuard` circuit breaker. | `feat/va-11-resilience-memory` `a1d0653`, [PR #11](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/11) | `tests/resilience/test_memory.py`, `tests/resilience/test_reconnect.py`, `tests/resilience/test_fallback.py`, `tests/resilience/test_antifraud.py`, `tests/resilience/test_boundaries.py` |
 | `eval` | `voice_ai/eval/` | W6 grid. `python -m voice_ai.eval` runs the fake LLM, prints a Markdown table and a JSON scorecard, and exits non-zero on a failed row. `NetGuard` counts socket attempts. Critical rows: invented numbers, money, submitted domains. | `feat/va-12-eval-harness` `d61cddf`, [PR #12](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/12). Rubric write-up on that branch: `docs/VA-12-EVAL-GRID.md`. | `tests/eval/test_eval.py` |
-| `orchestrator` | `voice_ai/app` today. Planned package `voice_ai/orchestrator` for W7. | The package docstring of `voice_ai/app` calls that process the Conversation Relay orchestrator. There is no `voice_ai/orchestrator/` directory on `4cebfd9` or on the Mission 2 branches above. W7 adds that package as the single call loop. It calls the symbols that already exist. It does not add an HTTP client for the submitted sites. | W7, after Mission 1 and Mission 2 merge | The composed loop is what `voice_ai.eval.runner.run_evaluation` already scores in pieces. W7 adds a test module `tests/orchestrator/` that runs one scripted turn through the new package. |
+| `orchestrator` | `voice_ai/orchestrator/` | The served Captain. `create_captain_app` exposes `GET /healthz`, `POST /twiml`, and WebSocket `/ws`. `handle_captain_relay` builds one `CaptainOrchestrator` per socket. Money is refused before the model. Every spoken reply passes `guard_spoken_reply`. The model system prompt is `voice_ai.persona.prompts.system_prompt`. `VOICE_AI_CALLER_SALT` hashes caller memory; a missing salt keeps memory in the call. | This branch | `tests/orchestrator/test_relay.py`, `tests/orchestrator/test_scripted_call.py`, `tests/orchestrator/test_routing.py`, `tests/eval/test_eval.py` |
 
-`pyproject.toml` on `4cebfd9` installs `voice_ai`, `voice_ai.app`, `voice_ai.worker`, `voice_ai.harness`, `voice_ai.persona`, `voice_ai.naviguide_ext`, and `voice_ai.naviguide` (mapped to `vendor/naviguide`). W7 adds the Mission 2 packages, and `voice_ai.orchestrator`, to `[tool.setuptools] packages` when those branches merge. This document does not change that file.
+`pyproject.toml` installs the voice-plane packages, including `voice_ai.orchestrator`, `voice_ai.tools`, and the vendored `voice_ai.naviguide` map. `voice_ai/tools/data/expedition.json` is package data so the image can read the route without a network call.
 
 ## What each plane owns
 
-**Voice plane (a live call).** `POST /twiml` checks `X-Twilio-Signature` in `voice_ai/app/signatures.py` and returns `<Connect><ConversationRelay>` from `voice_ai/app/twiml.py`. `/ws` accepts the socket only with the per-call token from `CallTokenStore`. Spoken text that reaches the caller has passed `guard_spoken_reply`. Model turns carry `ai_generated`, `ai_source`, and `ai_model` from `attach_ai_transparency`. Money turns are answered by `refuse_money` in `TextSession.handle` and in `Captain.reply` before `LLMProvider` is called. The live `RelaySession` on `4cebfd9` does not yet call `refuse_money`; W7 puts that call in `voice_ai.orchestrator` on every final prompt. DTMF is already dropped in `RelaySession`.
+**Voice plane (a live call).** `POST /twiml` checks `X-Twilio-Signature` in `voice_ai/app/signatures.py` and returns `<Connect><ConversationRelay applicationReconnect="true">` from `voice_ai/app/twiml.py`. There is no `<Dial>`. `/ws` accepts the socket only with the per-call token from `CallTokenStore`, then `fork_call()` so two calls do not share history or language. Spoken text that reaches the caller has passed `guard_spoken_reply`. Money turns are answered by `refuse_money` before `LLMProvider` is called, and those text frames include `interruptible: false`. A reconnect `setup` (`connectionType` `reconnect`) restores that call's checkpoint. DTMF is logged and discarded. Caller memory uses `VOICE_AI_CALLER_SALT`. When that variable is unset, the call keeps its history in memory and does not write the caller store. A money turn is stored as `[redacted money request]`, and card-like digit runs are masked in logs.
 
 **Snapshot plane (off the call).** `python -m voice_ai.worker` runs `run_snapshot` once per 6-hour GFS cycle. Missing boat position still writes the film files and writes an error envelope for sea and wind, with no HTTP (`tests/worker/test_snapshot.py::test_missing_position_writes_films_without_http`). A failed fetch keeps the previous payload and marks it stale.
 
@@ -150,10 +148,10 @@ sequenceDiagram
 
 [docs/VA-7-TAC-vs-CR.md](VA-7-TAC-vs-CR.md) recommends raw Conversation Relay: `<Connect><ConversationRelay>` plus this FastAPI WebSocket. The reasons that bind the module map:
 
-- Narration needs `text` frames (`last`, `lang`, `interruptible`), the `interrupt` event's `utteranceUntilInterrupt`, and a mid-call `language` message. `voice_ai/app/relay.py` and `voice_ai/app/language.py` implement those frames. `language_message` sends `ttsLanguage` and `transcriptionLanguage` together.
+- Narration needs `text` frames (`last`, and `interruptible` on a money refusal), the `interrupt` event's `utteranceUntilInterrupt`, and a mid-call `language` message. `CaptainRelaySession` sends those frames. `voice_ai/app/language.py` builds the language message: `ttsLanguage` and `transcriptionLanguage` together. `RelaySession` in `voice_ai/app/relay.py` stays the library used by the VA-4 tests.
 - `filter_numbers` drops whole sentences, so the loop yields `split_short_sentences` output after the guard, not raw tokens. `voice_ai/persona/film.py` splits chapter text once with `split_short_sentences`.
 - The live chapter cursor is app state (`NarrationCursor`, saved by `voice_ai.resilience.memory` under a caller hash). Twilio Conversation Memory stays off the hot path, as the spike recommends.
-- The no-money sentence is sent with `interruptible: false` so the refusal is heard in full. That flag is a raw Conversation Relay frame. W7 sets it on `MONEY_REFUSAL_EN` and `MONEY_REFUSAL_FR`.
+- The no-money sentence is sent with `interruptible: false` so the refusal is heard in full. `CaptainRelaySession` sets that field on the money-refusal text frames only.
 
 The spike's fallback (pinned Agent Connect, voice only, `memory_mode=never`) is a W2 choice if NAMER office hours require the SDK. It is not a W7 migration. The spike says not to change transport after the 17 January 2027 feature freeze.
 
@@ -163,9 +161,9 @@ W7 adds `voice_ai/orchestrator` and calls, in this order, on every final caller 
 
 1. `hash_caller_id` from `voice_ai.resilience.caller_hash`, then `AntiFraudGuard.inspect`. An open circuit or a block returns a fixed line and does not call the model.
 2. `refuse_money` from `voice_ai.persona.guard`. A refusal is logged with `attach_ai_transparency` and `ai_generated=False`, then spoken with `interruptible: false`.
-3. Language. `language_intent` / `prompt_language` in `voice_ai.app.language`, then `LiveNarration.switch_language` and `RelaySession.switch_language`.
+3. Language. `language_intent` / `prompt_language` in `voice_ai.app.language`, then `LiveNarration.switch_language` and `CaptainRelaySession.switch_language`. A real change emits one `language` frame.
 4. If narration is playing and the turn is a question, `LiveNarration.pause` and `detour`. The answer comes from `captain_registry` (`voice_ai.tools`), which reads local snapshots only.
-5. Otherwise `FallbackLLMProvider.stream` (`voice_ai.resilience.fallback`), then `guard_spoken_reply` with the snapshot facts, then `attach_ai_transparency`.
+5. Otherwise `FallbackLLMProvider.stream` (`voice_ai.resilience.fallback`) with `voice_ai.persona.prompts.system_prompt`, then `guard_spoken_reply`. A tool answer is guarded with the tool's facts. A model answer is guarded with an empty fact set, so a figure the model invents is dropped.
 6. `LiveNarration.resume`, and the map bus emits `chapter_resumed`.
 7. An SMS or a crew ticket is `MockSmsSender` / `MockHandoffManager` until production credentials are configured outside the repo. The URL has to be in `ALLOWLISTED_URLS`.
 
@@ -179,7 +177,7 @@ pytest -q
 ruff check .
 python -m voice_ai.harness          # text Captain, fake LLM, local fixtures
 python -m voice_ai.worker           # one snapshot cycle; film is local, weather is Open-Meteo
-python -m voice_ai.app.main         # Conversation Relay on 0.0.0.0:$PORT
+uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
 ```
 
 `SNAPSHOT_DIR` selects the JSON directory. When it is unset, the harness uses `voice_ai/harness/fixtures/`. Gemini is used only when the harness is started with `--provider gemini` or `HARNESS_PROVIDER=gemini` and `GEMINI_API_KEY` is set in the environment. The key is not committed. `.env.example` lists names only.

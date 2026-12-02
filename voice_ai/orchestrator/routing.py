@@ -11,6 +11,8 @@ _NEXT_STOP = (
     "next stops",
     "prochaine escale",
     "prochaines escales",
+    "escale suivante",
+    "escales suivantes",
 )
 _FILM = (
     "film chapter",
@@ -42,6 +44,8 @@ _WEATHER = (
     "sea state",
     "ou est le bateau",
     "où est le bateau",
+    "position du bateau",
+    "position du navire",
     "meteo",
     "météo",
     "le vent",
@@ -82,6 +86,44 @@ _HANDOFF = (
     "équipage",
     "un humain",
     "une personne",
+)
+_NARRATION = (
+    "raconte-moi le voyage",
+    "raconte moi le voyage",
+    "raconte le voyage",
+    "raconte-moi le film",
+    "raconte le film",
+    "tell me about the voyage",
+    "tell me the voyage",
+    "tell me about the film",
+    "play the expedition film",
+    "play the film",
+)
+_PUBLIC_LINK = (
+    "send me the link",
+    "send the link",
+    "text me the link",
+    "envoie-moi le lien",
+    "envoie moi le lien",
+    "envoie le lien",
+    "envoies-moi le lien",
+    "envoies moi le lien",
+)
+# ETA, marina, and zone questions are not in the vendored logbook.
+# Named stops stay on get_stop_details; these phrases are the gap.
+_UNAVAILABLE = (
+    "eta",
+    "estimated time of arrival",
+    "estimated arrival",
+    "heure d arrivee",
+    "heure d arrivée",
+    "marina",
+    "marinas",
+    "restricted zone",
+    "navigation zone",
+    "no go zone",
+    "zone interdite",
+    "zone de navigation",
 )
 
 
@@ -134,8 +176,29 @@ def select_tool(text: str) -> str | None:
     return None
 
 
-def wants_handoff(text: str) -> bool:
-    """True when the caller asks for a person rather than the Captain."""
+def wants_narration(text: str) -> bool:
+    """True when the caller asks the Captain to tell the voyage."""
 
-    folded = normalize_utterance(text)
-    return any(phrase in folded for phrase in _HANDOFF)
+    return _contains(normalize_utterance(text), _NARRATION)
+
+
+def unavailable_topic(text: str) -> bool:
+    """True when the caller asks for ETA, marina, or zone data we do not have."""
+
+    return _contains(normalize_utterance(text), _UNAVAILABLE)
+
+
+def wants_public_link(text: str) -> bool:
+    """True when the caller asks for the public expedition page by SMS."""
+
+    return _contains(normalize_utterance(text), _PUBLIC_LINK)
+
+
+def wants_handoff(text: str) -> bool:
+    """True when the caller asks for a person rather than the Captain.
+
+    Matching is by whole word or phrase. ``crew`` inside ``screwdriver`` and
+    ``human`` inside ``humanity`` do not ask for a handoff.
+    """
+
+    return _contains(normalize_utterance(text), _HANDOFF)

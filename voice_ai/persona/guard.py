@@ -30,9 +30,10 @@ MONEY_REFUSALS: dict[str, str] = {
 }
 
 # English money requests. Matched against accent-folded, case-folded text.
-# Bare "pay" is treated as a payment ask, so "pay attention" is refused too.
+# "pay attention" is sailing talk, not a payment. A bare "keypad" or "dtmf"
+# is not a payment either; those words count only beside a payment word.
 _EN_PATTERNS: tuple[str, ...] = (
-    r"\bpay(?:ment|ments|ing)?\b",
+    r"\bpay(?:ments?|ing)?\b(?!\s+attention\b)",
     r"\bpledge(?:s|d|ing)?\b",
     r"\bdonat(?:e|es|ed|ing|ion|ions)\b",
     r"\b(?:credit|debit)\s+cards?\b",
@@ -40,11 +41,10 @@ _EN_PATTERNS: tuple[str, ...] = (
     r"\bcard\s+(?:details|info|information)\b",
     r"\b(?:cvv|cvc)\b",
     r"\bexpir(?:y|ation)\s+dates?\b",
-    r"\bkeypads?\b",
     r"\bpress\s+(?:\d+|pound|star)\b.{0,40}\b(?:pay|donat|pledge|card|paypal)",
     r"\benter\s+(?:your\s+|my\s+)?(?:card|pin|cvv|cvc)\b",
     r"\bcharge\s+(?:my|the|your|a)\s+(?:credit\s+|debit\s+)?cards?\b",
-    r"\bwire\s+transfers?\b",
+    r"\bwire(?:\s+transfers?)?\b",
     r"\bbank\s+accounts?\b",
 )
 
@@ -58,7 +58,10 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bpromesse\s+de\s+don\b",
     r"\bfaire\s+un\s+don\b",
     r"\bun\s+don\b",
-    r"\bdonner\s+(?:de\s+l'argent|un\s+don)\b",
+    r"\bdons?\b",
+    r"\bdonner\b",
+    r"\bcotisations?\b",
+    r"\badhesions?\b",
     r"\bcarte\s+(?:bancaire|bleue|de\s+credit|de\s+debit)\b",
     r"\bnumero\s+de\s+carte\b",
     r"\bcryptogramme\b",
@@ -73,7 +76,8 @@ _FR_PATTERNS: tuple[str, ...] = (
 _SHARED_PATTERNS: tuple[str, ...] = (
     r"\bpaypal\b",
     r"\bpay[\s-]*pal\b",
-    r"\bdtmf\b",
+    r"\bstripe\b",
+    r"\bvenmo\b",
     r"\biban\b",
 )
 

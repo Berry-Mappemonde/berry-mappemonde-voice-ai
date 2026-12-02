@@ -33,7 +33,8 @@ def test_conversation_relay_twiml_snapshot(client: TestClient):
         'welcomeGreeting="Captain speaking" '
         'language="en-US" '
         'ttsProvider="ElevenLabs" '
-        'transcriptionProvider="Deepgram">'
+        'transcriptionProvider="Deepgram" '
+        'applicationReconnect="true">'
         '<Language code="fr-FR" ttsProvider="ElevenLabs" transcriptionProvider="Deepgram" />'
         "</ConversationRelay></Connect></Response>"
     )

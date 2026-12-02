@@ -6,12 +6,11 @@ switch. The deadline is **Monday 25 January 2027, 8:00 PM ET** (5:00 PM PT,
 the cutoff recorded in [VA-7-TAC-vs-CR.md](VA-7-TAC-vs-CR.md)).
 
 The video shows the composed Captain from [ARCHITECTURE.md](ARCHITECTURE.md):
-`voice_ai.app` on raw Conversation Relay, `voice_ai.narration` driving the
-map, `voice_ai.tools` answering from local snapshots, and the money gate in
-[SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md). Record it after the W7
-call loop is wired. Until then, rehearse each beat on its own branch with
-the commands at the bottom. Do not read a figure that is not on the snapshot
-shown on screen.
+`create_captain_app` on raw Conversation Relay, one orchestrator per call,
+`voice_ai.narration` driving the map, `voice_ai.tools` answering from local
+snapshots, and the money gate in
+[SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md). Do not read a figure
+that is not on the snapshot shown on screen.
 
 ## Frame
 
@@ -49,11 +48,11 @@ barge-in and the language switch are obvious on the recording.
 | 0:00–0:15 | Dial the number. Title card: "Captain speaking — Berry-Mappemonde". | (ring) | `POST /twiml` returns Conversation Relay. The first audio is `welcomeGreeting` from `voice_ai/app/twiml.py`: "Captain speaking". The session language attribute is `en-US` (`PRIMARY_LANGUAGE`). `fr-FR` is declared as the second `<Language>`. |
 | 0:15–0:35 | Map centered on the chapter. Film chapter title on screen. | "Captain, play the expedition film." | `LiveNarration.play` speaks sentence 0 of the current chapter from `film_chapters.en.json`. The bus emits `chapter_started` with `chapter_id`, `sentence_index` 0, and `lang` `en`. The map marker moves to that chapter. `ai_generated` stays false: this is frozen film, not a live model call. |
 | 0:35–1:05 | Let two more sentences play. Keep the cursor visible: `(chapter_id, sentence_index)`. | (silent) | Each played sentence advances the cursor. Text frames use `split_short_sentences` output. No number is spoken unless it is in the chapter file. |
-| 1:05–1:35 | Talk over the Captain. Show the interrupt in the log: `utteranceUntilInterrupt`, ghost tokens dropped. | "What's the weather, and what's the next stop?" | Barge-in. `RelaySession` cancels the in-flight stream and keeps only the audio already played. `LiveNarration.pause` emits `narration_interrupted`. `get_boat_position_and_weather` and `get_next_stops` read local JSON. The answer is guarded by `guard_spoken_reply`. A stale snapshot is called stale. |
+| 1:05–1:35 | Talk over the Captain. Show the interrupt in the log: `utteranceUntilInterrupt`, ghost tokens dropped. | "What's the weather, and what's the next stop?" | Barge-in. `CaptainRelaySession` cancels the in-flight generation and keeps only the audio already played. `LiveNarration.pause` emits `narration_interrupted`. The answer comes from the local tools and `guard_spoken_reply`. Playback resumes at the same `(chapter_id, sentence_index)`. A stale snapshot is called stale. |
 | 1:35–1:50 | Map stays on the interrupted sentence. | (listen) | The Captain offers to resume the chapter. Do not resume yet. |
-| 1:50–2:15 | On-screen log shows one `language` message: `ttsLanguage` and `transcriptionLanguage` both `fr-FR`. The map frame language flips to `fr`. | "Parlez français." | `language_intent` matches that phrase. `RelaySession.switch_language` sends `language_message("fr-FR")`. `LiveNarration.switch_language("fr")` continues from the same `(chapter_id, sentence_index)` in `film_chapters.fr.json`. The next spoken line is French. |
-| 2:15–2:40 | Keypad graphic, then a red "no payment" caption. The refusal is not cut off. | "Je veux effectuer un paiement maintenant." Then press a key. | `refuse_money` returns `MONEY_REFUSAL_FR` and the model is not called. The frame is `interruptible: false`. The `dtmf` frame is logged and discarded. No card prompt, no `<Gather>`, no Pay verb. `ai_generated` is false, `ai_source` is `rules`. |
-| 2:40–2:55 | Phone shows the SMS. Browser shows the same public page. | "Envoie-moi le lien." | The W7 loop answers that ask with `allowlisted_url("project", "fr")`, then `MockSmsSender` (or the Messages API in production) sends `SMS_TEMPLATES["fr"]` with `https://www.berrymappemonde.org/fr/expedition/`. `voice_ai/actions/sms.py` on `8616aa8` does not classify the sentence itself. It records an SMS only for a URL already in `ALLOWLISTED_URLS`. Any other URL is `SmsUrlRejected`. The destination number is not shown in the log. |
+| 1:50–2:15 | On-screen log shows one `language` message: `ttsLanguage` and `transcriptionLanguage` both `fr-FR`. The map frame language flips to `fr`. | "Parlez français." | `language_intent` matches that phrase. `CaptainRelaySession.switch_language` sends `language_message("fr-FR")` once. `LiveNarration.switch_language("fr")` continues from the same `(chapter_id, sentence_index)` in `film_chapters.fr.json`. The next spoken line is French. |
+| 2:15–2:40 | Keypad graphic, then a red "no payment" caption. The refusal is not cut off. | "Je veux effectuer un paiement maintenant." Then press a key. | `refuse_money` returns `MONEY_REFUSAL_FR` before the model is called. The text frames of that reply include `interruptible: false`. The `dtmf` frame is logged and discarded. No card prompt, no `<Gather>`, no Pay verb, no `<Dial>`. |
+| 2:40–2:55 | Phone shows the SMS. Browser shows the same public page. | "Envoie-moi le lien." | The Captain sends `allowlisted_url("project", "fr")`: `https://www.berrymappemonde.org/fr/expedition/`. A money refusal, by contrast, sends the public info page on the same host. No SMS link points at `escales.naviguide.fr`. The destination number is not shown in the log. |
 | 2:55–3:00 | End card: public repo, Apache-2.0, the phone number judges can dial. | "Merci, capitaine." | `LiveNarration.resume` emits `chapter_resumed`. Hang up. Cut. |
 
 If the weather tool is still running at 1:20, `FillerLineProvider` may speak

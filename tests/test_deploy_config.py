@@ -126,7 +126,8 @@ def test_dockerfile_is_python_312_and_runs_as_non_root():
         assert user not in {"root", "0", "0:0"}
     command = "\n".join(arg for name, arg in instructions if name in {"CMD", "ENTRYPOINT"})
     assert "uvicorn" in command
-    assert "voice_ai.app.main:app" in command
+    assert "voice_ai.orchestrator.app:create_captain_app" in command
+    assert "--factory" in command
     assert "0.0.0.0" in command
     assert "${PORT:-8000}" in command
     assert "--no-access-log" in command
@@ -156,7 +157,8 @@ def test_render_blueprint_defines_web_and_snapshot_worker():
     assert web["dockerfilePath"] == "./Dockerfile"
     assert web["dockerContext"] == "."
     assert "uvicorn" in web["dockerCommand"]
-    assert "voice_ai.app.main:app" in web["dockerCommand"]
+    assert "voice_ai.orchestrator.app:create_captain_app" in web["dockerCommand"]
+    assert "--factory" in web["dockerCommand"]
     assert "0.0.0.0" in web["dockerCommand"]
     assert "disk" not in web
     assert "scaling" not in web

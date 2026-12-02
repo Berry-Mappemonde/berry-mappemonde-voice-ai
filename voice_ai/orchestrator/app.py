@@ -6,7 +6,7 @@
 ``POST /twiml`` and ``WebSocket /ws`` are Conversation Relay.
 
 Run with ``uvicorn voice_ai.orchestrator.app:create_captain_app --factory
---host 0.0.0.0 --port ${PORT:-8000}``.
+--host 0.0.0.0 --port ${PORT:-8000} --no-access-log``.
 """
 
 from __future__ import annotations
@@ -58,10 +58,13 @@ def create_captain_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         yield
+        for call in list(application.state.calls):
+            await call.aclose()
         await application.state.orchestrator.aclose()
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
+    application.state.calls = []
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
 
     @application.get("/healthz")

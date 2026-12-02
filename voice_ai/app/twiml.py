@@ -46,6 +46,7 @@ def build_conversation_relay_twiml(*, websocket_url: str, voice_id: str | None =
         "language": PRIMARY_LANGUAGE,
         "ttsProvider": TTS_PROVIDER,
         "transcriptionProvider": STT_PROVIDER,
+        "applicationReconnect": "true",
     }
     if voice_id:
         attributes["voice"] = voice_id

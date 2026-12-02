@@ -28,6 +28,8 @@ DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
+# Library prompt for ``RelaySession`` only. The served Captain uses
+# ``voice_ai.persona.prompts.system_prompt``.
 CAPTAIN_SYSTEM_PROMPT = (
     "You are the Captain of the Berry-Mappemonde sailing expedition on a phone call. "
     "Speak in short plain sentences with no markdown. "
