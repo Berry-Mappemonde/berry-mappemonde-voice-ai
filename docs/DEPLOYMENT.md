@@ -26,12 +26,13 @@ That factory is the only served Captain. `voice_ai.app.main:create_app` remains 
 
 Routes that do exist today:
 
-- `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML. A missing or bad signature is `403`.
+- `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML for admitted calls. A missing or bad signature is `403`. When calls are blocked, it returns a bilingual message and hangs up without issuing a token.
 - `GET` is not accepted on `/twiml`.
-- `/ws` accepts only a socket whose `token` query was issued by that same process in the last 120 seconds. The token store is in memory, so the web service must stay at one instance.
+- `/ws` accepts only a socket with a valid, unused token issued by that process in the last 120 seconds, and checks the call block again before accepting. The token store is in memory, so the web service must stay at one instance.
+- `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `KILL_SWITCH`, `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
@@ -56,7 +57,7 @@ Both build `./Dockerfile` with context `.`. The Dockerfile copies `pyproject.tom
 
 ### Web service environment
 
-Set these in the dashboard when Render prompts. Do not put them in git.
+Set these in the dashboard when Render prompts and add the optional call-limit settings there by hand. Do not put live credentials in git.
 
 | Key | What to enter |
 |---|---|
@@ -71,6 +72,9 @@ Set these in the dashboard when Render prompts. Do not put them in git.
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
 | `VOICE_AI_HANDOFF_NUMBER` | Crew number in E.164. Reserved for handoff. This image does not dial it |
 | `DAILY_CALL_MINUTES_CAP` | Integer minutes. Reserved. Not enforced by this process |
+| `MAX_CALL_SECONDS` | Optional positive integer. Defaults to 300 seconds from WebSocket acceptance. An invalid value logs a warning and uses 300 |
+| `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
+| `VOICE_AI_COST_GUARD_STATE_PATH` | Optional writable file path on the web service. An unusable path disables the guard and logs a startup warning |
 
 Already set by the blueprint, not secrets:
 
@@ -79,11 +83,13 @@ Already set by the blueprint, not secrets:
 | `TTS_PROVIDER` | `ElevenLabs` |
 | `STT_PROVIDER` | `Deepgram` |
 | `GEMINI_MODEL` | `gemini-2.5-flash` |
-| `KILL_SWITCH` | the string `false` |
+| `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
 
 Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `SNAPSHOT_DIR` on the web service. The web service has no disk; an empty directory would hide the packaged fixtures once the voice process starts reading snapshots. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
 
 `PUBLIC_BASE_URL` does not exist until the service has a hostname. Create the service, copy the `onrender.com` host, set `PUBLIC_BASE_URL` to `https://` plus that host, and deploy again. Signature checks rebuild the signed URL as that origin plus the request path. If the dashboard value includes `/twiml`, every signature fails closed with `403`.
+
+The blueprint mounts no persistent disk on the web service. With a cap enabled and no state path, the latch lives in memory and startup logs a warning. A restart or redeploy clears that latch. To keep it across restarts, use a writable `VOICE_AI_COST_GUARD_STATE_PATH` on a persistent disk attached to the web service. The worker's snapshot disk is separate.
 
 ### Worker
 
@@ -132,7 +138,7 @@ Answer these before any Voice URL is saved.
 - [ ] ElevenLabs is enabled for the account. If it is not, Conversation Relay fails the call with error **64101**. The voice value has to be a voice id, not a display name.
 - [ ] Deepgram is the transcription provider you expect. The TwiML asks for Deepgram and for languages `en-US` (session default) and `fr-FR`.
 - [ ] No `<Pay>` verb, no card capture, and no PCI voice product is attached to this number or this TwiML App.
-- [ ] A Twilio usage trigger on voice minutes emails a human at a low threshold. `DAILY_CALL_MINUTES_CAP` is not enforced by this process, so the console trigger is the spend cap that exists today.
+- [ ] A Twilio usage trigger on voice minutes emails a human at a low threshold. To enable the app's spend guard, configure a Twilio `totalprice` trigger with the `VOICE_AI_COST_CAP_USD` threshold and a callback to `POST /twilio/usage-trigger`.
 - [ ] `GEMINI_API_KEY` and `TWILIO_AUTH_TOKEN` are set on the web service and are absent from the worker.
 
 ### Q2 — Webhook and Conversation Relay gate
@@ -162,7 +168,7 @@ Walk this before the number is public, and again before any SMS, handoff, or cal
 - [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
 - [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
 - [ ] `VOICE_AI_HANDOFF_NUMBER` is the crew number, in E.164, kept for a later human callback. This TwiML has no `<Dial>`. A handoff is a ticket recorded by the Captain, not a live transfer. Do not tell a caller they are being transferred.
-- [ ] `KILL_SWITCH` is the string `false`. The process does not read it yet. The operational stop today is: unassign the phone number from the TwiML App, or clear the Voice URL. Do that before debugging a bad deploy.
+- [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. To stop reaching a bad deploy immediately, unassign the number from the TwiML App or clear its Voice URL.
 - [ ] The worker has completed one cycle with boat coordinates set, and `/var/snapshots` contains the four snapshot files.
 - [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.
 - [ ] The zero-money checks in the next section pass on the commit you are about to serve.

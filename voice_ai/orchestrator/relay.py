@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -329,11 +329,17 @@ async def handle_captain_relay(
     *,
     orchestrator: CaptainOrchestrator,
     tokens: CallTokenStore,
-    max_call_seconds: int,
+    max_call_seconds: float,
+    call_block_reason: Callable[[], str | None],
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
     if not tokens.consume(websocket.query_params.get("token")):
+        await websocket.close(code=_UNAUTHORIZED_CLOSE)
+        return
+    reason = call_block_reason()
+    if reason is not None:
+        logger.warning("inbound relay refused: %s", reason)
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
     call = orchestrator.fork_call()

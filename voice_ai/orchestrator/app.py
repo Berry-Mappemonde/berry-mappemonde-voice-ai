@@ -17,6 +17,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -33,15 +34,18 @@ from voice_ai.app.signatures import (
     signed_url_for_request,
 )
 from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_relay_websocket_url
-from voice_ai.cost_guard import KillSwitchStore, build_router
-from voice_ai.cost_guard.config import CAP_ENV
-from voice_ai.cost_guard.errors import CostGuardStateError
+from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
+from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
+from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+
+_DEFAULT_MAX_CALL_SECONDS = 300
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
 
 
 def create_captain_app(
@@ -59,14 +63,9 @@ def create_captain_app(
     keep the captain built here, including its provider and caller salt.
     """
 
-    max_call_seconds = int(os.environ.get("MAX_CALL_SECONDS", "300"))
-    if max_call_seconds <= 0:
-        raise ValueError("MAX_CALL_SECONDS must be a positive integer")
-    cost_guard = None
-    if os.environ.get(CAP_ENV, "").strip():
-        cost_guard = KillSwitchStore.from_env()
-    else:
-        logger.warning("cost guard is off because %s is unset", CAP_ENV)
+    max_call_seconds = _max_call_seconds()
+    cost_guard = _configured_cost_guard()
+    call_block_reason = partial(_call_block_reason, cost_guard)
 
     if orchestrator is None:
         provider = llm if llm is not None else GeminiLLMProvider()
@@ -136,16 +135,10 @@ def create_captain_app(
     @application.post("/twiml")
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
-        reason = _call_block_reason(cost_guard)
+        reason = call_block_reason()
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
-            return Response(
-                content=(
-                    "<Response><Say>The Captain is off watch right now. "
-                    "Please call back later.</Say><Hangup/></Response>"
-                ),
-                media_type="text/xml",
-            )
+            return Response(content=unavailable_twiml(), media_type="text/xml")
         token = application.state.tokens.issue()
         websocket_url = conversation_relay_websocket_url(request, token)
         voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or None
@@ -159,13 +152,42 @@ def create_captain_app(
             orchestrator=captain,
             tokens=application.state.tokens,
             max_call_seconds=max_call_seconds,
+            call_block_reason=call_block_reason,
         )
 
     return application
 
 
+def _max_call_seconds() -> float:
+    raw = os.environ.get("MAX_CALL_SECONDS")
+    if raw is None:
+        return _DEFAULT_MAX_CALL_SECONDS
+    try:
+        seconds = float(int(raw))
+        if seconds > 0:
+            return seconds
+    except (ValueError, OverflowError):
+        pass
+    logger.warning("MAX_CALL_SECONDS must be a positive integer, using %s", _DEFAULT_MAX_CALL_SECONDS)
+    return _DEFAULT_MAX_CALL_SECONDS
+
+
+def _configured_cost_guard() -> KillSwitchStore | None:
+    if not os.environ.get(CAP_ENV, "").strip():
+        logger.warning("cost guard is off because %s is unset", CAP_ENV)
+        return None
+    try:
+        store = KillSwitchStore.from_env()
+    except CostGuardConfigError as exc:
+        logger.warning("cost guard is off because its configuration is unusable (%s)", exc)
+        return None
+    if not os.environ.get(STATE_PATH_ENV, "").strip():
+        logger.warning("cost guard is in memory and a tripped switch will not survive a restart")
+    return store
+
+
 def _call_block_reason(cost_guard: KillSwitchStore | None) -> str | None:
-    if os.environ.get("KILL_SWITCH", "").strip().casefold() == "true":
+    if os.environ.get("KILL_SWITCH", "").strip().casefold() in _TRUTHY_ENV_VALUES:
         return "KILL_SWITCH is enabled"
     if cost_guard is not None:
         try:
@@ -174,9 +196,6 @@ def _call_block_reason(cost_guard: KillSwitchStore | None) -> str | None:
         except CostGuardStateError:
             return "cost guard state is unreadable"
     return None
-
-
-_DEMO_UI_TRUTHY = frozenset({"1", "true", "yes"})
 
 
 def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
@@ -189,7 +208,7 @@ def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
     if enable_demo_ui is not None:
         return bool(enable_demo_ui)
     raw = os.environ.get("VOICE_AI_ENABLE_DEMO_UI", "")
-    return raw.strip().casefold() in _DEMO_UI_TRUTHY
+    return raw.strip().casefold() in _TRUTHY_ENV_VALUES
 
 
 def _mount_isolated_demo(application: FastAPI) -> None:
