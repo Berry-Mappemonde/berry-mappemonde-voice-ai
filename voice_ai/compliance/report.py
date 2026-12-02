@@ -70,14 +70,13 @@ def _package_sources() -> str:
     return "\n".join(path.read_text(encoding="utf-8") for path in sorted(root.glob("*.py")))
 
 
-def _forbidden_hosts() -> tuple[str, ...]:
-    """Submitted hosts. Pieces are joined so this file does not contain the literal."""
-    guide = "navi" + "guide"
-    return (
-        guide + ".fr",
-        "escales." + guide + ".fr",
-        "blue" + "intelligence" + ".online",
-    )
+# Pieces are joined so this file does not embed the host literals.
+_GUIDE = "navi" + "guide"
+FORBIDDEN_HOSTS: tuple[str, ...] = (
+    _GUIDE + ".fr",
+    "escales." + _GUIDE + ".fr",
+    "blue" + "intelligence" + ".online",
+)
 
 
 def _banned_import_roots() -> frozenset[str]:
@@ -121,7 +120,7 @@ def source_is_offline(text: str | None = None) -> bool:
     for marker in _url_markers():
         if marker in body:
             return False
-    for host in _forbidden_hosts():
+    for host in FORBIDDEN_HOSTS:
         if host in body:
             return False
     banned = _banned_import_roots() | _payment_import_roots()

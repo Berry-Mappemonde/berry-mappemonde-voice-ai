@@ -25,8 +25,7 @@ def test_text_and_json_on_the_live_repo(capsys: pytest.CaptureFixture[str]) -> N
     assert "[PASS] expedition-facts" in text
     assert "[PASS] packaging-parity" in text
     assert "[PASS] license-notice" in text
-    assert "voice_ai.release_check" in text
-    assert "tmp_path" in text
+    assert "tmp_path" not in text
 
     json_code = main(["--format", "json", "--root", str(REPO_ROOT)])
     payload = json.loads(capsys.readouterr().out)
@@ -93,13 +92,13 @@ def test_bad_format_exits_2() -> None:
     assert main(["--format", "xml"]) == 2
 
 
-def test_no_self_exclude_on_the_live_repo_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+def test_no_self_exclude_on_the_live_repo_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
     code = main(["--format", "json", "--no-self-exclude", "--root", str(REPO_ROOT)])
     payload = json.loads(capsys.readouterr().out)
-    assert code == 1
+    assert code == 0
     packaging = next(gate for gate in payload["gates"] if gate["gate"] == "packaging-parity")
-    assert packaging["passed"] is False
-    assert any("voice_ai.release_check" in item["message"] for item in packaging["findings"])
+    assert packaging["passed"] is True
+    assert packaging["findings"] == []
 
 
 def test_checklist_documents_the_gate() -> None:

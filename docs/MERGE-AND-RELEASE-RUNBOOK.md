@@ -58,7 +58,7 @@ Docs, the deploy contract, and the orchestrator.
 
 Merge #18 before any extension. The extension branches are cut from that commit.
 
-### Extensions (#19–#22, then VA-20, VA-21, VA-22)
+### Extensions (#19–#30)
 
 | Order | PR | Branch | Lands |
 |---|---|---|---|
@@ -66,8 +66,14 @@ Merge #18 before any extension. The extension branches are cut from that commit.
 | 20 | [#20](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/20) | `feat/va-19-judge-demo-ui` | VA-19 judge demo at `/demo`, package `voice_ai.demo_ui` |
 | 21 | [#21](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/21) | `feat/va-17-security-voice-telemetry` | VA-17 HMAC middleware, ElevenLabs v4 voice profile, zero-PII telemetry. Packages `voice_ai.security` and `voice_ai.voice` |
 | 22 | [#22](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/22) | `feat/va-18-load-e2e-harness` | VA-18 load and end-to-end harness, package `voice_ai.load` |
-| next | VA-20 and VA-21 | not opened on 2 December 2026 | `voice_ai.offline_pack` and `voice_ai.audio_sim`. Do not invent pull-request numbers. Merge them, in that feature order, before the submission docs if both exist. |
-| last | VA-22, this note's branch `docs/va-22-submission-pack` | `docs/va-22-submission-pack` | This draft, [JUDGE-PLAYBOOK.md](JUDGE-PLAYBOOK.md), and this runbook |
+| 23 | [#23](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/23) | `docs/va-22-submission-pack` | VA-22: this draft, [JUDGE-PLAYBOOK.md](JUDGE-PLAYBOOK.md), and this runbook |
+| 24 | [#24](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/24) | `feat/va-20-offline-knowledge-pack` | VA-20 offline knowledge pack. Package `voice_ai.offline_pack` and `knowledge.json` |
+| 25 | [#25](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/25) | `feat/va-24-speech-quality-qa` | VA-24 bilingual speech-quality linter. Package `voice_ai.speech_qa` |
+| 26 | [#26](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/26) | `feat/va-25-release-readiness-gate` | VA-25 offline release-readiness gate. Package `voice_ai.release_check` |
+| 27 | [#27](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/27) | `feat/va-23-upstream-weather-adapter` | VA-23 public upstream weather adapter. Package `voice_ai.upstream` |
+| 28 | [#28](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/28) | `feat/va-21-audio-sim-srt` | VA-21 ConversationRelay simulator. Package `voice_ai.audio_sim` |
+| 29 | [#29](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/29) | `feat/va-26-twilio-config-validator` | VA-26 offline Twilio TwiML dry-run. Package `voice_ai.twilio_config` |
+| 30 | [#30](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/30) | `feat/va-27-compliance-privacy-pack` | VA-27 caller consent and opt-out. Package `voice_ai.compliance` |
 
 After each merge, on `dev/voice-ai`:
 
@@ -81,26 +87,45 @@ gitleaks detect --source . --redact --verbose --exit-code 1
 
 ## Post-merge checklist
 
-Do this on `dev/voice-ai` after #19–#22 and VA-20/VA-21 are merged. The image runs `pip install .`. Setuptools ships only packages named in [pyproject.toml](../pyproject.toml). A directory under `voice_ai/` that is missing from that list is missing from the installed distribution.
+Do this on `dev/voice-ai` after #19–#30 are merged. The image runs `pip install .`. Setuptools ships only packages named in [pyproject.toml](../pyproject.toml). A directory under `voice_ai/` that is missing from that list is missing from the installed distribution.
 
 - [ ] Add these packages to `[tool.setuptools] packages`, keeping the list explicit:
 
 ```text
+voice_ai
+voice_ai.actions
+voice_ai.app
 voice_ai.audio_sim
+voice_ai.compliance
 voice_ai.demo_ui
+voice_ai.eval
+voice_ai.harness
 voice_ai.load
+voice_ai.narration
+voice_ai.naviguide
+voice_ai.naviguide_ext
 voice_ai.offline_pack
+voice_ai.orchestrator
+voice_ai.persona
+voice_ai.release_check
+voice_ai.resilience
 voice_ai.security
+voice_ai.speech_qa
+voice_ai.tools
+voice_ai.twilio_config
+voice_ai.upstream
 voice_ai.voice
 voice_ai.web
+voice_ai.worker
 ```
 
-  `voice_ai.web` is the VA-16 map package. The other six are the security, voice, demo, load, offline-pack, and audio-sim packages from #21, #20, #22, VA-20, and VA-21.
+  `voice_ai.web` is the VA-16 map package from #19. `voice_ai.demo_ui` is the VA-19 judge demo from #20. VA-20 is open pull request #24 (`voice_ai.offline_pack` and `knowledge.json`). VA-21 is open pull request #28 (`voice_ai.audio_sim`). The other names are the packages already on the voice plane plus `voice_ai.compliance`, `voice_ai.load`, `voice_ai.release_check`, `voice_ai.security`, `voice_ai.speech_qa`, `voice_ai.twilio_config`, `voice_ai.upstream`, and `voice_ai.voice` from #21, #22, and #25–#30.
 
-- [ ] Add package data so the installed demo and map still see their files:
+- [ ] Add package data so the installed demo, map, and offline pack still see their files:
 
 ```text
 voice_ai.demo_ui = page.html, packaged/*.json
+voice_ai.offline_pack = knowledge.json
 voice_ai.web = page.html, data/*.json
 ```
 
@@ -163,7 +188,7 @@ Until that call is recorded, the Devpost phone field stays empty. Q1 Twilio: `[P
 
 Start Q4 only after Q1, Q2, and Q3 each have a recording. The public number is not attached while any of those three is `[PENDING LIVE DEMO]`.
 
-1. Attach the US or CA voice number to the TwiML App. Leave automatic deploys off.
+1. Attach the US voice number to the TwiML App. Leave automatic deploys off.
 2. Confirm again: unsigned `POST /twiml` is 403, the money refusal plays in English and in French, DTMF does not become a charge, and the SMS URL is on `https://www.berrymappemonde.org`.
 3. Publish the Devpost page with the number, the three-minute video, and the text from [DEVPOST-SUBMISSION-DRAFT.md](DEVPOST-SUBMISSION-DRAFT.md). Target 24 January 2027. The hard stop is Monday, 25 January 2027, 8:00 PM ET. The demo script keeps the number able to receive judge calls through 16 February 2027. That window starts when the number is published, which has not happened.
 4. Release merge: one reviewed merge of the submitted `dev/voice-ai` commit into `main`. `main` does not receive the intermediate pull requests. Tag the submitted commit. Roll back by unassigning the number first, then the Render rollback in [DEPLOYMENT.md](DEPLOYMENT.md).

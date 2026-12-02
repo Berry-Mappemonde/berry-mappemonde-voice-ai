@@ -11,7 +11,7 @@ python -m voice_ai.release_check --format json
 
 Exit 0 means every gate passed. Exit 1 means a gate failed. Exit 2 means the command line is invalid. Fix the finding in the report. Do not weaken a gate to make the command green.
 
-`python -m` from the repository root imports this working tree. `voice_ai.release_check` is importable that way without an edit to `pyproject.toml`.
+`python -m` from the repository root imports this working tree. `voice_ai.release_check` is listed in `pyproject.toml`.
 
 ## Gates
 
@@ -19,13 +19,13 @@ Exit 0 means every gate passed. Exit 1 means a gate failed. Exit 2 means the com
 
 The scanner reads `voice_ai/` for `naviguide.fr`, `escales.naviguide.fr`, and `blueintelligence.online`.
 
-A hit fails the gate when it is a runtime call, or any other reference that is not an explicit denylist constant. A denylist constant is an assignment whose name contains a guard token such as `forbidden`, `submitted`, `denylist`, `blocklist`, `blocked_host`, or `guard_host`. `SUBMITTED_DOMAINS` and `SUBMITTED_URLS` in `voice_ai/eval/grid.py` are the denylist already in the tree. A constant with another name is allowed only when that name is configured.
+A hit fails the gate when it is a runtime call, or any other reference that is not an explicit denylist constant. A denylist constant is an assignment whose name contains a guard token such as `forbidden`, `denied`, `submitted`, `denylist`, `blocklist`, `blocked_host`, or `guard_host`. `SUBMITTED_DOMAINS` and `SUBMITTED_URLS` in `voice_ai/eval/grid.py` are the denylist already in the tree. A constant with another name is allowed only when that name is configured.
 
 The scanner does not follow a value through a loop variable. `httpx.get(SUBMITTED_URLS[0])` fails. Passing a loop variable from that denylist into `assert_public_upstream` does not, because that call is the refusal guard.
 
 ### Zero money by phone
 
-The gate fails if `voice_ai/` imports a payment SDK, defines or calls a payment-taking function, embeds a payment-processor host, or builds Pay or Gather TwiML. The refusal gate has to remain outside this package: `refuse_money` and `is_money_request` are defined, and a refusal sentence is still present (`I cannot take a payment`).
+The gate fails if `voice_ai/` imports a payment SDK, defines or calls a payment-taking function, embeds a payment-processor host, or builds Pay, Gather, or Dial TwiML. The refusal gate has to remain outside this package: `refuse_money` and `is_money_request` are defined, and a refusal sentence is still present (`I cannot take a payment`).
 
 ### P0-3 expedition facts
 
@@ -37,13 +37,13 @@ The check reads `voice_ai/tools/catalog.py`, `voice_ai/tools/data/expedition.jso
 
 Every `voice_ai.*` package on disk (a directory with `__init__.py`) must be listed in `[tool.setuptools] packages`. A `package-dir` target must exist. `voice_ai.naviguide` is the vendored package at `vendor/naviguide`.
 
-`voice_ai.release_check` is on disk and is not listed in `pyproject.toml`. This change does not edit `pyproject.toml`. The default command excludes only that package and prints the exclusion. Pass and fail cases for the gate, including that exclusion, run on `tmp_path` in `tests/release_check/`. To require the listing:
+`voice_ai.release_check` is on disk and is listed in `pyproject.toml`. The default command and `--no-self-exclude` both require that listing. Pass and fail cases for an unlisted gate package still run on `tmp_path` in `tests/release_check/`. To require the listing:
 
 ```bash
 python -m voice_ai.release_check --no-self-exclude
 ```
 
-That command exits 1 on this branch. The default command is the one that must exit 0 before merge.
+That command exits 0 on this branch because the package is listed. The default command is the one that must exit 0 before merge.
 
 ### LICENSE and NOTICE
 

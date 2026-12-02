@@ -40,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Require voice_ai.release_check in pyproject.toml. "
-            "The default excludes only that package and records the exclusion."
+            "When that package is not listed, the default excludes only it "
+            "and records the exclusion."
         ),
     )
     try:

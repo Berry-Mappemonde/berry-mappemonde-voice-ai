@@ -15,7 +15,7 @@ from voice_ai.upstream.adapter import (
 )
 from voice_ai.upstream.allowlist import (
     ALLOWED_PATHS,
-    DENIED_HOSTS,
+    FORBIDDEN_HOSTS,
     FORECAST_ENDPOINT,
     MARINE_ENDPOINT,
     UpstreamViolation,
@@ -29,7 +29,7 @@ from voice_ai.upstream.units import PayloadError
 
 __all__ = [
     "ALLOWED_PATHS",
-    "DENIED_HOSTS",
+    "FORBIDDEN_HOSTS",
     "FORECAST_ENDPOINT",
     "GFS_CYCLE_HOURS",
     "MARINE_ENDPOINT",

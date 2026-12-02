@@ -1,8 +1,8 @@
 """Zero-money-by-phone scan.
 
 The Captain may refuse a payment. The tree may not import a payment SDK, define
-or call a payment-taking function, embed a payment-processor host, or build Pay
-or Gather TwiML. Host and verb literals are allowed only inside an explicit
+or call a payment-taking function, embed a payment-processor host, or build Pay,
+Gather, or Dial TwiML. Host and verb literals are allowed only inside an explicit
 denylist or guard constant. The refusal functions and a refusal sentence must
 still be present. Nothing here contacts a processor.
 """
@@ -84,7 +84,7 @@ FORBIDDEN_PAYMENT_HOSTS: tuple[str, ...] = (
     "www.paypal.com",
 )
 
-FORBIDDEN_TWIML_MARKERS: tuple[str, ...] = ("<Pay", "<Gather")
+FORBIDDEN_TWIML_MARKERS: tuple[str, ...] = ("<Pay", "<Gather", "<Dial")
 
 _REFUSAL_FUNCTIONS = frozenset({"refuse_money", "is_money_request"})
 _REFUSAL_MARKERS = (

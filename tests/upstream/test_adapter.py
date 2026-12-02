@@ -19,7 +19,7 @@ from tests.upstream.recorded import CYCLE, LATITUDE, LONGITUDE, NOW, STAMP, load
 from voice_ai.naviguide.longitude import wrap_lon
 from voice_ai.tools.snapshots import read_local_snapshot
 from voice_ai.upstream import MARINE_ENDPOINT, OfflineModeError, OpenMeteoMarineAdapter
-from voice_ai.upstream.allowlist import DENIED_HOSTS, assert_allowed_url
+from voice_ai.upstream.allowlist import FORBIDDEN_HOSTS, assert_allowed_url
 from voice_ai.upstream.breaker import CircuitBreaker, CircuitBreakerConfig
 from voice_ai.upstream.schema import GRIB_SUMMARY_NAME, SEA_STATE_NAME, USER_AGENT
 from voice_ai.upstream.units import KMH_PER_KNOT, PayloadError
@@ -290,7 +290,7 @@ def test_voice_plane_reads_the_stored_snapshot(tmp_path: Path) -> None:
     assert wind.payload["wind"]["speed_kn"] == pytest.approx(14.0)
     ledger = (tmp_path / "gfs_cycle.json").read_text(encoding="utf-8").lower()
     assert "http" not in ledger
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host not in ledger
 
 
@@ -311,7 +311,7 @@ def test_built_urls_ask_for_utc_knots_and_stay_on_the_allowlist() -> None:
     assert float(forecast_query["longitude"][0]) == pytest.approx(wrap_lon(181.0))
     assert forecast_query["wind_speed_unit"] == ["kn"]
     assert forecast_query["timezone"] == ["UTC"]
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host not in marine
         assert host not in forecast
 
@@ -376,7 +376,7 @@ def test_fetch_writes_once_per_cycle_and_skips_the_second_pass(tmp_path: Path) -
         lowered = {key.lower() for key in call["headers"]}
         assert "authorization" not in lowered
         assert "cookie" not in lowered
-        for host in DENIED_HOSTS:
+        for host in FORBIDDEN_HOSTS:
             assert host not in call["url"]
     sea = json.loads((tmp_path / SEA_STATE_NAME).read_text(encoding="utf-8"))
     assert sea["stale"] is False
@@ -473,7 +473,7 @@ def test_redirect_is_not_followed_and_a_denied_location_is_not_stored(tmp_path: 
     )
     assert result.status == "failed"
     blob = "\n".join(path.read_text(encoding="utf-8") for path in tmp_path.iterdir() if path.is_file())
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host not in blob.lower()
     sea = json.loads((tmp_path / SEA_STATE_NAME).read_text(encoding="utf-8"))
     assert sea["error"]["message"] == "HTTP 302"

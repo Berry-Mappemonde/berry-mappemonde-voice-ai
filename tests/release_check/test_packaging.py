@@ -106,7 +106,7 @@ def test_missing_pyproject_fails(tmp_path: Path) -> None:
 def test_live_repo_passes_and_notes_the_exclusion() -> None:
     result = check_packaging(REPO_ROOT)
     assert result.passed is True, result.findings
-    assert any(SELF_PACKAGE in note and "tmp_path" in note for note in result.notes)
+    assert not any(SELF_PACKAGE in note for note in result.notes)
     required = check_packaging(REPO_ROOT, exclude_self=False)
-    assert required.passed is False
-    assert any(SELF_PACKAGE in item.message for item in required.findings)
+    assert required.passed is True, required.findings
+    assert required.findings == ()

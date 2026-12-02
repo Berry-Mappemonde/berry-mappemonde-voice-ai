@@ -1,9 +1,8 @@
 """Public Open-Meteo allowlist.
 
-Only two HTTPS GET endpoints are acceptable. ``naviguide.fr``,
-``escales.naviguide.fr``, ``blueintelligence.online``, and every other host
-are refused before a client can be asked to send anything. Refusal messages
-never include the URL.
+Only two HTTPS GET endpoints are acceptable. Every other host is refused
+before a client can be asked to send anything. Refusal messages never
+include the URL.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ ALLOWED_PATHS = {
 
 # Named on purpose. These are not implied by "anything else": callers and
 # tests can see the expedition hosts that must never be contacted.
-DENIED_HOSTS = (
+FORBIDDEN_HOSTS = (
     "naviguide.fr",
     "escales.naviguide.fr",
     "blueintelligence.online",
@@ -84,7 +83,7 @@ def text_mentions_denied_host(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     lowered = text.lower()
-    for domain in DENIED_HOSTS:
+    for domain in FORBIDDEN_HOSTS:
         start = 0
         while True:
             index = lowered.find(domain, start)
@@ -114,7 +113,7 @@ def _hostname(raw: str | None) -> str:
 def _is_denied(host: str) -> bool:
     if not host:
         return False
-    for domain in DENIED_HOSTS:
+    for domain in FORBIDDEN_HOSTS:
         if host == domain or host.endswith("." + domain):
             return True
     return False

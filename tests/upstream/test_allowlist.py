@@ -6,7 +6,7 @@ import pytest
 
 from voice_ai.upstream.allowlist import (
     ALLOWED_PATHS,
-    DENIED_HOSTS,
+    FORBIDDEN_HOSTS,
     FORECAST_ENDPOINT,
     MARINE_ENDPOINT,
     UpstreamViolation,
@@ -37,7 +37,7 @@ def test_allowlist_is_only_the_two_public_open_meteo_gets() -> None:
 
 
 def test_denylist_is_explicit() -> None:
-    assert DENIED_HOSTS == (
+    assert FORBIDDEN_HOSTS == (
         "naviguide.fr",
         "escales.naviguide.fr",
         "blueintelligence.online",

@@ -70,6 +70,17 @@ def test_payment_host_fails(tmp_path: Path) -> None:
     assert any("api.stripe.com" in item.message for item in result.findings)
 
 
+def test_dial_verb_fails(tmp_path: Path) -> None:
+    write_tree(
+        tmp_path,
+        _tree({"voice_ai/twiml.py": 'BODY = "<Response><Dial/></Response>"\n'}),
+    )
+    result = check_money(tmp_path)
+    assert result.passed is False
+    assert "twiml_payment" in codes(result)
+    assert any("<Dial" in item.message for item in result.findings)
+
+
 def test_twiml_verbs_fail(tmp_path: Path) -> None:
     write_tree(tmp_path, _tree({"voice_ai/twiml.py": 'BODY = "<Response><Pay/></Response>"\n'}))
     pay = check_money(tmp_path)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from tests.release_check.support import REPO_ROOT, write_tree
 from voice_ai.release_check.domains import check_domains
+from voice_ai.release_check.scan import is_denylist_name
 
 
 def test_denylist_constant_passes(tmp_path: Path) -> None:
@@ -23,6 +24,29 @@ def test_denylist_constant_passes(tmp_path: Path) -> None:
     )
     result = check_domains(tmp_path)
     assert result.passed is True
+    assert result.findings == ()
+
+
+def test_denied_name_is_a_denylist(tmp_path: Path) -> None:
+    assert is_denylist_name("DENIED_HOSTS") is True
+    assert is_denylist_name("denied_domains") is True
+    assert is_denylist_name("FORBIDDEN_HOSTS") is True
+    assert is_denylist_name("BLOCKED_HOSTS") is True
+    assert is_denylist_name("ALLOWED_HOSTS") is False
+    write_tree(
+        tmp_path,
+        {
+            "voice_ai/guard.py": (
+                "DENIED_HOSTS = (\n"
+                '    "naviguide.fr",\n'
+                '    "escales.naviguide.fr",\n'
+                '    "blueintelligence.online",\n'
+                ")\n"
+            )
+        },
+    )
+    result = check_domains(tmp_path)
+    assert result.passed is True, result.findings
     assert result.findings == ()
 
 

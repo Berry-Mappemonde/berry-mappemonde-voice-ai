@@ -13,7 +13,7 @@ import pytest
 
 from tests.upstream.recorded import LATITUDE, LONGITUDE, NOW, STAMP, load
 from voice_ai.upstream import OpenMeteoMarineAdapter
-from voice_ai.upstream.allowlist import ALLOWED_PATHS, DENIED_HOSTS
+from voice_ai.upstream.allowlist import ALLOWED_PATHS, FORBIDDEN_HOSTS
 from voice_ai.upstream.bounds import BOUNDS
 from voice_ai.upstream.cli import main
 
@@ -44,7 +44,7 @@ def test_check_dir_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert report["fetch"] is None
     assert report["checked_at"] == STAMP
     lowered = captured.out.lower()
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host not in lowered
 
 
@@ -112,7 +112,7 @@ def test_cli_module_smoke(tmp_path: Path) -> None:
     assert report["ok"] is True
     assert report["network"] == "offline"
     assert report["fetch"] is None
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host not in completed.stdout.lower()
         assert host not in completed.stderr.lower()
 
@@ -125,7 +125,7 @@ def test_doc_covers_the_budget_allowlist_and_bounds() -> None:
     assert "gfs_cycle.json" in text
     assert "sea_state.json" in text
     assert "grib_summary.json" in text
-    for host in DENIED_HOSTS:
+    for host in FORBIDDEN_HOSTS:
         assert host in text
     for host in ALLOWED_PATHS:
         assert host in text

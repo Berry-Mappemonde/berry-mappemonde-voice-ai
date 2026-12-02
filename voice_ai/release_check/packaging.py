@@ -2,8 +2,8 @@
 
 Every ``voice_ai.*`` package on disk must be listed in
 ``[tool.setuptools] packages``. A ``package-dir`` target must exist.
-``voice_ai.release_check`` is the gate itself. This change does not edit
-``pyproject.toml``, so the default run excludes only that package and says so.
+``voice_ai.release_check`` is the gate itself. When that package is on disk
+and is not listed, the default run excludes only that package and says so.
 Pass ``exclude_self=False`` (CLI ``--no-self-exclude``) to require the listing.
 The pass and fail cases for that exclusion are tested on ``tmp_path``.
 """

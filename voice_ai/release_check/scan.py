@@ -1,9 +1,9 @@
 """Shared source walking for the offline gates.
 
 Denylist constants are assignments whose name carries an explicit guard token
-(``forbidden``, ``submitted``, ``denylist``, ``blocklist``, ``blocked_host``,
-``guard_host``, and the same shape for domains and URLs). Callers can add
-names that do not match that shape.
+(``forbidden``, ``denied``, ``submitted``, ``denylist``, ``blocklist``,
+``blocked_host``, ``guard_host``, and the same shape for domains and URLs).
+Callers can add names that do not match that shape.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 
 _DENYLIST_TOKENS = frozenset(
     {
+        "denied",
         "forbidden",
         "submitted",
         "denylist",
