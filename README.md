@@ -1,0 +1,81 @@
+# Berry-Mappemonde Voice AI
+
+**"Captain speaking"** — a phone-callable voice agent for the Berry-Mappemonde sailing expedition, built for the
+Twilio Voice AI Hackathon (submission deadline: January 25, 2027).
+
+Call the Captain and he narrates the expedition film live, chapter by chapter. You can interrupt him at any time
+to ask about the boat, the weather at sea, or the next stop; he answers from fresh data snapshots, then offers to
+resume. A call can end with an SMS link to a stop page or a handoff to a crew member.
+**The Captain never moves money by phone**: no payment, pledge or card detail is ever taken by voice.
+
+> Status: bootstrap (week 1 of the 8-week plan). Development happens on branch `dev/voice-ai`; `main` only
+> receives reviewed merges.
+
+## Architecture (target)
+
+```mermaid
+flowchart LR
+  judge[US/CA caller] --> tw[Twilio Voice<br/>Conversation Relay · STT · TTS]
+  web[Browser<br/>Voice JS SDK + film player] --> tw
+  tw <-->|WebSocket| orch[FastAPI orchestrator<br/>persona · narration state]
+  orch --> llm[LLM<br/>tool calling · cascade]
+  orch --> mem[Conversation Memory]
+  orch --> sms[SMS + human handoff]
+  llm --> snap[(Snapshot store<br/>film · sea state · GRIB JSON)]
+  worker[Snapshot worker<br/>every GFS cycle] --> snap
+  navi[NAVIGUIDE heavy plane<br/>film · GRIB · Copernicus] --> worker
+```
+
+- **Heavy plane (never on a call):** Copernicus, GRIB and film writing stay on NAVIGUIDE (`https://naviguide.fr`).
+- **Snapshot plane:** a worker reads the public NAVIGUIDE endpoints once per GFS cycle and writes compact JSON
+  (`film_chapters.{en,fr}.json`, `sea_state.json`, `grib_summary.json`), each with its source and timestamp.
+- **Voice plane:** chapters are streamed as interruptible text; on interrupt the Captain answers, then resumes.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `vendor/naviguide/` | Code copied read-only from NAVIGUIDE (see Provenance) |
+| `tests/` | Pytest suite (vendored tests + guard and film-contract tests) |
+| `tests/fixtures/naviguide/` | Frozen film payloads used as the snapshot contract |
+| `.env.example` | Names of the environment variables (no values) |
+| `.github/workflows/` | gitleaks secret scanning and tests |
+
+## Provenance of copied code
+
+Copied **read-only** from [`Berry-Mappemonde/NAVIGUIDE`](https://github.com/Berry-Mappemonde/NAVIGUIDE)
+at commit `a4100faab6cfa19a60ad766c67b08b965c2fe103` (MIT License, Copyright (c) 2026 Berry-Mappemonde; the MIT
+notice is kept in `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`). NAVIGUIDE itself was not modified.
+
+| File here | Source in NAVIGUIDE | Change |
+|---|---|---|
+| `vendor/naviguide/longitude.py` | `naviguide-simulator/server/longitude.py` | none |
+| `vendor/naviguide/ai_transparency.py` | `naviguide-simulator/server/ai_transparency.py` | none |
+| `vendor/naviguide/spoken_guard.py` | `naviguide-simulator/server/story_cascade.py` | only the number guard and spoken-text helpers extracted (`_numbers`, `spelled_numbers_to_digits`, `filter_numbers`, `expand_spoken_units`, `split_short_sentences`, `_split_sentences`); LLM provider code not copied |
+| `tests/naviguide/test_longitude.py` | `naviguide-simulator/server/tests/test_longitude.py` | none |
+| `tests/naviguide/test_ai_transparency.py` | `naviguide-simulator/server/tests/test_ai_transparency.py` | dropped one test that reads NAVIGUIDE-only modules |
+| `tests/fixtures/naviguide/film_150_raw_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
+| `tests/fixtures/naviguide/film_integral_written_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
+
+NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
+`GET /voyage/official/film?lang=&seconds=&style=`, `GET /voyage/official/grib?lat=&lon=&t=`,
+`POST /wave` and `POST /current` (position body, rate-limited server-side).
+
+## Quick start
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -q
+cp .env.example .env   # fill in values locally; .env is git-ignored
+```
+
+## Security
+
+- No secret is ever committed: `.env` is ignored, `.env.example` holds names only, and gitleaks runs on every push and PR.
+- Twilio request signatures will be validated on every webhook; rate limits and Usage Triggers cap spending.
+- Report a vulnerability privately to the maintainers (GitHub Security Advisories).
+
+## License
+
+[Apache License 2.0](LICENSE). Vendored NAVIGUIDE files remain under their original MIT notice.
