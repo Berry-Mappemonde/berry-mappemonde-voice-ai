@@ -80,9 +80,12 @@ def test_audit_and_mount_do_not_open_a_socket(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(httpx, "request", refuse)
 
     audit = SubpackageAudit(ROOT)
-    assert audit.undeclared_packages == ("voice_ai.integrator",)
+    assert audit.undeclared_packages == ()
     app = FastAPI()
     report = mount_available_extensions(app)
     assert report.errors == ()
-    assert report.mounted == ()
-    assert main(["--audit", "--format", "json"]) == 1
+    assert [item.module for item in report.mounted] == [
+        "voice_ai.demo_ui",
+        "voice_ai.observability",
+    ]
+    assert main(["--audit", "--format", "json"]) == 0

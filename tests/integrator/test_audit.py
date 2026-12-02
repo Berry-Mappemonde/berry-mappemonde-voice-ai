@@ -228,19 +228,23 @@ def test_malformed_pyproject_raises(tmp_path: Path) -> None:
         SubpackageAudit(root)
 
 
-def test_checkout_reports_only_the_integrator_package() -> None:
+def test_checkout_packages_and_data_match() -> None:
     audit = SubpackageAudit(ROOT)
+    assert audit.clean is True
     assert audit.missing_packages == ()
-    assert audit.undeclared_packages == ("voice_ai.integrator",)
+    assert audit.undeclared_packages == ()
     assert audit.undeclared_data == ()
     assert audit.stale_data_globs == ()
     assert audit.package_dir == {"voice_ai.naviguide": "vendor/naviguide"}
     assert audit.package_data["voice_ai.harness"] == ("fixtures/*.json",)
     assert audit.package_data["voice_ai.naviguide"] == ("LICENSE-NAVIGUIDE-MIT",)
+    assert audit.package_data["voice_ai.submission"] == ("pack/*.md",)
     assert audit.package_data["voice_ai.tools"] == ("data/*.json",)
     assert "voice_ai.integrator" in audit.snippet()
+    assert "voice_ai.submission" in audit.snippet()
     parsed = tomllib.loads(audit.snippet())
     packages = parsed["tool"]["setuptools"]["packages"]
     assert packages == sorted(packages)
     assert "voice_ai.integrator" in packages
-    assert audit.exit_code == 1
+    assert "voice_ai.submission" in packages
+    assert audit.exit_code == 0

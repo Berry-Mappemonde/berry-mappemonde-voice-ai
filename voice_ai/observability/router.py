@@ -13,6 +13,16 @@ from voice_ai.observability.render import (
 )
 
 
+def get_router() -> APIRouter:
+    """In-memory ``/metrics`` routes for ``mount_available_extensions``.
+
+    The registry stays in this process. The router does not open a socket
+    and does not read a secret.
+    """
+
+    return create_observability_router(MetricsRegistry())
+
+
 def create_observability_router(registry: MetricsRegistry) -> APIRouter:
     """Return routes for ``GET /metrics`` and ``GET /metrics.json``.
 

@@ -178,6 +178,10 @@ def _attach(app: FastAPI, module: ModuleType) -> str:
             _include(app, module, router)
         return "routers"
     router = getattr(module, "router", None)
+    # `from package.router import ...` binds the submodule on `router`.
+    # That module is not an APIRouter, so keep looking for get_router().
+    if isinstance(router, ModuleType):
+        router = None
     if router is not None:
         _include(app, module, router)
         return "router"

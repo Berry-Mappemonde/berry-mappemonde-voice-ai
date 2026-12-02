@@ -11,7 +11,7 @@ from voice_ai.observability.diagnostics import DiagnosticsReport, build_sample_r
 from voice_ai.observability.labels import LabelRejected
 from voice_ai.observability.registry import METRIC_NAMES, SAMPLE_WINDOW, MetricsRegistry
 from voice_ai.observability.render import PROMETHEUS_CONTENT_TYPE, OpenMetricsRenderer
-from voice_ai.observability.router import create_observability_router
+from voice_ai.observability.router import create_observability_router, get_router
 
 __all__ = [
     "METRIC_NAMES",
@@ -23,5 +23,6 @@ __all__ = [
     "OpenMetricsRenderer",
     "build_sample_report",
     "create_observability_router",
+    "get_router",
     "main",
 ]

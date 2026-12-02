@@ -66,11 +66,12 @@ def test_module_audit_text_and_json() -> None:
         timeout=30,
         check=False,
     )
-    assert text.returncode == 1, text.stderr
+    assert text.returncode == 0, text.stderr
     assert text.stderr == ""
-    assert "status: drift" in text.stdout
+    assert "status: clean" in text.stdout
     assert "Undeclared packages:" in text.stdout
-    assert "voice_ai.integrator" in text.stdout
+    assert "  (none)" in text.stdout
+    assert "voice_ai.integrator" not in text.stdout
     assert "Missing packages:" in text.stdout
 
     document = subprocess.run(
@@ -81,12 +82,13 @@ def test_module_audit_text_and_json() -> None:
         timeout=30,
         check=False,
     )
-    assert document.returncode == 1, document.stderr
+    assert document.returncode == 0, document.stderr
     assert document.stderr == ""
     payload = json.loads(document.stdout)
-    assert payload["clean"] is False
-    assert payload["exit_code"] == 1
-    assert payload["undeclared_packages"] == ["voice_ai.integrator"]
+    assert payload["clean"] is True
+    assert payload["exit_code"] == 0
+    assert payload["undeclared_packages"] == []
     assert payload["missing_packages"] == []
     assert "voice_ai.integrator" in payload["snippet"]
+    assert "voice_ai.submission" in payload["snippet"]
     assert payload["snippet"].startswith("[tool.setuptools]\n")

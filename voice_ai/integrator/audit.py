@@ -1,8 +1,8 @@
 """Compare on-disk ``voice_ai`` packages with ``[tool.setuptools]``.
 
 A package is a directory that contains ``__init__.py``. Data assets are JSON
-files, static web files, and license-style names with no suffix. The scan
-reads the checkout only.
+files, Markdown, static web files, and license-style names with no suffix.
+The scan reads the checkout only.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ DATA_SUFFIXES = frozenset(
         ".jpg",
         ".js",
         ".json",
+        ".md",
         ".png",
         ".svg",
         ".txt",

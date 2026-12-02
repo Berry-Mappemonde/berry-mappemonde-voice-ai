@@ -21,18 +21,24 @@ from voice_ai.integrator.extensions import (
 )
 
 
-@pytest.fixture
-def extra_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    extra = tmp_path / "extra"
-    extra.mkdir()
-    monkeypatch.setattr(voice_ai, "__path__", [*list(voice_ai.__path__), str(extra)])
-    importlib.invalidate_caches()
-    yield extra
+def _forget_known_extensions() -> None:
     for name in list(sys.modules):
         if name in KNOWN_EXTENSIONS or any(
             name.startswith(item + ".") for item in KNOWN_EXTENSIONS
         ):
             sys.modules.pop(name, None)
+
+
+@pytest.fixture
+def extra_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    # The synthetic tree must win over packages that are now in the checkout.
+    _forget_known_extensions()
+    monkeypatch.setattr(voice_ai, "__path__", [str(extra), *list(voice_ai.__path__)])
+    importlib.invalidate_caches()
+    yield extra
+    _forget_known_extensions()
     importlib.invalidate_caches()
 
 
@@ -63,7 +69,7 @@ def _mounted_paths(app: FastAPI) -> list[str]:
     return paths
 
 
-def test_known_extensions_are_skipped_when_absent() -> None:
+def test_known_extensions_mount_present_routers_and_skip_the_rest() -> None:
     app = FastAPI()
 
     @app.get("/healthz")
@@ -71,9 +77,19 @@ def test_known_extensions_are_skipped_when_absent() -> None:
         return {"ok": True}
 
     report = mount_available_extensions(app)
-    assert report.mounted == ()
     assert report.errors == ()
-    assert report.skipped == tuple(SkippedExtension(name, "missing") for name in KNOWN_EXTENSIONS)
+    assert report.mounted == (
+        MountedExtension("voice_ai.demo_ui", "get_router"),
+        MountedExtension("voice_ai.observability", "get_router"),
+    )
+    assert report.skipped == (
+        SkippedExtension("voice_ai.web", "missing"),
+        SkippedExtension("voice_ai.offline_pack", "no-router"),
+        SkippedExtension("voice_ai.compliance", "no-router"),
+        SkippedExtension("voice_ai.outreach", "no-router"),
+    )
+    assert "/demo" in _mounted_paths(app)
+    assert "/metrics" in _mounted_paths(app)
     with TestClient(app) as client:
         response = client.get("/healthz")
     assert response.status_code == 200
@@ -135,7 +151,7 @@ def ping() -> dict[str, bool]:
         ],
     )
     assert report.mounted == (MountedExtension("voice_ai.compliance", "router"),)
-    assert report.skipped == (SkippedExtension("voice_ai.outreach", "missing"),)
+    assert report.skipped == (SkippedExtension("voice_ai.outreach", "no-router"),)
     assert report.errors == (ExtensionFailure("voice_ai.observability", "RuntimeError: boom"),)
     assert "/compliance/ping" in _mounted_paths(app)
     with TestClient(app) as client:
@@ -237,6 +253,30 @@ def mount(app) -> None:
     assert report.errors[0].error.startswith("TypeError:")
     assert report.errors[1].error == "RuntimeError: mount failed"
     assert "/ext-web" not in _mounted_paths(app)
+
+
+def test_real_demo_ui_and_observability_mount_without_type_error() -> None:
+    """A ``router`` submodule must not hide ``get_router()`` on the real packages."""
+
+    _forget_known_extensions()
+    importlib.invalidate_caches()
+    app = FastAPI()
+    report = mount_available_extensions(app)
+    assert report.errors == ()
+    assert report.mounted == (
+        MountedExtension("voice_ai.demo_ui", "get_router"),
+        MountedExtension("voice_ai.observability", "get_router"),
+    )
+    paths = set(_mounted_paths(app))
+    assert "/demo" in paths
+    assert "/metrics" in paths
+    with TestClient(app) as client:
+        demo = client.get("/demo")
+        metrics = client.get("/metrics")
+    assert demo.status_code == 200
+    assert "text/html" in demo.headers["content-type"]
+    assert metrics.status_code == 200
+    assert "text/plain" in metrics.headers["content-type"]
 
 
 def test_second_call_skips_an_already_mounted_extension(extra_path: Path) -> None:

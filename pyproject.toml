@@ -28,21 +28,28 @@ packages = [
     "voice_ai.actions",
     "voice_ai.app",
     "voice_ai.audio_sim",
+    "voice_ai.chaos",
     "voice_ai.compliance",
+    "voice_ai.cost_guard",
     "voice_ai.demo_ui",
+    "voice_ai.dtmf_menu",
     "voice_ai.eval",
     "voice_ai.harness",
+    "voice_ai.integrator",
     "voice_ai.load",
     "voice_ai.narration",
     "voice_ai.naviguide_ext",
     "voice_ai.naviguide",
+    "voice_ai.observability",
     "voice_ai.offline_pack",
     "voice_ai.orchestrator",
+    "voice_ai.outreach",
     "voice_ai.persona",
     "voice_ai.release_check",
     "voice_ai.resilience",
     "voice_ai.security",
     "voice_ai.speech_qa",
+    "voice_ai.submission",
     "voice_ai.tools",
     "voice_ai.twilio_config",
     "voice_ai.upstream",
@@ -59,10 +66,11 @@ packages = [
 "voice_ai.tools" = ["data/*.json"]
 "voice_ai.harness" = ["fixtures/*.json"]
 "voice_ai.offline_pack" = ["knowledge.json"]
+"voice_ai.submission" = ["pack/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q --import-mode=importlib"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
