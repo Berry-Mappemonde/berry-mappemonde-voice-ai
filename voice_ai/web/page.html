@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Berry-Mappemonde — live expedition chart</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #e7f4f1;
+      --muted: #a9c4bf;
+      --sea-0: #06141e;
+      --sea-1: #0b2433;
+      --sea-2: #12384c;
+      --foam: #d7efe8;
+      --brass: #c6a15b;
+      --brass-2: #f0c14a;
+      --route: #8fd0c4;
+      --land: #1d4f48;
+      --flight: #d9c7a4;
+      --ok: #8fd0b4;
+      --warn: #e7b089;
+      --panel: rgba(8, 28, 42, 0.92);
+      --line: rgba(198, 161, 91, 0.38);
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(1200px 500px at 10% -10%, rgba(143, 208, 196, 0.16), transparent 55%),
+        radial-gradient(900px 420px at 100% 0%, rgba(198, 161, 91, 0.12), transparent 50%),
+        var(--sea-0);
+      font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+      line-height: 1.45;
+    }
+
+    h1, h2, h3, .eyebrow {
+      font-family: Palatino, "Iowan Old Style", Georgia, serif;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    header, main, footer { width: min(1180px, calc(100% - 2rem)); margin-inline: auto; }
+
+    header { padding: 1.6rem 0 0.4rem; }
+
+    .eyebrow {
+      margin: 0;
+      color: var(--brass);
+      text-transform: uppercase;
+      letter-spacing: 0.16em;
+      font-size: 0.78rem;
+    }
+
+    h1 { margin: 0.25rem 0 0.4rem; font-size: clamp(1.8rem, 3vw, 2.6rem); }
+
+    .lede, .banner, .hint, footer p { margin: 0; }
+
+    .lede { color: var(--foam); font-size: 1.05rem; }
+
+    .sublede { margin-top: 0.35rem; color: var(--muted); }
+
+    .banner {
+      margin-top: 1rem;
+      padding: 0.85rem 1rem;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--brass-2);
+      border-radius: 12px;
+      background: rgba(18, 56, 76, 0.55);
+    }
+
+    .banner strong { color: var(--brass-2); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(280px, 0.9fr);
+      gap: 1rem;
+      padding: 1rem 0 1.4rem;
+    }
+
+    .chart, .panel {
+      min-width: 0;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .chart { padding: 0.75rem; }
+
+    .chart svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 12px;
+      background: #082433;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+      margin: 0.75rem 0.2rem 0.15rem;
+      padding: 0;
+      list-style: none;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 1.4rem;
+      height: 0.35rem;
+      margin-right: 0.4rem;
+      vertical-align: middle;
+      border-radius: 99px;
+    }
+
+    .swatch-sea { background: var(--route); }
+    .swatch-flight { background: repeating-linear-gradient(90deg, var(--flight) 0 4px, transparent 4px 7px); }
+    .swatch-active { background: var(--brass-2); height: 0.55rem; width: 0.55rem; border-radius: 50%; }
+
+    .panel { padding: 1rem 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+
+    .status-row, .lang, .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+
+    .badge, .state {
+      border-radius: 999px;
+      padding: 0.28rem 0.7rem;
+      font-size: 0.82rem;
+      border: 1px solid var(--line);
+    }
+
+    .badge[data-link="live"] { color: var(--ok); border-color: rgba(143, 208, 180, 0.6); }
+    .badge[data-link="retry"], .badge[data-link="pending"] { color: var(--brass-2); }
+    .badge[data-link="down"] { color: var(--warn); }
+
+    .state[data-state="Narrating"] { color: var(--ok); }
+    .state[data-state="Paused"] { color: var(--brass-2); }
+    .state[data-state="Interrupted"] { color: var(--warn); }
+    .state[data-state="Idle"] { color: var(--foam); }
+
+    .mode { color: var(--muted); min-height: 2.6rem; }
+
+    h2 { margin: 0; font-size: 1.25rem; }
+
+    .progress {
+      height: 0.45rem;
+      border-radius: 99px;
+      background: rgba(215, 239, 232, 0.12);
+      overflow: hidden;
+    }
+
+    .progress span {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, var(--route), var(--brass-2));
+    }
+
+    .progress-label { margin: 0; color: var(--muted); font-size: 0.85rem; }
+
+    .captions { display: grid; gap: 0.55rem; }
+
+    .captions article {
+      padding: 0.55rem 0.7rem;
+      border-radius: 10px;
+      background: rgba(6, 20, 30, 0.45);
+    }
+
+    .captions h3 { margin: 0 0 0.25rem; font-size: 0.78rem; color: var(--brass); text-transform: uppercase; letter-spacing: 0.08em; }
+
+    .captions p { margin: 0; }
+
+    .captions article.is-current { box-shadow: inset 3px 0 0 var(--brass-2); }
+
+    .transcript { max-height: 7.5rem; overflow: auto; color: var(--muted); font-size: 0.92rem; }
+
+    label { display: grid; gap: 0.3rem; min-width: 0; font-size: 0.85rem; color: var(--muted); }
+
+    select, button {
+      max-width: 100%;
+      font: inherit;
+      color: var(--ink);
+      background: #0d3042;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 0.55rem 0.7rem;
+    }
+
+    select { width: 100%; }
+
+    button { cursor: pointer; }
+    button:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--brass-2); outline-offset: 2px; }
+    button[aria-pressed="true"] { border-color: var(--brass-2); color: var(--brass-2); }
+
+    .hint { color: var(--muted); font-size: 0.82rem; }
+
+    .stop-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 14rem;
+      overflow: auto;
+      display: grid;
+      gap: 0.35rem;
+    }
+
+    .stop-list button { width: 100%; text-align: left; }
+    .stop-list button.is-active { border-color: var(--brass-2); background: rgba(240, 193, 74, 0.12); }
+
+    footer {
+      width: min(1180px, calc(100% - 2rem));
+      margin: 0 auto 1.4rem;
+      padding: 0.9rem 1rem;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: rgba(8, 22, 32, 0.95);
+    }
+
+    footer p + p { margin-top: 0.35rem; color: var(--muted); }
+
+    #map .graticule { stroke: rgba(215, 239, 232, 0.16); stroke-width: 0.6; }
+    #map .land { fill: var(--land); stroke: #3d8578; stroke-width: 0.8; }
+    #map .leg { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+    #map .leg-sea { stroke: var(--route); stroke-width: 1.7; }
+    #map .leg-flight { stroke: var(--flight); stroke-width: 1.4; stroke-dasharray: 4 4; }
+    #map .leg.is-active { stroke: var(--brass-2); stroke-width: 3.2; }
+    #map .marker { fill: var(--foam); stroke: #07141e; stroke-width: 0.7; cursor: pointer; }
+    #map .marker.is-flight { fill: var(--flight); }
+    #map .marker.is-origin { fill: var(--route); }
+    #map .marker.is-active { fill: var(--brass-2); }
+    #map .halo { fill: none; stroke: var(--brass-2); stroke-width: 1.2; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      #map .halo { animation: pulse 1.8s ease-out infinite; }
+    }
+
+    @keyframes pulse {
+      0% { opacity: 0.9; }
+      100% { opacity: 0.15; }
+    }
+
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; }
+      .actions, .lang { align-items: stretch; }
+      .actions button, select, .lang button { flex: 1 1 auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Berry-Mappemonde</p>
+    <h1>Live expedition chart</h1>
+    <p class="lede" id="facts">Official departure 2027-05-15 · 38747 nautical miles · crew of 6.</p>
+    <p class="sublede" id="simulation-sum">The 2026 virtual simulation legs add up to 39384 nautical miles. That sum is not the official route.</p>
+    <p class="banner" id="film-banner">
+      <strong>2026 virtual simulation.</strong>
+      The film on this chart is the 2026 virtual simulation. It is not live boat telemetry.
+      Le film de cette carte est la simulation virtuelle de 2026. Ce n'est pas la télémétrie du bateau en direct.
+    </p>
+  </header>
+  <main class="layout">
+    <section class="chart" aria-labelledby="map-heading">
+      <h2 id="map-heading" class="eyebrow">Route</h2>
+      <svg id="map" viewBox="0 0 960 480" role="img" aria-labelledby="map-title">
+        <title id="map-title">Vendored expedition route</title>
+        <rect class="ocean" width="960" height="480" fill="#082433"></rect>
+        <g id="graticule"></g>
+        <g id="land"></g>
+        <g id="route"></g>
+        <g id="markers"></g>
+        <g transform="translate(908,42)" aria-hidden="true">
+          <circle r="16" fill="none" stroke="#c6a15b"></circle>
+          <path d="M0,-12 L3,0 L0,12 L-3,0 Z" fill="#c6a15b"></path>
+          <text y="-20" text-anchor="middle" fill="#e7f4f1" font-size="10">N</text>
+        </g>
+      </svg>
+      <ul class="legend">
+        <li><span class="swatch swatch-sea"></span>Sea leg</li>
+        <li><span class="swatch swatch-flight"></span>Flight transfer</li>
+        <li><span class="swatch swatch-active"></span>Active stopover</li>
+      </ul>
+    </section>
+    <aside class="panel">
+      <div class="status-row">
+        <span class="badge" id="link-badge" data-link="pending">Connecting</span>
+        <span class="state" id="captain-state" data-state="Idle">Idle</span>
+      </div>
+      <p class="mode" id="mode-note">No live call is streaming. This is a read-only chapter preview.</p>
+      <div class="lang" role="group" aria-label="Caption language">
+        <button type="button" id="lang-en" aria-pressed="true">EN</button>
+        <button type="button" id="lang-fr" aria-pressed="false">FR</button>
+      </div>
+      <h2 id="chapter-title">Waiting for the local film</h2>
+      <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="progress-bar"></span>
+      </div>
+      <p class="progress-label" id="progress-label">Chapter progress</p>
+      <div class="captions">
+        <article id="caption-card-en" lang="en">
+          <h3>English caption</h3>
+          <p id="caption-en" aria-live="polite"></p>
+          <p class="transcript" id="chapter-text-en"></p>
+        </article>
+        <article id="caption-card-fr" lang="fr">
+          <h3>Légende française</h3>
+          <p id="caption-fr" aria-live="polite"></p>
+          <p class="transcript" id="chapter-text-fr"></p>
+        </article>
+      </div>
+      <label for="chapter-preview">Chapter preview
+        <select id="chapter-preview" disabled></select>
+      </label>
+      <div class="actions">
+        <button type="button" id="preview-play" disabled>Preview film</button>
+        <button type="button" id="preview-stop" disabled>Stop preview</button>
+      </div>
+      <p class="hint">Read-only. A preview stays in this browser. It does not start a call, write a route, or take a payment.</p>
+      <ol class="stop-list" id="stop-list"></ol>
+    </aside>
+  </main>
+  <footer id="payment-footer">
+    <p>The Captain never takes a payment by phone. This screen does not accept a pledge, a card, or a PayPal payment.</p>
+    <p>Le capitaine n'accepte aucun paiement par téléphone. Cet écran n'accepte ni promesse de don, ni carte, ni paiement PayPal.</p>
+  </footer>
+  <noscript>
+    <p>This chart uses the browser's own JavaScript. It does not load a script from another site.</p>
+  </noscript>
+  <script>
+    (function () {
+      var WIDTH = 960;
+      var HEIGHT = 480;
+      var EVENTS = [
+        "chapter_started",
+        "chapter_paused",
+        "chapter_resumed",
+        "chapter_completed",
+        "narration_interrupted"
+      ];
+      var LAND = [
+        [[-166,65],[-153,59],[-141,60],[-130,55],[-124,49],[-124,40],[-117,32],[-110,24],[-105,21],[-97,16],[-90,16],[-81,25],[-80,31],[-76,35],[-70,41],[-67,45],[-60,47],[-56,52],[-64,60],[-78,62],[-95,66],[-120,69],[-141,70],[-156,71],[-166,65]],
+        [[-81,8],[-77,6],[-70,12],[-61,8],[-50,0],[-35,-5],[-35,-8],[-39,-16],[-40,-22],[-48,-28],[-52,-33],[-62,-40],[-65,-50],[-71,-55],[-75,-52],[-73,-42],[-70,-18],[-77,-5],[-80,1],[-81,8]],
+        [[-9,37],[-9,43],[-8,52],[-5,59],[2,62],[8,58],[12,66],[20,70],[28,71],[30,60],[24,45],[16,41],[10,44],[3,43],[-2,43],[-6,36],[-9,37]],
+        [[-17,14],[-16,21],[-9,32],[0,36],[10,37],[12,30],[32,31],[43,12],[51,12],[42,0],[35,-20],[32,-29],[19,-35],[18,-33],[12,-17],[9,4],[-6,5],[-16,12],[-17,14]],
+        [[28,41],[40,37],[48,30],[56,26],[68,25],[72,19],[88,22],[97,8],[104,1],[109,14],[109,22],[120,23],[122,31],[128,35],[135,35],[140,46],[145,50],[160,62],[178,66],[178,71],[140,73],[80,73],[60,68],[44,60],[40,50],[30,45],[28,41]],
+        [[113,-22],[122,-18],[128,-14],[136,-12],[142,-11],[146,-16],[151,-24],[153,-28],[150,-38],[145,-39],[137,-35],[124,-33],[115,-34],[114,-28],[113,-22]],
+        [[-68,76],[-60,82],[-44,83],[-22,80],[-20,70],[-44,60],[-52,63],[-68,76]],
+        [[43,-12],[50,-15],[50,-25],[44,-25],[43,-16],[43,-12]],
+        [[130,31],[132,34],[136,35],[140,36],[141,41],[145,43],[141,45],[139,41],[136,35],[132,33],[130,31]],
+        [[166,-47],[172,-41],[178,-37],[178,-41],[174,-46],[168,-47],[166,-47]]
+      ];
+
+      var expedition = null;
+      var chapterId = null;
+      var sentenceIndex = 0;
+      var activeLang = "en";
+      var captainState = "Idle";
+      var liveSeen = false;
+      var previewTimer = null;
+      var eventSource = null;
+      var reconnectTimer = null;
+      var attempt = 0;
+      var pending = [];
+      var svg = document.getElementById("map");
+      var ns = svg.namespaceURI;
+      var linkBadge = document.getElementById("link-badge");
+      var stateNode = document.getElementById("captain-state");
+      var modeNote = document.getElementById("mode-note");
+      var titleNode = document.getElementById("chapter-title");
+      var progress = document.getElementById("progress");
+      var progressBar = document.getElementById("progress-bar");
+      var progressLabel = document.getElementById("progress-label");
+      var captionEn = document.getElementById("caption-en");
+      var captionFr = document.getElementById("caption-fr");
+      var textEn = document.getElementById("chapter-text-en");
+      var textFr = document.getElementById("chapter-text-fr");
+      var cardEn = document.getElementById("caption-card-en");
+      var cardFr = document.getElementById("caption-card-fr");
+      var previewSelect = document.getElementById("chapter-preview");
+      var previewPlay = document.getElementById("preview-play");
+      var previewStop = document.getElementById("preview-stop");
+      var stopList = document.getElementById("stop-list");
+      var facts = document.getElementById("facts");
+      var filmBanner = document.getElementById("film-banner");
+      var simulationSum = document.getElementById("simulation-sum");
+
+      function wrapLon(lon) {
+        if (!Number.isFinite(lon) || (lon >= -180 && lon <= 180)) return lon;
+        var x = lon;
+        if (Math.abs(x) > 720) x = x % 360;
+        var guard = 0;
+        while (x > 180 && guard < 8) { x -= 360; guard += 1; }
+        guard = 0;
+        while (x < -180 && guard < 8) { x += 360; guard += 1; }
+        return x;
+      }
+
+      function unwrapLon(ref, lon) {
+        if (!Number.isFinite(ref) || !Number.isFinite(lon)) return lon;
+        var x = lon;
+        var guard = 0;
+        while (x - ref > 180 && guard < 8) { x -= 360; guard += 1; }
+        guard = 0;
+        while (x - ref < -180 && guard < 8) { x += 360; guard += 1; }
+        return x;
+      }
+
+      function splitAtDateline(segments, lat, lon, previous, unwrapped) {
+        var boundary = unwrapped > 180 ? 180 : -180;
+        var span = unwrapped - previous;
+        var current = segments[segments.length - 1];
+        var originLat = current[current.length - 1][0];
+        if (span === 0) {
+          current.push([lat, lon]);
+          return;
+        }
+        var fraction = (boundary - previous) / span;
+        if (fraction < 0) fraction = 0;
+        if (fraction > 1) fraction = 1;
+        var crossLat = originLat + (lat - originLat) * fraction;
+        current.push([crossLat, boundary]);
+        var other = boundary === 180 ? -180 : 180;
+        segments.push([[crossLat, other], [lat, lon]]);
+      }
+
+      function splitAntimeridian(points) {
+        if (!points.length) return [];
+        var normalized = [];
+        for (var i = 0; i < points.length; i += 1) {
+          var lat = Number(points[i][0]);
+          var lon = wrapLon(Number(points[i][1]));
+          if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90) return [];
+          normalized.push([lat, lon]);
+        }
+        var segments = [[normalized[0]]];
+        var previous = normalized[0][1];
+        for (var index = 1; index < normalized.length; index += 1) {
+          var point = normalized[index];
+          var unwrapped = unwrapLon(previous, point[1]);
+          if (unwrapped > 180 || unwrapped < -180) {
+            splitAtDateline(segments, point[0], point[1], previous, unwrapped);
+          } else {
+            segments[segments.length - 1].push(point);
+          }
+          previous = point[1];
+        }
+        return segments;
+      }
+
+      function project(lat, lon) {
+        return [((lon + 180) / 360) * WIDTH, ((90 - lat) / 180) * HEIGHT];
+      }
+
+      function pointString(piece) {
+        var parts = [];
+        for (var i = 0; i < piece.length; i += 1) {
+          var xy = project(piece[i][0], piece[i][1]);
+          parts.push(xy[0].toFixed(2) + " " + xy[1].toFixed(2));
+        }
+        return parts.join(" ");
+      }
+
+      function clearNode(node) {
+        while (node.firstChild) node.removeChild(node.firstChild);
+      }
+
+      function el(name) {
+        return document.createElementNS(ns, name);
+      }
+
+      function drawBase() {
+        var graticule = document.getElementById("graticule");
+        var land = document.getElementById("land");
+        if (graticule.childNodes.length) return;
+        var lon;
+        var lat;
+        for (lon = -180; lon <= 180; lon += 30) {
+          var meridian = el("line");
+          var north = project(90, lon);
+          var south = project(-90, lon);
+          meridian.setAttribute("x1", north[0].toFixed(2));
+          meridian.setAttribute("y1", north[1].toFixed(2));
+          meridian.setAttribute("x2", south[0].toFixed(2));
+          meridian.setAttribute("y2", south[1].toFixed(2));
+          meridian.setAttribute("class", "graticule");
+          graticule.appendChild(meridian);
+        }
+        for (lat = -60; lat <= 60; lat += 30) {
+          var parallel = el("line");
+          var west = project(lat, -180);
+          var east = project(lat, 180);
+          parallel.setAttribute("x1", west[0].toFixed(2));
+          parallel.setAttribute("y1", west[1].toFixed(2));
+          parallel.setAttribute("x2", east[0].toFixed(2));
+          parallel.setAttribute("y2", east[1].toFixed(2));
+          parallel.setAttribute("class", "graticule");
+          graticule.appendChild(parallel);
+        }
+        LAND.forEach(function (ring) {
+          var polygon = el("polygon");
+          polygon.setAttribute("class", "land");
+          polygon.setAttribute("points", pointString(ring.map(function (pair) {
+            return [pair[1], pair[0]];
+          })));
+          land.appendChild(polygon);
+        });
+      }
+
+      function setLink(label, kind) {
+        linkBadge.textContent = label;
+        linkBadge.setAttribute("data-link", kind);
+      }
+
+      function setState(next) {
+        captainState = next;
+        stateNode.textContent = next;
+        stateNode.setAttribute("data-state", next);
+      }
+
+      function setMode(text) {
+        modeNote.textContent = text;
+      }
+
+      function retryDelay(count) {
+        var power = Math.min(count - 1, 6);
+        var wait = 500 * Math.pow(2, power);
+        return wait > 30000 ? 30000 : wait;
+      }
+
+      function stopTimer() {
+        if (previewTimer !== null) {
+          clearInterval(previewTimer);
+          previewTimer = null;
+        }
+        previewStop.disabled = previewTimer === null;
+      }
+
+      function currentChapter() {
+        if (!expedition) return null;
+        for (var i = 0; i < expedition.chapters.length; i += 1) {
+          if (expedition.chapters[i].id === chapterId) return expedition.chapters[i];
+        }
+        return expedition.chapters[0] || null;
+      }
+
+      function sentencesFor(chapter, lang) {
+        if (!chapter || !chapter.sentences) return [];
+        var lines = chapter.sentences[lang];
+        return lines || [];
+      }
+
+      function lineAt(chapter, lang) {
+        var lines = sentencesFor(chapter, lang);
+        if (!lines.length) return "";
+        var cursor = sentenceIndex;
+        if (cursor < 0) cursor = 0;
+        if (cursor >= lines.length) cursor = lines.length - 1;
+        return lines[cursor];
+      }
+
+      function localized(bucket) {
+        if (!bucket) return "";
+        return bucket[activeLang] || bucket.en || bucket.fr || "";
+      }
+
+      function stopById(stopId) {
+        if (!expedition) return null;
+        for (var i = 0; i < expedition.stopovers.length; i += 1) {
+          if (expedition.stopovers[i].id === stopId) return expedition.stopovers[i];
+        }
+        return null;
+      }
+
+      function stopLabel(stopId) {
+        var stop = stopById(stopId);
+        if (!stop) return "";
+        return activeLang === "fr" ? stop.name_fr : stop.name_en;
+      }
+
+      function chapterForStop(stopId) {
+        var chapters = expedition.chapters;
+        var i;
+        for (i = 0; i < chapters.length; i += 1) {
+          if (chapters[i].stop_id === stopId) return chapters[i];
+        }
+        for (i = 0; i < chapters.length; i += 1) {
+          if (chapters[i].origin_stop_id === stopId) return chapters[i];
+        }
+        return null;
+      }
+
+      function fillChapters() {
+        clearNode(previewSelect);
+        expedition.chapters.forEach(function (chapter) {
+          var option = document.createElement("option");
+          option.value = chapter.id;
+          var from = localized(chapter.from_name) || stopLabel(chapter.origin_stop_id);
+          var to = localized(chapter.to_name) || stopLabel(chapter.stop_id);
+          option.textContent = from && to ? chapter.id + " · " + from + " → " + to : chapter.id;
+          previewSelect.appendChild(option);
+        });
+        previewSelect.disabled = expedition.chapters.length === 0;
+        previewPlay.disabled = expedition.chapters.length === 0;
+      }
+
+      function renderFacts() {
+        var factsBody = expedition.facts;
+        facts.textContent = "Official departure " + factsBody.departure_date
+          + " · " + factsBody.route_nm + " nautical miles · crew of " + factsBody.crew_count + ".";
+        simulationSum.textContent = "The " + factsBody.simulation_year
+          + " virtual simulation legs add up to " + factsBody.simulated_approach_nm
+          + " nautical miles. That sum is not the official route.";
+        filmBanner.textContent = expedition.film.label_en + " " + expedition.film.label_fr;
+      }
+
+      function drawRoute(chapter) {
+        var route = document.getElementById("route");
+        clearNode(route);
+        var stops = expedition.stopovers;
+        for (var i = 1; i < stops.length; i += 1) {
+          var pieces = splitAntimeridian([
+            [stops[i - 1].latitude, stops[i - 1].longitude],
+            [stops[i].latitude, stops[i].longitude]
+          ]);
+          var active = chapter
+            && chapter.origin_stop_id === stops[i - 1].id
+            && chapter.stop_id === stops[i].id;
+          var dashed = stops[i].transport === "flight";
+          pieces.forEach(function (piece) {
+            var line = el("polyline");
+            line.setAttribute("points", pointString(piece));
+            line.setAttribute("class", "leg " + (dashed ? "leg-flight" : "leg-sea") + (active ? " is-active" : ""));
+            route.appendChild(line);
+          });
+        }
+      }
+
+      function drawMarkers(chapter) {
+        var markers = document.getElementById("markers");
+        clearNode(markers);
+        expedition.stopovers.forEach(function (stop) {
+          var xy = project(stop.latitude, stop.longitude);
+          var active = chapter && chapter.stop_id === stop.id;
+          var origin = chapter && chapter.origin_stop_id === stop.id;
+          if (active) {
+            var halo = el("circle");
+            halo.setAttribute("cx", xy[0].toFixed(2));
+            halo.setAttribute("cy", xy[1].toFixed(2));
+            halo.setAttribute("r", "11");
+            halo.setAttribute("class", "halo");
+            markers.appendChild(halo);
+          }
+          var dot = el("circle");
+          dot.setAttribute("cx", xy[0].toFixed(2));
+          dot.setAttribute("cy", xy[1].toFixed(2));
+          dot.setAttribute("r", active ? "6" : "3.4");
+          var markerClass = "marker";
+          if (stop.transport === "flight") markerClass += " is-flight";
+          if (origin) markerClass += " is-origin";
+          if (active) markerClass += " is-active";
+          dot.setAttribute("class", markerClass);
+          dot.setAttribute("role", "button");
+          dot.setAttribute("tabindex", "0");
+          var name = activeLang === "fr" ? stop.name_fr : stop.name_en;
+          dot.setAttribute("aria-label", name);
+          var title = el("title");
+          title.textContent = name;
+          dot.appendChild(title);
+          dot.addEventListener("click", function () { selectStop(stop.id); });
+          dot.addEventListener("keydown", function (event) {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              selectStop(stop.id);
+            }
+          });
+          markers.appendChild(dot);
+        });
+      }
+
+      function renderStops(chapter) {
+        clearNode(stopList);
+        expedition.stopovers.forEach(function (stop) {
+          var item = document.createElement("li");
+          var button = document.createElement("button");
+          button.type = "button";
+          var name = activeLang === "fr" ? stop.name_fr : stop.name_en;
+          button.textContent = String(stop.order + 1) + ". " + name;
+          var active = chapter && (chapter.stop_id === stop.id || chapter.origin_stop_id === stop.id);
+          if (active) button.className = "is-active";
+          button.addEventListener("click", function () { selectStop(stop.id); });
+          item.appendChild(button);
+          stopList.appendChild(item);
+        });
+      }
+
+      function render() {
+        if (!expedition) return;
+        var chapter = currentChapter();
+        if (chapter && chapterId !== chapter.id) chapterId = chapter.id;
+        drawBase();
+        drawRoute(chapter);
+        drawMarkers(chapter);
+        renderStops(chapter);
+        setState(captainState);
+        document.getElementById("lang-en").setAttribute("aria-pressed", activeLang === "en" ? "true" : "false");
+        document.getElementById("lang-fr").setAttribute("aria-pressed", activeLang === "fr" ? "true" : "false");
+        cardEn.classList.toggle("is-current", activeLang === "en");
+        cardFr.classList.toggle("is-current", activeLang === "fr");
+        if (!chapter) {
+          titleNode.textContent = "No chapter in the local film";
+          captionEn.textContent = "";
+          captionFr.textContent = "";
+          textEn.textContent = "";
+          textFr.textContent = "";
+          progressBar.style.width = "0%";
+          progress.setAttribute("aria-valuenow", "0");
+          progressLabel.textContent = "No chapter";
+          return;
+        }
+        if (previewSelect.value !== chapter.id) previewSelect.value = chapter.id;
+        var from = localized(chapter.from_name) || stopLabel(chapter.origin_stop_id);
+        var to = localized(chapter.to_name) || stopLabel(chapter.stop_id);
+        titleNode.textContent = from && to ? from + " → " + to : chapter.id;
+        captionEn.textContent = lineAt(chapter, "en");
+        captionFr.textContent = lineAt(chapter, "fr");
+        textEn.textContent = sentencesFor(chapter, "en").join(" ");
+        textFr.textContent = sentencesFor(chapter, "fr").join(" ");
+        var lines = sentencesFor(chapter, activeLang);
+        var count = lines.length || 1;
+        var step = lines.length ? Math.min(sentenceIndex + 1, lines.length) : 0;
+        var percent = lines.length ? Math.round((step / count) * 100) : 0;
+        progressBar.style.width = percent + "%";
+        progress.setAttribute("aria-valuenow", String(percent));
+        var chapterNo = chapter.index + 1;
+        var chapterCount = expedition.chapters.length;
+        progressLabel.textContent = lines.length
+          ? "Chapter " + chapterNo + " of " + chapterCount + " · sentence " + step + " of " + lines.length
+          : "Chapter " + chapterNo + " of " + chapterCount;
+        previewStop.disabled = previewTimer === null;
+      }
+
+      function selectChapter(id, sentence, preview) {
+        chapterId = id;
+        sentenceIndex = sentence || 0;
+        if (preview && !liveSeen) {
+          setMode("No live call is streaming. This is a read-only chapter preview.");
+          setState("Idle");
+        } else if (preview && liveSeen) {
+          setMode("Previewing a chapter in this browser. The live call is unchanged.");
+        }
+        render();
+      }
+
+      function selectStop(stopId) {
+        stopTimer();
+        var chapter = chapterForStop(stopId);
+        if (!chapter) return;
+        selectChapter(chapter.id, 0, true);
+      }
+
+      function advancePreview() {
+        var chapter = currentChapter();
+        if (!chapter) return;
+        var lines = sentencesFor(chapter, activeLang);
+        var count = Math.max(lines.length, 1);
+        sentenceIndex += 1;
+        if (sentenceIndex >= count) {
+          var nextIndex = chapter.index + 1;
+          if (nextIndex >= expedition.chapters.length) {
+            stopTimer();
+            sentenceIndex = Math.max(0, count - 1);
+            setState("Idle");
+            setMode("Preview finished. No live call is streaming.");
+            render();
+            return;
+          }
+          chapterId = expedition.chapters[nextIndex].id;
+          sentenceIndex = 0;
+        }
+        setState("Narrating");
+        render();
+      }
+
+      function startPreview() {
+        if (!expedition || !expedition.chapters.length) return;
+        if (liveSeen) {
+          setMode("A live call is streaming. Use the chapter list to look, without moving the call.");
+          return;
+        }
+        stopTimer();
+        if (!chapterId) chapterId = expedition.chapters[0].id;
+        setState("Narrating");
+        setMode("Preview. This browser is walking the 2026 virtual simulation. It is not a live call.");
+        render();
+        previewTimer = setInterval(advancePreview, 1200);
+        previewStop.disabled = false;
+      }
+
+      function applyEvent(event) {
+        var type = event.type;
+        if (type === "chapter_started" || type === "chapter_resumed") setState("Narrating");
+        else if (type === "chapter_paused") setState("Paused");
+        else if (type === "narration_interrupted") setState("Interrupted");
+        else if (type === "chapter_completed") setState("Idle");
+        else return;
+        if (typeof event.chapter_id === "string") chapterId = event.chapter_id;
+        if (typeof event.sentence_index === "number" && event.sentence_index >= 0) {
+          sentenceIndex = event.sentence_index;
+        }
+        if (event.lang === "en" || event.lang === "fr") activeLang = event.lang;
+        setMode("Following the live narration. The film is the 2026 virtual simulation, not a live boat fix.");
+        render();
+      }
+
+      function onNarration(event) {
+        stopTimer();
+        liveSeen = true;
+        if (!expedition) {
+          pending.push(event);
+          return;
+        }
+        applyEvent(event);
+      }
+
+      function connectEvents() {
+        if (typeof EventSource !== "function") {
+          setLink("Offline", "down");
+          setMode("This browser has no event stream. Chapter preview still works.");
+          return;
+        }
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        setLink(attempt ? "Reconnecting" : "Connecting", attempt ? "retry" : "pending");
+        var closed = false;
+        eventSource = new EventSource('/events');
+        eventSource.onopen = function () {
+          attempt = 0;
+          setLink("Live", "live");
+        };
+        eventSource.onerror = function () {
+          if (closed) return;
+          closed = true;
+          var source = eventSource;
+          eventSource = null;
+          if (source) source.close();
+          attempt += 1;
+          var wait = retryDelay(attempt);
+          setLink("Reconnecting", "retry");
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(connectEvents, wait);
+        };
+        EVENTS.forEach(function (name) {
+          eventSource.addEventListener(name, function (message) {
+            var payload = null;
+            try {
+              payload = JSON.parse(message.data);
+            } catch (error) {
+              return;
+            }
+            if (!payload || typeof payload !== "object") return;
+            onNarration(payload);
+          });
+        });
+      }
+
+      function applyExpedition(payload) {
+        expedition = payload;
+        renderFacts();
+        if (!chapterId && payload.chapters.length) chapterId = payload.chapters[0].id;
+        fillChapters();
+        if (!liveSeen) {
+          setMode("No live call is streaming. This is a read-only chapter preview.");
+          setState("Idle");
+        }
+        pending.forEach(applyEvent);
+        pending = [];
+        render();
+      }
+
+      previewSelect.addEventListener("change", function () {
+        stopTimer();
+        selectChapter(previewSelect.value, 0, true);
+      });
+      previewPlay.addEventListener("click", startPreview);
+      previewStop.addEventListener("click", function () {
+        stopTimer();
+        if (!liveSeen) {
+          setState("Idle");
+          setMode("Preview stopped. No live call is streaming.");
+        }
+        render();
+      });
+      document.getElementById("lang-en").addEventListener("click", function () {
+        activeLang = "en";
+        fillChapters();
+        render();
+      });
+      document.getElementById("lang-fr").addEventListener("click", function () {
+        activeLang = "fr";
+        fillChapters();
+        render();
+      });
+
+      fetch("/api/expedition").then(function (response) {
+        if (!response.ok) throw new Error("local chart unavailable");
+        return response.json();
+      }).then(applyExpedition).catch(function () {
+        setMode("The local expedition chart could not be read.");
+      });
+      connectEvents();
+    }());
+  </script>
+</body>
+</html>

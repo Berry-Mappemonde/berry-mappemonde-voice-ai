@@ -3,6 +3,8 @@
 ``GET /healthz`` reports snapshot freshness and no secrets.
 ``GET /events`` and ``WebSocket /events`` stream map-sync events.
 ``GET /events?once=true`` sends the events already published and then closes.
+``GET /ui`` and ``GET /`` serve the local live-map page.
+``GET /api/expedition`` returns the vendored route and film chapters.
 ``POST /twiml`` and ``WebSocket /ws`` are Conversation Relay.
 
 Run with ``uvicorn voice_ai.orchestrator.app:create_captain_app --factory
@@ -36,6 +38,7 @@ from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_rela
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
+from voice_ai.web import mount_live_map
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -125,6 +128,7 @@ def create_captain_app(
             tokens=application.state.tokens,
         )
 
+    mount_live_map(application)
     return application
 
 

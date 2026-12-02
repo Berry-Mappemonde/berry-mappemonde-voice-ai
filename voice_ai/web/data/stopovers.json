@@ -1,0 +1,25 @@
+{
+  "source": "vendored-harbors",
+  "note": "Local harbor positions for the vendored stop ids. They are not a live boat fix.",
+  "stops": {
+    "la-rochelle": {"latitude": 46.159, "longitude": -1.152},
+    "ajaccio": {"latitude": 41.919, "longitude": 8.739},
+    "fort-de-france": {"latitude": 14.604, "longitude": -61.074},
+    "pointe-a-pitre": {"latitude": 16.241, "longitude": -61.533},
+    "gustavia": {"latitude": 17.896, "longitude": -62.85},
+    "marigot": {"latitude": 18.07, "longitude": -63.085},
+    "cayenne": {"latitude": 4.852, "longitude": -52.272},
+    "halifax": {"latitude": 44.649, "longitude": -63.575},
+    "saint-pierre": {"latitude": 46.781, "longitude": -56.177},
+    "halifax-return": {"latitude": 44.649, "longitude": -63.575},
+    "cayenne-return": {"latitude": 4.852, "longitude": -52.272},
+    "papeete": {"latitude": -17.535, "longitude": -149.569},
+    "mata-utu": {"latitude": -13.282, "longitude": -176.173},
+    "noumea": {"latitude": -22.276, "longitude": 166.457},
+    "dzaoudzi": {"latitude": -12.787, "longitude": 45.275},
+    "tromelin": {"latitude": -15.892, "longitude": 54.524},
+    "saint-gilles": {"latitude": -21.055, "longitude": 55.228},
+    "europa": {"latitude": -22.344, "longitude": 40.363},
+    "la-rochelle-return": {"latitude": 46.203, "longitude": -1.367}
+  }
+}
