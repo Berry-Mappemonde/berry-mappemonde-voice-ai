@@ -27,10 +27,10 @@ from voice_ai.app.language import (
     prompt_language,
 )
 from voice_ai.app.relay import CallTokenStore
-from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.narration import NarrationState
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
-from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
 from voice_ai.persona.film import SpokenLine
 
 logger = logging.getLogger(__name__)
@@ -206,9 +206,9 @@ class CaptainRelaySession:
         spoken = "".join(streamed) if streamed else turn.text
         if spoken.strip() and self._reply_unsettled:
             self.orchestrator.history.append(
-                {"role": "assistant", "content": mask_card_runs(spoken)}
+                {"role": "assistant", "content": redact_stored_text(spoken)}
             )
-        self.orchestrator.persist_caller(self.caller_id, mask_card_runs(spoken))
+        self.orchestrator.persist_caller(self.caller_id, redact_stored_text(spoken))
         if generation != self._generation:
             return
         if self.orchestrator.narration is not None and (resume_film or turn.start_narration):
@@ -265,7 +265,7 @@ class CaptainRelaySession:
         if history and history[-1].get("role") == "assistant":
             history.pop()
         if spoken:
-            history.append({"role": "assistant", "content": mask_card_runs(spoken)})
+            history.append({"role": "assistant", "content": redact_stored_text(spoken)})
         self._reply_unsettled = False
 
     async def _cancel_stream(self) -> None:

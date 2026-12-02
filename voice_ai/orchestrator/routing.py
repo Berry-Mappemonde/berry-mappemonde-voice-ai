@@ -86,6 +86,7 @@ _HANDOFF = (
     "équipage",
     "un humain",
     "une personne",
+    "quelqu'un",
 )
 _NARRATION = (
     "raconte-moi le voyage",

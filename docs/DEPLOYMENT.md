@@ -29,8 +29,9 @@ Routes that do exist today:
 - `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML. A missing or bad signature is `403`.
 - `GET` is not accepted on `/twiml`.
 - `/ws` accepts only a socket whose `token` query was issued by that same process in the last 120 seconds. The token store is in memory, so the web service must stay at one instance.
+- `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read. When it is set, caller memory is stored under a salted hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `KILL_SWITCH`, `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `KILL_SWITCH`, `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
@@ -66,7 +67,8 @@ Set these in the dashboard when Render prompts. Do not put them in git.
 | `ELEVENLABS_VOICE_ID` | ElevenLabs **voice id**, not the display name. Empty uses the provider default |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
-| `VOICE_AI_CALLER_SALT` | Long random string. The process hashes caller numbers with it. If it is missing, caller memory is not persisted |
+| `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
+| `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
 | `VOICE_AI_HANDOFF_NUMBER` | Crew number in E.164. Reserved for handoff. This image does not dial it |
 | `DAILY_CALL_MINUTES_CAP` | Integer minutes. Reserved. Not enforced by this process |
 
@@ -156,7 +158,8 @@ This repository speaks raw Conversation Relay: the app returns `<Connect><Conver
 
 Walk this before the number is public, and again before any SMS, handoff, or caller memory ships.
 
-- [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
+- [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. The process reads it. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
+- [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
 - [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
 - [ ] `VOICE_AI_HANDOFF_NUMBER` is the crew number, in E.164, kept for a later human callback. This TwiML has no `<Dial>`. A handoff is a ticket recorded by the Captain, not a live transfer. Do not tell a caller they are being transferred.
 - [ ] `KILL_SWITCH` is the string `false`. The process does not read it yet. The operational stop today is: unassign the phone number from the TwiML App, or clear the Voice URL. Do that before debugging a bad deploy.

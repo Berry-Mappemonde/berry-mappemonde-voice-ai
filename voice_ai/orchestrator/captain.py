@@ -1,9 +1,12 @@
 """One Captain for a single call.
 
 Money requests are refused by the persona gate before any language model
-runs. Other questions use a Track 1 tool when the utterance names one, and
-otherwise the fallback model. Every spoken answer goes through the number
-guard. Caller memory is keyed by a salted SHA-256 digest.
+runs. A request for the crew opens a warm ticket the same way, with no model
+call. Other questions use a Track 1 tool when the utterance names one, and
+otherwise the fallback model. Email addresses and phone numbers are removed
+before the model sees the turn and before history is stored. Every spoken
+answer goes through the number guard. Caller memory is keyed by a salted
+SHA-256 digest.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from voice_ai.actions import (
     SmsLinkError,
     allowlisted_url,
 )
+from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
@@ -88,7 +92,33 @@ _NO_SMS = {
     "en": "I can send the public expedition page when I have a phone number for this call.",
     "fr": "Je peux envoyer la page publique de l'expédition quand j'ai un numéro pour cet appel.",
 }
+_HANDOFF_ACK = {
+    "en": "Captain speaking. I will leave a callback note for the crew.",
+    "fr": "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage.",
+}
 _SALT_WARNING = "VOICE_AI_CALLER_SALT is unset; caller memory will stay in the call only"
+
+
+def redact_stored_text(text: str) -> str:
+    """Mask card-like runs and redact email addresses and phone numbers."""
+
+    if not isinstance(text, str) or text == "":
+        return text
+    return redact_pii(mask_card_runs(text))
+
+
+def _redact_model_history(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Copy history with caller contact data removed from every text field."""
+
+    redacted: list[dict[str, str]] = []
+    for turn in history:
+        copy = dict(turn)
+        for key in ("content", "text"):
+            value = copy.get(key)
+            if isinstance(value, str):
+                copy[key] = redact_stored_text(value)
+        redacted.append(copy)
+    return redacted
 
 
 class _PersonaGate:
@@ -293,11 +323,11 @@ class CaptainOrchestrator:
         )
 
     def stored_user_text(self, text: str) -> str:
-        """Text safe to keep. A money turn is replaced; card-like runs are masked."""
+        """Text safe to keep. A money turn is replaced; contact data is redacted."""
 
         if is_money_request(text):
             return MONEY_HISTORY_PLACEHOLDER
-        return mask_card_runs(text)
+        return redact_stored_text(text)
 
     def switch_language(self, language: str) -> NarrationCursor | None:
         """Keep the narration cursor and speak the other local film."""
@@ -328,6 +358,9 @@ class CaptainOrchestrator:
     ) -> CaptainTurn:
         """Answer one barge-in. A payment request never reaches the model.
 
+        A request for the crew opens a warm ticket and returns a short
+        confirmation, also before the model. Email addresses and phone numbers
+        are redacted on the text the model sees and on the text that is stored.
         ``commit`` False leaves history to the caller. ``history_override`` is
         the history the model sees, without the current user turn.
         ``token_sink`` receives guarded deltas while the model is streaming.
@@ -340,6 +373,8 @@ class CaptainOrchestrator:
             draft = self._refuse_money(text, call_id=call_id, sms_to=sms_to)
         elif not decision.allowed:
             draft = self._blocked()
+        elif wants_handoff(text):
+            draft = self._crew_handoff(text, call_id=call_id, sms_to=sms_to)
         elif _language_only(text):
             draft = self._language_ack(text)
         elif wants_narration(text):
@@ -458,6 +493,22 @@ class CaptainOrchestrator:
             handoff=ticket,
         )
 
+    def _crew_handoff(self, text: str, call_id: str, sms_to: str | None) -> _Draft:
+        """Open a warm crew ticket and speak a short confirmation. No model call."""
+
+        ticket = self._open_handoff(text, call_id, sms_to)
+        spoken = _HANDOFF_ACK[self.language]
+        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        transparency = _mark(guard.text, source="handoff", model=None, engine="handoff")
+        logger.info("crew handoff language=%s", self.language)
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+            handoff=ticket,
+        )
+
     def _blocked(self) -> _Draft:
         spoken = _BLOCKED[self.language]
         guard = guard_spoken_reply(spoken, {}, lang=self.language)
@@ -562,7 +613,13 @@ class CaptainOrchestrator:
     ) -> _Draft:
         started = time.perf_counter()
         self.llm_calls += 1
-        raw, spoken_live = await self._stream(text, history=history, token_sink=token_sink)
+        safe_user = redact_stored_text(text)
+        safe_history = _redact_model_history(history)
+        raw, spoken_live = await self._stream(
+            safe_user,
+            history=safe_history,
+            token_sink=token_sink,
+        )
         source, model = self._model_labels()
         model_transparency = _mark(raw, source=source, model=model, engine=source)
         guard = guard_spoken_reply(raw, {}, lang=self.language)
@@ -702,7 +759,7 @@ class CaptainOrchestrator:
                 call_id=call_id,
                 language=self.language,
                 reason="human_requested",
-                summary="",
+                summary=redact_stored_text(text),
                 callback_number=sms_to,
             )
         except (HandoffRejected, ValueError):
@@ -721,7 +778,7 @@ class CaptainOrchestrator:
 
     def _remember(self, caller_id: str, user: str, assistant: str) -> None:
         stored_user = self.stored_user_text(user)
-        stored_assistant = mask_card_runs(assistant)
+        stored_assistant = redact_stored_text(assistant)
         self.history.append({"role": "user", "content": stored_user})
         self.history.append({"role": "assistant", "content": stored_assistant})
         self.persist_caller(caller_id, stored_assistant)
@@ -738,7 +795,7 @@ class CaptainOrchestrator:
             hash_caller_id(caller_id, salt=self._caller_salt),
             language=self.bcp47,
             film=film,
-            summary=mask_card_runs(summary),
+            summary=redact_stored_text(summary),
         )
 
     def _finish(self, draft: _Draft, decision: FraudDecision, detour: DetourTurn | None) -> CaptainTurn:
