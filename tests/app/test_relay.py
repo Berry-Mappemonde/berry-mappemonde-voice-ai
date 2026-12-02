@@ -115,7 +115,7 @@ class _GatedLLM:
         self.calls = 0
         self.closed = 0
 
-    async def stream(self, *, system: str, user: str, history=None):
+    async def stream(self, *, system: str, user: str, history=None, language=None):
         self.calls += 1
         if self.calls == 1:
             yield "partial "

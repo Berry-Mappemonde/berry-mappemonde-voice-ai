@@ -1,8 +1,10 @@
 """Streaming LLM providers for Conversation Relay.
 
 ``LLMProvider.stream`` is an async iterator so a caller can close it and stop
-the provider before the reply finishes. VA-4 uses that to cancel speech when
-the caller interrupts.
+the provider before the reply finishes. ``history`` and ``language`` are
+optional so existing callers keep working. History rows may be
+``{"role": "user"|"assistant", "content": ...}`` or the Gemini shape
+``{"role": "user"|"model", "text": ...}``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Any, Protocol
 import httpx
 
 from voice_ai.app.signatures import install_secret_redaction
+from voice_ai.app.twiml import PRIMARY_LANGUAGE, SECONDARY_LANGUAGE
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -31,6 +34,11 @@ CAPTAIN_SYSTEM_PROMPT = (
     "Never ask for or accept payment, a pledge, or card details. "
     "If a fact is not in the conversation, say you do not have it."
 )
+
+_LANGUAGE_LINES = {
+    PRIMARY_LANGUAGE: "Reply in English.",
+    SECONDARY_LANGUAGE: "Reply in French.",
+}
 
 
 class LLMConfigurationError(RuntimeError):
@@ -50,8 +58,13 @@ class LLMProvider(Protocol):
         system: str,
         user: str,
         history: Sequence[Mapping[str, str]] | None = None,
+        language: str | None = None,
     ) -> AsyncIterator[str]:
-        """Yield spoken text pieces. Closing the iterator cancels the provider."""
+        """Yield spoken text pieces. Closing the iterator cancels the provider.
+
+        ``history`` is the prior turns only; ``user`` is the current utterance.
+        ``language`` is a BCP-47 tag such as ``en-US`` or ``fr-FR``.
+        """
 
 
 class FakeLLMProvider:
@@ -60,6 +73,7 @@ class FakeLLMProvider:
     def __init__(self, tokens: Sequence[str] | None = None) -> None:
         self.tokens = list(tokens) if tokens is not None else ["Captain ", "speaking."]
         self.prompts: list[tuple[str, str]] = []
+        self.calls: list[dict[str, object]] = []
 
     async def stream(
         self,
@@ -67,8 +81,17 @@ class FakeLLMProvider:
         system: str,
         user: str,
         history: Sequence[Mapping[str, str]] | None = None,
+        language: str | None = None,
     ) -> AsyncIterator[str]:
         self.prompts.append((system, user))
+        self.calls.append(
+            {
+                "system": system,
+                "user": user,
+                "history": None if history is None else [dict(turn) for turn in history],
+                "language": language,
+            }
+        )
         for token in self.tokens:
             yield token
 
@@ -101,13 +124,14 @@ class GeminiLLMProvider:
         system: str,
         user: str,
         history: Sequence[Mapping[str, str]] | None = None,
+        language: str | None = None,
     ) -> AsyncIterator[str]:
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise LLMConfigurationError("GEMINI_API_KEY is unset")
         model = _model_id()
         payload = {
-            "systemInstruction": {"parts": [{"text": system}]},
+            "systemInstruction": {"parts": [{"text": _system_instruction(system, language)}]},
             "contents": _contents(history, user),
         }
         headers = {
@@ -144,12 +168,35 @@ def _model_id() -> str:
     return model
 
 
+def _system_instruction(system: str, language: str | None) -> str:
+    line = _LANGUAGE_LINES.get(language or "")
+    if line is None or system.endswith(line):
+        return system
+    return f"{system} {line}"
+
+
+def _gemini_role(role: object) -> str | None:
+    if role == "user":
+        return "user"
+    if role in {"assistant", "model"}:
+        return "model"
+    return None
+
+
+def _turn_text(turn: Mapping[str, str]) -> str | None:
+    for key in ("text", "content"):
+        value = turn.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def _contents(history: Sequence[Mapping[str, str]] | None, user: str) -> list[dict[str, Any]]:
     contents: list[dict[str, Any]] = []
     for turn in history or ():
-        role = turn.get("role")
-        text = turn.get("text")
-        if role not in {"user", "model"} or not isinstance(text, str) or not text:
+        role = _gemini_role(turn.get("role"))
+        text = _turn_text(turn)
+        if role is None or text is None:
             continue
         contents.append({"role": role, "parts": [{"text": text}]})
     contents.append({"role": "user", "parts": [{"text": user}]})

@@ -120,6 +120,54 @@ async def test_gemini_error_does_not_echo_the_api_key(monkeypatch: pytest.Monkey
     assert "503" in str(caught.value)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected_system"),
+    [
+        (None, "Be brief."),
+        ("en-US", "Be brief. Reply in English."),
+        ("fr-FR", "Be brief. Reply in French."),
+    ],
+)
+async def test_gemini_accepts_assistant_history_and_optional_language(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str | None,
+    expected_system: str,
+):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content.decode())
+        return httpx.Response(200, text=_sse([_chunk("Hi")]))
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        provider = GeminiLLMProvider(http_client=http)
+        tokens = [
+            token
+            async for token in provider.stream(
+                system="Be brief.",
+                user="Where are we?",
+                history=(
+                    {"role": "user", "content": "Hello"},
+                    {"role": "assistant", "content": "Aye."},
+                ),
+                language=language,
+            )
+        ]
+
+    assert tokens == ["Hi"]
+    body = seen["body"]
+    assert isinstance(body, dict)
+    assert body["systemInstruction"]["parts"][0]["text"] == expected_system
+    assert body["contents"] == [
+        {"role": "user", "parts": [{"text": "Hello"}]},
+        {"role": "model", "parts": [{"text": "Aye."}]},
+        {"role": "user", "parts": [{"text": "Where are we?"}]},
+    ]
+
+
 def test_thought_parts_are_not_spoken():
     payload = _chunk("secret", thought=True)
     payload["candidates"][0]["content"]["parts"].append({"text": "spoken"})
