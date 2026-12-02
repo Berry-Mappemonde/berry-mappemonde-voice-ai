@@ -61,6 +61,21 @@ notice is kept in `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`). NAVIGUIDE itself wa
 | `tests/fixtures/naviguide/film_150_raw_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
 | `tests/fixtures/naviguide/film_integral_written_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
 
+### Conversation Relay reference
+
+`voice_ai/app/` implements the Twilio Conversation Relay voice plane (`POST /twiml`, WebSocket `/ws`,
+Gemini token streaming). The shape follows the public starter
+[`rishabkumar7/twilio-cr-gemini-python`](https://github.com/rishabkumar7/twilio-cr-gemini-python)
+at commit `30ae39be59f00ded0cd6c05ccbd9a4640b180e64` (reviewed 2026-12-02).
+
+License check: the GitHub repository metadata reports `license: null`. The tree has no `LICENSE`
+file, and the README does not grant a licence. No source file from that repository was copied,
+including `main.py` and `tools.py`. `voice_ai/app/` is original code under this repository's
+Apache-2.0 licence, written against Twilio's public Conversation Relay TwiML and WebSocket
+documents and the public Gemini `streamGenerateContent` HTTP API (`GEMINI_API_KEY` is read from
+the environment; the call uses `httpx`). The starter's store-hours tool and `google-genai` SDK
+client are not included.
+
 NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
 `GET /voyage/official/film?lang=&seconds=&style=`, `GET /voyage/official/grib?lat=&lon=&t=`,
 `POST /wave` and `POST /current` (position body, rate-limited server-side).
