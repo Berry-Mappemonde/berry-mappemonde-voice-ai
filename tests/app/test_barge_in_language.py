@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 
 import pytest
 from starlette.testclient import TestClient
@@ -34,6 +35,8 @@ class _GhostLLM:
         self.cancelled = 0
         self.closed = 0
         self.late_tokens = 0
+        self.parked = threading.Event()
+        self.cancelled_event = threading.Event()
         self.histories: list[list[dict[str, str]]] = []
         self.languages: list[str | None] = []
 
@@ -47,9 +50,13 @@ class _GhostLLM:
             return
         yield "Hello "
         try:
+            # Set before the await so a TestClient can wait until cancel will
+            # land inside this generator, not on the earlier token send.
+            self.parked.set()
             await asyncio.Future()
         except asyncio.CancelledError:
             self.cancelled += 1
+            self.cancelled_event.set()
             # Queued after cancel. The session must not speak any of these.
             for token in ("GHOST", "GHOST-2"):
                 self.late_tokens += 1
@@ -57,6 +64,7 @@ class _GhostLLM:
             return
         finally:
             self.closed += 1
+            self.cancelled_event.set()
 
 
 def _prompt(text: str, lang: str | None = None) -> str:
@@ -336,12 +344,12 @@ def test_websocket_interrupt_drops_ghost_tokens_and_trims_history(monkeypatch: p
         websocket.send_json({"type": "prompt", "voicePrompt": "Start.", "last": True})
         first = websocket.receive_json()
         assert first == {"type": "text", "token": "Hello ", "last": False}
-
-        # The socket runs on another thread. Interrupt can land while the first
-        # token is still being written, before the provider is parked, so the
-        # provider flags are checked in the in-process test above. Here the next
-        # prompt is the barrier: it is handled only after the interrupt finishes.
+        # send_json only enqueues the frame. Wait until the provider is inside
+        # its cancellable await, then until that await observes cancellation.
+        assert llm.parked.wait(timeout=2.0)
         websocket.send_json({"type": "interrupt", "utteranceUntilInterrupt": "Hello"})
+        assert llm.cancelled_event.wait(timeout=2.0)
+        assert llm.cancelled == 1
         websocket.send_json({"type": "prompt", "voicePrompt": "Again.", "last": True})
         rest = _read_until_last(websocket)
 
