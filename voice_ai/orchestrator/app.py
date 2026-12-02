@@ -33,6 +33,9 @@ from voice_ai.app.signatures import (
     signed_url_for_request,
 )
 from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_relay_websocket_url
+from voice_ai.cost_guard import KillSwitchStore, build_router
+from voice_ai.cost_guard.config import CAP_ENV
+from voice_ai.cost_guard.errors import CostGuardStateError
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
@@ -56,6 +59,15 @@ def create_captain_app(
     keep the captain built here, including its provider and caller salt.
     """
 
+    max_call_seconds = int(os.environ.get("MAX_CALL_SECONDS", "300"))
+    if max_call_seconds <= 0:
+        raise ValueError("MAX_CALL_SECONDS must be a positive integer")
+    cost_guard = None
+    if os.environ.get(CAP_ENV, "").strip():
+        cost_guard = KillSwitchStore.from_env()
+    else:
+        logger.warning("cost guard is off because %s is unset", CAP_ENV)
+
     if orchestrator is None:
         provider = llm if llm is not None else GeminiLLMProvider()
         orchestrator = CaptainOrchestrator(snapshot_dir=snapshot_dir, llm=provider)
@@ -76,6 +88,7 @@ def create_captain_app(
     application.state.calls = []
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
+    application.include_router(build_router(cost_guard))
     if demo_ui_requested(enable_demo_ui):
         _mount_isolated_demo(application)
 
@@ -123,6 +136,16 @@ def create_captain_app(
     @application.post("/twiml")
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
+        reason = _call_block_reason(cost_guard)
+        if reason is not None:
+            logger.warning("inbound call refused: %s", reason)
+            return Response(
+                content=(
+                    "<Response><Say>The Captain is off watch right now. "
+                    "Please call back later.</Say><Hangup/></Response>"
+                ),
+                media_type="text/xml",
+            )
         token = application.state.tokens.issue()
         websocket_url = conversation_relay_websocket_url(request, token)
         voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or None
@@ -135,9 +158,22 @@ def create_captain_app(
             websocket,
             orchestrator=captain,
             tokens=application.state.tokens,
+            max_call_seconds=max_call_seconds,
         )
 
     return application
+
+
+def _call_block_reason(cost_guard: KillSwitchStore | None) -> str | None:
+    if os.environ.get("KILL_SWITCH", "").strip().casefold() == "true":
+        return "KILL_SWITCH is enabled"
+    if cost_guard is not None:
+        try:
+            if cost_guard.status().active:
+                return "cost guard is latched"
+        except CostGuardStateError:
+            return "cost guard state is unreadable"
+    return None
 
 
 _DEMO_UI_TRUTHY = frozenset({"1", "true", "yes"})
