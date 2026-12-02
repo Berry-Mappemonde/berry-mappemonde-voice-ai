@@ -26,6 +26,7 @@ def test_handoff_matches_words_not_substrings() -> None:
     assert wants_handoff("Please get the crew.")
     assert wants_handoff("I want un humain.")
     assert wants_handoff("Passez-moi l'équipage.")
+    assert wants_handoff("Je veux parler à quelqu'un.")
     assert wants_handoff("I need a human.") is True
     assert wants_handoff("Use a screwdriver on the hatch.") is False
     assert wants_handoff("Humanity is watching the voyage.") is False

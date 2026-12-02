@@ -47,8 +47,14 @@ def create_captain_app(
     llm: LLMProvider | None = None,
     snapshot_dir: str | Path | None = None,
     tokens: CallTokenStore | None = None,
+    enable_demo_ui: bool | None = None,
 ) -> FastAPI:
-    """Build the Captain app. Tests pass an orchestrator and never open the network."""
+    """Build the Captain app. Tests pass an orchestrator and never open the network.
+
+    ``enable_demo_ui`` mounts ``/demo`` on a separate fake-model captain.
+    ``None`` reads ``VOICE_AI_ENABLE_DEMO_UI`` (default off). The phone routes
+    keep the captain built here, including its provider and caller salt.
+    """
 
     if orchestrator is None:
         provider = llm if llm is not None else GeminiLLMProvider()
@@ -60,12 +66,18 @@ def create_captain_app(
         yield
         for call in list(application.state.calls):
             await call.aclose()
+        demo = getattr(application.state, "demo_orchestrator", None)
+        if demo is not None:
+            await demo.aclose()
         await application.state.orchestrator.aclose()
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
     application.state.calls = []
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
+    application.state.demo_orchestrator = None
+    if demo_ui_requested(enable_demo_ui):
+        _mount_isolated_demo(application)
 
     @application.get("/healthz")
     def healthz() -> dict[str, object]:
@@ -126,6 +138,37 @@ def create_captain_app(
         )
 
     return application
+
+
+_DEMO_UI_TRUTHY = frozenset({"1", "true", "yes"})
+
+
+def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
+    """True when ``/demo`` should be mounted beside the live Captain.
+
+    An explicit bool wins. Otherwise ``VOICE_AI_ENABLE_DEMO_UI`` must be
+    ``1``, ``true``, or ``yes``. Unset, ``false``, and every other value stay off.
+    """
+
+    if enable_demo_ui is not None:
+        return bool(enable_demo_ui)
+    raw = os.environ.get("VOICE_AI_ENABLE_DEMO_UI", "")
+    return raw.strip().casefold() in _DEMO_UI_TRUTHY
+
+
+def _mount_isolated_demo(application: FastAPI) -> None:
+    """Mount ``/demo`` on its own fake-model captain.
+
+    The live orchestrator on ``application.state`` is not replaced. Phone
+    routes keep that captain's provider and ``VOICE_AI_CALLER_SALT``.
+    """
+
+    from voice_ai.demo_ui.app import isolated_demo_captain
+    from voice_ai.demo_ui.router import create_demo_router
+
+    demo = isolated_demo_captain()
+    application.state.demo_orchestrator = demo
+    application.include_router(create_demo_router(orchestrator=demo))
 
 
 def _form_params(body: bytes) -> dict[str, str | list[str]]:

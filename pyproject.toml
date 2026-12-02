@@ -27,6 +27,7 @@ packages = [
     "voice_ai",
     "voice_ai.actions",
     "voice_ai.app",
+    "voice_ai.demo_ui",
     "voice_ai.eval",
     "voice_ai.harness",
     "voice_ai.narration",
@@ -44,6 +45,7 @@ packages = [
 
 [tool.setuptools.package-data]
 "voice_ai.naviguide" = ["LICENSE-NAVIGUIDE-MIT"]
+"voice_ai.demo_ui" = ["page.html", "packaged/*.json"]
 "voice_ai.tools" = ["data/*.json"]
 "voice_ai.harness" = ["fixtures/*.json"]
 

@@ -27,6 +27,32 @@ def packaged_snapshot_dir() -> Path:
     return Path(__file__).resolve().parent / "packaged"
 
 
+def isolated_demo_captain(
+    *,
+    llm: LLMProvider | None = None,
+    snapshot_dir: str | Path | None = None,
+) -> CaptainOrchestrator:
+    """Build a demo-only captain. Callers must not use it for a live phone route.
+
+    The language model is the fake provider unless a test passes another one.
+    The caller salt is the demo constant, not ``VOICE_AI_CALLER_SALT``.
+    """
+
+    provider = llm if llm is not None else FakeLLMProvider()
+    directory = Path(snapshot_dir) if snapshot_dir else packaged_snapshot_dir()
+    return CaptainOrchestrator(
+        snapshot_dir=directory,
+        llm=provider,
+        caller_salt=_DEMO_SALT,
+        anti_fraud=AntiFraudGuard(
+            salt=_DEMO_SALT,
+            max_requests=48,
+            failure_threshold=12,
+        ),
+        filler_elapsed_s=0.0,
+    )
+
+
 def create_demo_app(
     *,
     orchestrator: CaptainOrchestrator | None = None,
@@ -37,24 +63,15 @@ def create_demo_app(
 
     When ``orchestrator`` is omitted, the app builds one captain with a fake
     language model and the local snapshot directory. No model provider is
-    constructed that would open a socket.
+    constructed that would open a socket. The optional mount on
+    ``create_captain_app`` stays off here so this router and ``/events`` share
+    the same captain.
     """
 
-    captain = orchestrator
-    if captain is None:
-        provider = llm if llm is not None else FakeLLMProvider()
-        directory = Path(snapshot_dir) if snapshot_dir else packaged_snapshot_dir()
-        captain = CaptainOrchestrator(
-            snapshot_dir=directory,
-            llm=provider,
-            caller_salt=_DEMO_SALT,
-            anti_fraud=AntiFraudGuard(
-                salt=_DEMO_SALT,
-                max_requests=48,
-                failure_threshold=12,
-            ),
-            filler_elapsed_s=0.0,
-        )
-    application = create_captain_app(orchestrator=captain)
+    captain = orchestrator if orchestrator is not None else isolated_demo_captain(
+        llm=llm,
+        snapshot_dir=snapshot_dir,
+    )
+    application = create_captain_app(orchestrator=captain, enable_demo_ui=False)
     application.include_router(create_demo_router(orchestrator=captain))
     return application
