@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captain speaking — judge demo</title>
+<style>
+:root {
+  --ink: #14261c;
+  --paper: #f4f0e6;
+  --foam: #e5f0ea;
+  --sea: #1c4c5a;
+  --deep: #10252c;
+  --brass: #8c5a12;
+  --stamp: #8d1d22;
+  --line: #c9bfa8;
+  --ok: #1e6b45;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top left, #f7f3ea 0, transparent 36%),
+    linear-gradient(180deg, var(--foam), #d5e4dc 42%, #c9d7cf);
+  font: 16px/1.45 "Iowan Old Style", Palatino, Georgia, serif;
+}
+header, main, footer { width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
+header { padding: 28px 0 8px; }
+.eyebrow {
+  margin: 0;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font: 12px/1.2 "Segoe UI", sans-serif;
+  color: var(--sea);
+}
+h1 { margin: 6px 0 8px; font-size: 42px; line-height: 1; }
+h2 {
+  margin: 0 0 10px;
+  font: 13px/1.2 "Segoe UI", sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sea);
+}
+.stamp, .badge {
+  display: inline-block;
+  border: 2px solid var(--stamp);
+  color: var(--stamp);
+  background: #fff7f4;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: 700 12px/1.3 "Segoe UI", sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+.facts li {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  min-width: 160px;
+}
+.facts strong { display: block; font-size: 20px; }
+.frame-note { max-width: 68ch; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+.badge { border-color: var(--sea); color: var(--deep); background: #f3faf7; }
+.badge[data-state="clear"], .badge[data-state="local"] { border-color: var(--ok); color: var(--ok); }
+.badge[data-state="refused"], .badge[data-state="fallback"] { border-color: var(--stamp); color: var(--stamp); }
+.layout { display: grid; grid-template-columns: 280px 1fr 1fr; gap: 16px; }
+.panel {
+  background: rgba(255, 252, 246, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 14px;
+  min-height: 180px;
+}
+.beats { display: flex; flex-direction: column; gap: 8px; }
+button, textarea {
+  font: 15px/1.3 "Segoe UI", sans-serif;
+}
+.beat, .action {
+  border: 1px solid var(--deep);
+  background: var(--deep);
+  color: #f6f3ea;
+  border-radius: 14px;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.beat { display: grid; gap: 2px; }
+.beat-index { color: #f0c36a; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.beat-clock { color: #d5e4ea; font-size: 12px; }
+.action { background: var(--brass); border-color: var(--brass); }
+.action.secondary { background: transparent; color: var(--deep); }
+.action.live { background: var(--stamp); border-color: var(--stamp); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+textarea {
+  width: 100%;
+  min-height: 76px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 10px;
+  background: white;
+  resize: vertical;
+}
+#transcript, #event-log {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+}
+#transcript { padding-left: 18px; }
+#transcript li { margin: 0 0 8px; }
+.caller { color: var(--brass); }
+.sms, .handoff {
+  margin-top: 4px;
+  font: 13px/1.35 "Segoe UI", sans-serif;
+}
+#event-log {
+  white-space: pre-wrap;
+  font: 12px/1.4 ui-monospace, "Cascadia Code", monospace;
+  background: var(--deep);
+  color: #d7f3e4;
+  border-radius: 12px;
+  padding: 10px;
+  min-height: 180px;
+}
+svg { width: 100%; height: 180px; background: #d7ebe4; border-radius: 12px; }
+#narration-status { font: 14px/1.4 "Segoe UI", sans-serif; }
+footer {
+  padding: 8px 0 20px;
+}
+.footer-bar {
+  background: #fff7f4;
+  border: 2px solid var(--stamp);
+  border-radius: 14px;
+  padding: 8px 12px;
+  color: var(--stamp);
+  font: 700 13px/1.35 "Segoe UI", sans-serif;
+}
+@media (max-width: 900px) {
+  h1 { font-size: 32px; }
+  .layout { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<header>
+  <p class="eyebrow">Berry-Mappemonde · judge demo · 3:00</p>
+  <h1>Captain speaking</h1>
+  <p class="stamp" id="zero-payment">zero_payment · no payment, pledge, card, or donation</p>
+  <ul class="facts">
+    <li>Official departure<strong>__DEPARTURE_DATE__</strong></li>
+    <li>Official route<strong>__ROUTE_DISPLAY__ nautical miles</strong></li>
+    <li>Crew<strong>__CREW_COUNT__ crew</strong></li>
+  </ul>
+  <p class="frame-note">The embedded 2026 film is the <strong>2026 virtual simulation</strong>. It is not live boat telemetry. A 2026 date in the film is the simulation, and a present-tense “today the boat is…” line is not the live position. Official departure stays __DEPARTURE_DATE__, the route stays __ROUTE_DISPLAY__ nautical miles, and the crew stays __CREW_COUNT__. The simulation leg sum (__SIMULATED_APPROACH_NM__) is not the official route.</p>
+  <div class="badges" aria-label="Guardrails">
+    <span class="badge" id="spoken-guard">spoken_guard</span>
+    <span class="badge" id="ai-transparency">ai_transparency</span>
+    <span class="badge" id="zero-payment-badge">zero_payment</span>
+  </div>
+</header>
+<main class="layout">
+  <section class="panel">
+    <h2>One-click beats</h2>
+    <div class="beats" id="beats">__BEATS__</div>
+    <div class="row">
+      <button type="button" class="action" id="run-all">Run the 3-minute demo</button>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Live narration</h2>
+    <svg viewBox="0 0 100 100" role="img" aria-label="Schematic chart without map tiles">
+      <rect x="1" y="1" width="98" height="98" fill="#d5ebe3" stroke="#1c4c5a"></rect>
+      <path d="M18 42 C 30 38, 36 50, 48 47 S 70 30, 82 36" fill="none" stroke="#8c5a12" stroke-width="1.4"></path>
+      <circle id="marker" cx="18" cy="42" r="2.4" fill="#8d1d22"></circle>
+    </svg>
+    <p id="narration-status">Waiting for chapter_started on /events.</p>
+    <h2>Caller</h2>
+    <form id="caller-form">
+      <label for="caller-text">Simulated microphone</label>
+      <textarea id="caller-text" name="text" placeholder="Speak as the caller"></textarea>
+      <div class="row">
+        <button type="submit" class="action">Send turn</button>
+        <button type="button" class="action secondary" id="sim-mic">Hold simulated mic</button>
+      </div>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Captain transcript</h2>
+    <ol id="transcript"></ol>
+    <h2>SSE /events</h2>
+    <pre id="event-log"></pre>
+  </section>
+</main>
+<footer>
+  <p class="footer-bar">zero_payment · __PAYMENT_FOOTER__</p>
+</footer>
+<script>
+(function () {
+  var beats = document.getElementById("beats");
+  var transcript = document.getElementById("transcript");
+  var eventLog = document.getElementById("event-log");
+  var status = document.getElementById("narration-status");
+  var marker = document.getElementById("marker");
+  var form = document.getElementById("caller-form");
+  var input = document.getElementById("caller-text");
+  var mic = document.getElementById("sim-mic");
+  var runAll = document.getElementById("run-all");
+  var holding = false;
+  var eventNames = [
+    "chapter_started",
+    "chapter_paused",
+    "chapter_resumed",
+    "chapter_completed",
+    "narration_interrupted"
+  ];
+
+  function addTurn(turn) {
+    if (!turn || !turn.text) return;
+    var item = document.createElement("li");
+    item.className = turn.speaker === "caller" ? "caller" : "captain";
+    item.textContent = (turn.speaker || "captain") + ": " + turn.text;
+    if (turn.sms && turn.sms.body) {
+      var sms = document.createElement("div");
+      sms.className = "sms";
+      sms.textContent = "Mock SMS: " + turn.sms.body;
+      item.appendChild(sms);
+    }
+    if (turn.handoff && turn.handoff.summary) {
+      var note = document.createElement("div");
+      note.className = "handoff";
+      note.textContent = "Crew ticket " + turn.handoff.ticket_id + ": " + turn.handoff.summary;
+      item.appendChild(note);
+    }
+    transcript.appendChild(item);
+    updateBadges(turn);
+    item.scrollIntoView({block: "nearest"});
+  }
+
+  function updateBadges(turn) {
+    var guard = document.getElementById("spoken-guard");
+    var ai = document.getElementById("ai-transparency");
+    var pay = document.getElementById("zero-payment-badge");
+    if (turn.guard) {
+      guard.dataset.state = turn.guard.used_fallback ? "fallback" : "clear";
+    }
+    if (turn.transparency && typeof turn.transparency.ai_generated === "boolean") {
+      ai.dataset.state = turn.transparency.ai_generated ? "model" : "local";
+    }
+    if (turn.money_refused) pay.dataset.state = "refused";
+  }
+
+  function applyResult(body) {
+    var turns = body && body.turns ? body.turns : [];
+    for (var i = 0; i < turns.length; i += 1) addTurn(turns[i]);
+  }
+
+  function postJson(url, payload) {
+    return fetch(url, {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify(payload || {})
+    }).then(function (response) {
+      return response.json().then(function (body) {
+        if (!response.ok) {
+          addTurn({speaker: "captain", text: "The demo could not run that turn."});
+          return {turns: []};
+        }
+        return body;
+      });
+    });
+  }
+
+  beats.addEventListener("click", function (event) {
+    var button = event.target.closest("button[data-scenario]");
+    if (!button) return;
+    postJson("/demo/run/" + button.getAttribute("data-scenario")).then(applyResult);
+  });
+
+  runAll.addEventListener("click", function () {
+    var buttons = beats.querySelectorAll("button[data-scenario]");
+    var chain = Promise.resolve();
+    runAll.disabled = true;
+    for (var i = 0; i < buttons.length; i += 1) {
+      (function (id) {
+        chain = chain.then(function () {
+          return postJson("/demo/run/" + id).then(applyResult);
+        });
+      })(buttons[i].getAttribute("data-scenario"));
+    }
+    chain.then(function () { runAll.disabled = false; });
+  });
+
+  function sendCaller() {
+    var text = input.value.trim();
+    if (!text) return;
+    postJson("/demo/turn", {text: text}).then(function (body) {
+      applyResult(body);
+      input.value = "";
+    });
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    sendCaller();
+  });
+
+  mic.addEventListener("click", function () {
+    holding = !holding;
+    mic.classList.toggle("live", holding);
+    mic.textContent = holding ? "Release simulated mic" : "Hold simulated mic";
+    if (!holding) sendCaller();
+  });
+
+  function onFrame(event) {
+    eventLog.textContent += "event: " + event.type + "\n" + event.data + "\n\n";
+    var payload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch (error) {
+      return;
+    }
+    var where = payload.chapter_id + " #" + payload.sentence_index + " " + payload.lang;
+    status.textContent = payload.type + " · " + where;
+    var coordinates = payload.coordinates || {};
+    if (typeof coordinates.latitude === "number" && typeof coordinates.longitude === "number") {
+      marker.setAttribute("cx", String((coordinates.longitude + 180) / 360 * 100));
+      marker.setAttribute("cy", String((90 - coordinates.latitude) / 180 * 100));
+    }
+  }
+
+  var source = new EventSource("/events");
+  for (var n = 0; n < eventNames.length; n += 1) {
+    source.addEventListener(eventNames[n], onFrame);
+  }
+})();
+</script>
+</body>
+</html>

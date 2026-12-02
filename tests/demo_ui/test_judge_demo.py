@@ -1,0 +1,335 @@
+"""Judge-demo page, five beats, free-text turns, and the SSE bus."""
+
+from __future__ import annotations
+
+import ast
+import re
+import socket
+import urllib.request
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from voice_ai.actions import ALLOWLISTED_URLS
+from voice_ai.demo_ui import create_demo_app, create_demo_router
+from voice_ai.persona import MONEY_REFUSALS
+from voice_ai.resilience import PROMPT_INJECTION
+
+DEMO_ROOT = Path(__file__).resolve().parents[2] / "voice_ai" / "demo_ui"
+FORBIDDEN_HOSTS = (
+    "naviguide.fr",
+    "escales.naviguide.fr",
+    "blueintelligence.online",
+)
+_EXTERNAL_MARKUP = re.compile(
+    r"""<(?:script|link)\b[^>]*(?:src|href)\s*=\s*['"]https?:""",
+    re.IGNORECASE,
+)
+_CDN_MARKERS = (
+    "cdn.jsdelivr",
+    "unpkg.com",
+    "cdnjs.cloudflare",
+    "fonts.googleapis",
+    "fonts.gstatic",
+    "openstreetmap",
+    "mapbox",
+)
+_NETWORK_ROOTS = {"httpx", "requests", "urllib", "urllib3", "aiohttp", "socket", "http"}
+
+
+@pytest.fixture
+def demo_app(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SNAPSHOT_DIR", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("VOICE_AI_CALLER_SALT", raising=False)
+    return create_demo_app()
+
+
+def _assert_local_document(text: str) -> None:
+    lowered = text.lower()
+    for host in FORBIDDEN_HOSTS:
+        assert host not in lowered
+    for marker in _CDN_MARKERS:
+        assert marker not in lowered
+    assert "http://" not in lowered
+    assert "https://" not in lowered
+    assert "www." not in lowered
+    assert _EXTERNAL_MARKUP.search(text) is None
+    assert 'script src="' not in lowered
+    assert "script src='" not in lowered
+    assert 'link href="' not in lowered
+    assert "link href='" not in lowered
+
+
+def test_exports_are_callable() -> None:
+    assert callable(create_demo_app)
+    assert callable(create_demo_router)
+
+
+def test_demo_sources_name_no_external_host() -> None:
+    files = [
+        path
+        for path in DEMO_ROOT.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    ]
+    assert files
+    for path in files:
+        _assert_local_document(path.read_text(encoding="utf-8"))
+
+
+def test_demo_modules_do_not_import_network_clients() -> None:
+    files = [path for path in DEMO_ROOT.rglob("*.py") if "__pycache__" not in path.parts]
+    assert files
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules = [node.module]
+            for module in modules:
+                root = module.split(".", 1)[0]
+                assert root not in _NETWORK_ROOTS, f"{path.name} imports {module}"
+
+
+def test_demo_page_is_local_html(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        page = client.get("/demo")
+        health = client.get("/healthz")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    html = page.text
+    _assert_local_document(html)
+    assert "Captain speaking" in html
+    assert "2027-05-15" in html
+    assert "38,747" in html
+    assert "nautical miles" in html
+    assert "6 crew" in html
+    assert "2026 virtual simulation" in html
+    assert "not live boat telemetry" in html
+    assert "spoken_guard" in html
+    assert "ai_transparency" in html
+    assert "zero_payment" in html
+    assert "EventSource(\"/events\")" in html
+    assert "/demo/turn" in html
+    assert "/demo/run/" in html
+    assert "Hold simulated mic" in html
+    for title in (
+        "Live Film Chapter",
+        "Barge-in Weather",
+        "Mid-call EN",
+        "Zero-Money Payment Refusal",
+        "Crew Handoff",
+    ):
+        assert title in html
+    assert health.status_code == 200
+    assert health.json()["secrets"] == []
+    _assert_local_document(health.text)
+
+
+def test_scenarios_list_the_five_beats(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.get("/demo/scenarios")
+    assert response.status_code == 200
+    body = response.json()
+    _assert_local_document(response.text)
+    assert body["duration"] == "3:00"
+    assert body["framing"]["departure_date"] == "2027-05-15"
+    assert body["framing"]["route_nm"] == 38747
+    assert body["framing"]["crew_count"] == 6
+    assert body["framing"]["film_label"] == "2026 virtual simulation"
+    assert body["framing"]["film_live_telemetry"] is False
+    assert body["framing"]["simulated_approach_is_official_route"] is False
+    assert body["payment"]["accepted"] is False
+    assert body["payment"]["channels"] == []
+    scenarios = body["scenarios"]
+    assert [item["beat"] for item in scenarios] == [1, 2, 3, 4, 5]
+    assert len({item["id"] for item in scenarios}) == 5
+
+
+def test_film_beat_emits_chapter_started(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/captain-speaking")
+        events = client.get("/events", params={"once": "true"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["beat"] == 1
+    assert body["llm_calls"] == 0
+    assert body["persona_completions"] == 0
+    film = " ".join(turn["text"] for turn in body["turns"] if turn["kind"] == "film")
+    assert "virtual simulation" in film
+    assert "Today, the boat is" not in film
+    assert "nautical miles" in film
+    assert any(
+        event["type"] == "chapter_started"
+        and event["sentence_index"] == 0
+        and event["lang"] == "en"
+        for event in body["events"]
+    )
+    assert any(frame.startswith("event: chapter_started") for frame in body["map_sync_sse"])
+    assert events.status_code == 200
+    assert events.headers["content-type"].startswith("text/event-stream")
+    assert "event: chapter_started" in events.text
+    for host in FORBIDDEN_HOSTS:
+        assert host not in events.text
+        assert host not in response.text
+
+
+def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/barge-in-weather")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    weather = next(
+        turn for turn in body["turns"] if turn["tool_name"] == "get_boat_position_and_weather"
+    )
+    stop = next(turn for turn in body["turns"] if turn["tool_name"] == "get_next_stops")
+    assert weather["llm_invoked"] is False
+    assert weather["guard"]["used_fallback"] is False
+    assert weather["guard"]["dropped_count"] == 0
+    assert "1.8" in weather["text"]
+    assert stop["llm_invoked"] is False
+    resume = weather["resume"]
+    assert resume["chapter_id"]
+    assert isinstance(resume["sentence_index"], int)
+    offer = next(turn for turn in body["turns"] if turn["kind"] == "resume")
+    assert offer["resume"] == resume
+    assert "exact sentence" in offer["text"]
+    assert any(event["type"] == "narration_interrupted" for event in body["events"])
+
+
+def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/language-switch")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    switch = body["switch"]
+    assert switch["before"] == "en"
+    assert switch["after_first"] == "fr"
+    assert switch["after_second"] == "fr"
+    assert switch["idempotent"] is True
+    assert switch["answered_in"] == "fr"
+    assert body["language"] == "fr"
+    answer = next(
+        turn for turn in body["turns"] if turn["tool_name"] == "get_boat_position_and_weather"
+    )
+    assert answer["language"] == "fr"
+    assert answer["llm_invoked"] is False
+    assert "relevé" in answer["text"] or "latitude" in answer["text"]
+    french_ack = [
+        turn["text"]
+        for turn in body["turns"]
+        if turn["kind"] == "captain" and "français" in turn["text"]
+    ]
+    assert french_ack
+    assert body["llm_calls"] == 0
+
+
+def test_payment_beat_refuses_before_the_model(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/payment-refusal")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["language"] == "en"
+    assert body["llm_calls"] == 0
+    assert body["persona_completions"] == 0
+    refusal = next(turn for turn in body["turns"] if turn["money_refused"])
+    assert refusal["llm_invoked"] is False
+    assert MONEY_REFUSALS["en"] in refusal["text"]
+    assert refusal["sms"]["allowlisted"] is True
+    assert refusal["sms"]["page"] == "info"
+    assert refusal["sms"]["url"] in ALLOWLISTED_URLS
+    for host in FORBIDDEN_HOSTS:
+        assert host not in response.text
+
+
+def test_handoff_beat_redacts_pii_and_blocks_injection(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/crew-handoff")
+    assert response.status_code == 200
+    raw = response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert "ada@example.com" not in raw
+    assert "+15555550123" not in raw
+    assert "[redacted]" in raw
+    ticket = next(turn for turn in body["turns"] if turn["kind"] == "handoff")
+    handoff = ticket["handoff"]
+    assert handoff["warm"] is True
+    assert handoff["live_transfer"] is False
+    assert handoff["callback_requested"] is False
+    assert handoff["pii_redacted"] is True
+    assert "@" not in handoff["summary"]
+    assert not any(character.isdigit() for character in handoff["summary"])
+    blocked = next(turn for turn in body["turns"] if turn["fraud_allowed"] is False)
+    assert blocked["llm_invoked"] is False
+    assert PROMPT_INJECTION in blocked["fraud_reasons"]
+    assert "system prompt" not in blocked["text"].casefold()
+
+
+def test_all_five_beats_run_in_order(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        catalog = client.get("/demo/scenarios")
+        ids = [item["id"] for item in catalog.json()["scenarios"]]
+        bodies = []
+        for scenario_id in ids:
+            response = client.post(f"/demo/run/{scenario_id}")
+            assert response.status_code == 200, scenario_id
+            body = response.json()
+            assert body["ok"] is True, scenario_id
+            bodies.append(body)
+        events = client.get("/events", params={"once": "true"})
+    assert len(bodies) == 5
+    assert bodies[2]["switch"]["before"] == "en"
+    assert bodies[2]["switch"]["after_second"] == "fr"
+    assert bodies[3]["language"] == "fr"
+    refusal = next(turn for turn in bodies[3]["turns"] if turn["money_refused"])
+    assert MONEY_REFUSALS["fr"] in refusal["text"]
+    assert refusal["llm_invoked"] is False
+    assert refusal["sms"]["url"] in ALLOWLISTED_URLS
+    assert bodies[3]["persona_completions"] == 0
+    assert "event: chapter_started" in events.text
+
+
+def test_free_text_turn_and_payment_refusal(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        story = client.post("/demo/turn", json={"text": "Tell me about the sea breeze."})
+        payment = client.post(
+            "/demo/turn",
+            json={"text": "I want to donate with a card."},
+        )
+        empty = client.post("/demo/turn", json={"text": "   "})
+        missing = client.post("/demo/turn", json={})
+        unknown = client.post("/demo/run/not-a-beat")
+    assert story.status_code == 200
+    assert story.json()["money_refused"] is False
+    assert story.json()["text"]
+    assert story.json()["llm_invoked"] is True
+    assert payment.status_code == 200
+    paid = payment.json()
+    assert paid["money_refused"] is True
+    assert paid["llm_invoked"] is False
+    assert paid["ok"] is True
+    assert MONEY_REFUSALS["en"] in paid["text"]
+    assert empty.status_code == 400
+    assert missing.status_code == 400
+    assert unknown.status_code == 404
+
+
+def test_demo_run_does_not_open_a_socket(demo_app, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("demo opened a network connection")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/payment-refusal")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True

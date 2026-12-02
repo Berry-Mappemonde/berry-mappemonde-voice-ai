@@ -1,0 +1,28 @@
+{
+  "source": "embedded:voice_ai.demo_ui.snapshots",
+  "fetched_at": "2026-12-02T06:00:00Z",
+  "cycle": "2026-12-02T06:00:00Z",
+  "stale": false,
+  "payload": {
+    "lang": "fr",
+    "style": "spoken",
+    "chapters": [
+      {
+        "id": "leg-0",
+        "fromName": "La Rochelle",
+        "toName": "Ajaccio",
+        "latitude": 46.159,
+        "longitude": -1.152,
+        "text": "Le film montre le 15 mai 2026. Aujourd'hui, le bateau est à La Rochelle. L'étape fait 1819 milles."
+      },
+      {
+        "id": "leg-1",
+        "fromName": "Ajaccio",
+        "toName": "Fort-de-France",
+        "latitude": 41.919,
+        "longitude": 8.739,
+        "text": "Le chapitre suivant quitte Ajaccio pour Fort-de-France."
+      }
+    ]
+  }
+}
