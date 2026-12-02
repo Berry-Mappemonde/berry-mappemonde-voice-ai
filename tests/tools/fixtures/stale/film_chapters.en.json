@@ -1,0 +1,35 @@
+{
+  "source": "fixture",
+  "fetched_at": "2026-11-01T00:00:00Z",
+  "naviguide_cycle": "2026-11-01T00:00:00Z",
+  "cycle": "2026-11-01T00:00:00Z",
+  "stale": true,
+  "payload": {
+    "lang": "en",
+    "style": "spoken",
+    "chapters": [
+      {
+        "id": "leg-0",
+        "fromName": "Saint-Maur",
+        "toName": "Ajaccio (Corsica)",
+        "tA": "2026-05-15T08:00:00Z",
+        "tB": "2026-06-01T22:13:28Z",
+        "text": "The expedition left Saint-Maur."
+      },
+      {
+        "id": "leg-4",
+        "fromName": "Gustavia",
+        "toName": "Marigot",
+        "distanceNm": 41,
+        "tA": "2026-07-23T11:23:54Z",
+        "tB": "2026-07-27T08:58:13Z",
+        "text": "The leg toward Marigot is short."
+      }
+    ]
+  },
+  "error": {
+    "type": "UpstreamError",
+    "status_code": 503,
+    "message": "HTTP 503"
+  }
+}
