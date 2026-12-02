@@ -1,0 +1,35 @@
+{
+  "latitude": 14.625,
+  "longitude": -170.0,
+  "generationtime_ms": 0.08,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "timezone_abbreviation": "GMT",
+  "current_units": {
+    "time": "iso8601",
+    "interval": "seconds",
+    "wave_height": "m",
+    "wave_direction": "°",
+    "wave_period": "s",
+    "ocean_current_velocity": "km/h",
+    "ocean_current_direction": "°"
+  },
+  "current": {
+    "time": "2026-12-02T07:00",
+    "interval": 900,
+    "wave_height": 1.8,
+    "wave_direction": 220,
+    "wave_period": 9.5,
+    "ocean_current_velocity": 1.4,
+    "ocean_current_direction": 90
+  },
+  "hourly_units": {
+    "time": "iso8601",
+    "wave_height": "m"
+  },
+  "hourly": {
+    "time": ["2026-12-02T00:00", "2026-12-02T01:00"],
+    "wave_height": [1.6, 1.7],
+    "gridDump": ["not-speakable-and-not-stored"]
+  }
+}
