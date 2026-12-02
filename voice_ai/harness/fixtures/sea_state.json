@@ -1,0 +1,15 @@
+{
+  "source": "embedded:voice_ai.harness.fixtures",
+  "fetched_at": "2026-12-02T06:00:00Z",
+  "naviguide_cycle": "2026-12-02T06:00:00Z",
+  "cycle": "2026-12-02T06:00:00Z",
+  "stale": false,
+  "payload": {
+    "provider": "fixture",
+    "wave": {"height_m": 1.8, "period_s": 8, "direction_deg": 270},
+    "spoken": {
+      "en": "Wave height 1.8 metres, period 8 seconds, direction 270 degrees.",
+      "fr": "Hauteur de vague 1.8 mètres, période 8 secondes, direction 270 degrés."
+    }
+  }
+}
