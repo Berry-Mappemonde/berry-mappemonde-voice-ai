@@ -1,0 +1,26 @@
+{
+  "source": "fixture",
+  "fetched_at": "2026-11-01T00:00:00Z",
+  "naviguide_cycle": "2026-11-01T00:00:00Z",
+  "cycle": "2026-11-01T00:00:00Z",
+  "stale": true,
+  "payload": {
+    "provider": "fixture",
+    "position": {
+      "latitude": 16.2,
+      "longitude": -62.4
+    },
+    "wind": {
+      "speed_kn": 21,
+      "direction_deg": 150,
+      "gusts_kn": 27
+    },
+    "pressure_hpa": 1008,
+    "precipitation_mm": 0.4
+  },
+  "error": {
+    "type": "UpstreamError",
+    "status_code": 503,
+    "message": "HTTP 503"
+  }
+}

@@ -2,7 +2,12 @@
 import json
 from pathlib import Path
 
-from spoken_guard import expand_spoken_units, filter_numbers, split_short_sentences, spelled_numbers_to_digits
+from voice_ai.naviguide.spoken_guard import (
+    expand_spoken_units,
+    filter_numbers,
+    spelled_numbers_to_digits,
+    split_short_sentences,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "naviguide"
 
@@ -37,5 +42,5 @@ def test_film_fixture_contract():
     for ch in film["chapters"]:
         assert {"id", "tA", "tB", "text"} <= set(ch)
         # Every chapter text passes the number guard against itself plus its metadata.
-        kept, dropped = filter_numbers(ch["text"], ch)
+        _kept, dropped = filter_numbers(ch["text"], ch)
         assert dropped == 0, ch["id"]

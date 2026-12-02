@@ -1,0 +1,20 @@
+{
+  "source": "embedded:voice_ai.harness.fixtures",
+  "fetched_at": "2026-12-02T06:00:00Z",
+  "naviguide_cycle": "2026-12-02T06:00:00Z",
+  "cycle": "2026-12-02T06:00:00Z",
+  "stale": false,
+  "payload": {
+    "lang": "fr",
+    "style": "spoken",
+    "chapters": [
+      {
+        "id": "leg-1",
+        "fromName": "Ajaccio",
+        "toName": "Fort-de-France",
+        "distanceNm": 5153,
+        "text": "Le bateau fait route d'Ajaccio vers Fort-de-France. L'étape fait 5153 nm."
+      }
+    ]
+  }
+}

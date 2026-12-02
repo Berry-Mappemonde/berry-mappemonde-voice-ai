@@ -35,11 +35,14 @@ flowchart LR
 
 | Path | Content |
 |---|---|
-| `vendor/naviguide/` | Code copied read-only from NAVIGUIDE (see Provenance) |
+| `voice_ai/` | Installable package (`app`, `worker`, `harness`, `persona`, `naviguide_ext`) |
+| `vendor/naviguide/` | NAVIGUIDE modules copied read-only, plus a new package `__init__.py` (see Provenance) |
 | `tests/` | Pytest suite (vendored tests + guard and film-contract tests) |
 | `tests/fixtures/naviguide/` | Frozen film payloads used as the snapshot contract |
+| `pyproject.toml` | Package metadata, pytest, and ruff configuration |
+| `Makefile` | `make test` and `make lint` |
 | `.env.example` | Names of the environment variables (no values) |
-| `.github/workflows/` | gitleaks secret scanning and tests |
+| `.github/workflows/` | gitleaks secret scanning, pytest, and ruff |
 
 ## Provenance of copied code
 
@@ -52,10 +55,26 @@ notice is kept in `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`). NAVIGUIDE itself wa
 | `vendor/naviguide/longitude.py` | `naviguide-simulator/server/longitude.py` | none |
 | `vendor/naviguide/ai_transparency.py` | `naviguide-simulator/server/ai_transparency.py` | none |
 | `vendor/naviguide/spoken_guard.py` | `naviguide-simulator/server/story_cascade.py` | only the number guard and spoken-text helpers extracted (`_numbers`, `spelled_numbers_to_digits`, `filter_numbers`, `expand_spoken_units`, `split_short_sentences`, `_split_sentences`); LLM provider code not copied |
-| `tests/naviguide/test_longitude.py` | `naviguide-simulator/server/tests/test_longitude.py` | none |
-| `tests/naviguide/test_ai_transparency.py` | `naviguide-simulator/server/tests/test_ai_transparency.py` | dropped one test that reads NAVIGUIDE-only modules |
+| `vendor/naviguide/__init__.py` | — | new in this repository (relative re-exports only). The three copied modules above are unchanged |
+| `tests/naviguide/test_longitude.py` | `naviguide-simulator/server/tests/test_longitude.py` | imports rewritten to `voice_ai.naviguide`; MIT provenance header added |
+| `tests/naviguide/test_ai_transparency.py` | `naviguide-simulator/server/tests/test_ai_transparency.py` | dropped one test that reads NAVIGUIDE-only modules; imports rewritten to `voice_ai.naviguide`; MIT provenance header added |
 | `tests/fixtures/naviguide/film_150_raw_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
 | `tests/fixtures/naviguide/film_integral_written_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
+
+### Conversation Relay reference
+
+`voice_ai/app/` implements the Twilio Conversation Relay voice plane (`POST /twiml`, WebSocket `/ws`,
+Gemini token streaming). The shape follows the public starter
+[`rishabkumar7/twilio-cr-gemini-python`](https://github.com/rishabkumar7/twilio-cr-gemini-python)
+at commit `30ae39be59f00ded0cd6c05ccbd9a4640b180e64` (reviewed 2026-12-02).
+
+License check: the GitHub repository metadata reports `license: null`. The tree has no `LICENSE`
+file, and the README does not grant a licence. No source file from that repository was copied,
+including `main.py` and `tools.py`. `voice_ai/app/` is original code under this repository's
+Apache-2.0 licence, written against Twilio's public Conversation Relay TwiML and WebSocket
+documents and the public Gemini `streamGenerateContent` HTTP API (`GEMINI_API_KEY` is read from
+the environment; the call uses `httpx`). The starter's store-hours tool and `google-genai` SDK
+client are not included.
 
 NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
 `GET /voyage/official/film?lang=&seconds=&style=`, `GET /voyage/official/grib?lat=&lon=&t=`,
@@ -65,8 +84,9 @@ NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
-pytest -q
+pip install -e ".[dev]"
+make test
+make lint
 cp .env.example .env   # fill in values locally; .env is git-ignored
 ```
 
