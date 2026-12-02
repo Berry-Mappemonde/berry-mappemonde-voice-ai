@@ -1,0 +1,11 @@
+{
+  "latitude": 14.6,
+  "longitude": -170.0,
+  "significant_wave_height_m": 2.4,
+  "mean_wave_period": 8.0,
+  "mean_wave_direction": 90.0,
+  "note": "Swell fetch 12 nm.",
+  "source": "copernicus-marine",
+  "simulation": false,
+  "timestamp": "2026-12-02T07:30:00Z"
+}

@@ -1,0 +1,17 @@
+{
+  "status": "ready",
+  "cycle": "2026-12-02T06:00:00Z",
+  "refreshing": false,
+  "warning": null,
+  "wind": {
+    "windKnots": 14,
+    "dirFromDeg": 80,
+    "model": "GFS",
+    "summary": "14 knots, fetch 12 nm",
+    "pressHpa": 1016,
+    "gridDump": "not-speakable-and-not-stored"
+  },
+  "products": [
+    {"model": "GFS", "status": "ready", "grid": "0.25-degree-bulk"}
+  ]
+}

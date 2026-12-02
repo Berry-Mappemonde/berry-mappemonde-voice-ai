@@ -1,0 +1,15 @@
+{
+  "status": "ready",
+  "style": "raw",
+  "targetSeconds": 150,
+  "chapters": [
+    {
+      "id": "leg-raw-en",
+      "tA": "2026-06-01T22:13:28Z",
+      "tB": "2026-07-14T17:57:14Z",
+      "fromName": "Ajaccio",
+      "toName": "Fort-de-France",
+      "text": "12 nm to the next stop."
+    }
+  ]
+}
