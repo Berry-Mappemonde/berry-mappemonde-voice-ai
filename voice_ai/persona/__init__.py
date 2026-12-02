@@ -6,6 +6,11 @@ or a donation is refused before any language model is called. Nothing in this
 package takes, confirms, or changes money by voice or by DTMF.
 """
 
+from voice_ai.persona.bible import (
+    BIBLE,
+    CharacterBible,
+    load_bible,
+)
 from voice_ai.persona.film import (
     ChapterStarted,
     ChapterStartedListener,
@@ -26,19 +31,30 @@ from voice_ai.persona.prompts import (
     normalize_language,
     system_prompt,
 )
+from voice_ai.persona.validator import (
+    CharacterBreak,
+    PersonaConsistencyValidator,
+    ValidationResult,
+)
 
 __all__ = [
+    "BIBLE",
     "CAPTAIN_SYSTEM_PROMPTS",
     "MONEY_REFUSALS",
     "Captain",
     "ChapterStarted",
     "ChapterStartedListener",
+    "CharacterBible",
+    "CharacterBreak",
     "FilmNarration",
     "LanguageModel",
     "NarrationCursor",
+    "PersonaConsistencyValidator",
     "SpokenLine",
+    "ValidationResult",
     "answer_caller",
     "is_money_request",
+    "load_bible",
     "normalize_language",
     "refuse_money",
     "system_prompt",
