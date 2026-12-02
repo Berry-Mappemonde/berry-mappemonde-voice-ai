@@ -1,11 +1,12 @@
-"""Snapshot worker that reads public NAVIGUIDE endpoints once per GFS cycle."""
+"""Snapshot worker: local film chapters and public marine weather, once per GFS cycle."""
 
 from voice_ai.worker.snapshot import (
-    DEFAULT_BASE_URL,
+    FORECAST_ENDPOINT,
+    MARINE_ENDPOINT,
     SNAPSHOT_NAMES,
     USER_AGENT,
     SnapshotRun,
-    assert_read_only,
+    assert_public_upstream,
     gfs_cycle_id,
     main,
     read_snapshot,
@@ -14,11 +15,12 @@ from voice_ai.worker.snapshot import (
 )
 
 __all__ = [
-    "DEFAULT_BASE_URL",
+    "FORECAST_ENDPOINT",
+    "MARINE_ENDPOINT",
     "SNAPSHOT_NAMES",
     "USER_AGENT",
     "SnapshotRun",
-    "assert_read_only",
+    "assert_public_upstream",
     "gfs_cycle_id",
     "main",
     "read_snapshot",

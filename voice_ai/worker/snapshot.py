@@ -1,20 +1,12 @@
-"""Read-only NAVIGUIDE snapshot worker.
+"""Local film snapshots and public marine weather.
 
-One run per GFS cycle (00, 06, 12, 18 UTC) fetches public data and writes
-compact JSON for the voice plane. The call path never reaches NAVIGUIDE.
+One run per GFS cycle (00, 06, 12, 18 UTC) writes four JSON files for the
+voice plane. Film chapters come from data embedded in this package. Sea
+state and wind come from the public Open-Meteo marine and forecast APIs
+at the boat position. Longitude is folded with ``wrap_lon``. Speakable
+strings go through ``expand_spoken_units``.
 
-Allowed calls, and nothing else:
-
-* ``GET /voyage/official/film`` (``style=written``, then ``style=raw`` if that
-  response is an error or has no chapter text)
-* ``GET /voyage/official/at`` when the caller did not pass a boat position
-* ``GET /voyage/official/grib`` at the boat position
-* ``POST /wave`` and ``POST /current`` with a position body
-
-``POST /voyage/official/film`` and every admin route are refused before the
-request is sent. Longitudes on those queries go through
-``voice_ai.naviguide.longitude.wrap_lon`` (the public [-180, 180] fold).
-Speakable strings go through ``expand_spoken_units``.
+This worker does not call the expedition's own HTTP services.
 """
 
 from __future__ import annotations
@@ -27,29 +19,34 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
 from voice_ai.naviguide.longitude import wrap_lon
 from voice_ai.naviguide.spoken_guard import expand_spoken_units
+from voice_ai.worker.film_data import FILM_SOURCE, FILM_STYLE, chapters
 
-DEFAULT_BASE_URL = "https://naviguide.fr"
 USER_AGENT = "berry-mappemonde-voice-ai/0.1"
-FILM_SECONDS = 150
 GFS_CYCLE_HOURS = 6
+KMH_PER_KNOT = 1.852
 
-FILM_PATH = "/voyage/official/film"
-POSITION_PATH = "/voyage/official/at"
-GRIB_PATH = "/voyage/official/grib"
-WAVE_PATH = "/wave"
-CURRENT_PATH = "/current"
+MARINE_ENDPOINT = "https://marine-api.open-meteo.com/v1/marine"
+FORECAST_ENDPOINT = "https://api.open-meteo.com/v1/forecast"
+
+_MARINE_CURRENT = (
+    "wave_height,wave_direction,wave_period,"
+    "ocean_current_velocity,ocean_current_direction"
+)
+_FORECAST_CURRENT = (
+    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,precipitation"
+)
 
 FILM_EN_NAME = "film_chapters.en.json"
 FILM_FR_NAME = "film_chapters.fr.json"
@@ -63,46 +60,18 @@ LOCK_NAME = ".snapshot.lock"
 # Explicit on every request. Defaults would hide a hung read on the worker.
 TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
 
-_ALLOWED_GET = frozenset({FILM_PATH, POSITION_PATH, GRIB_PATH})
-_ALLOWED_POST = frozenset({WAVE_PATH, CURRENT_PATH})
+_ALLOWED_GET = {
+    "marine-api.open-meteo.com": "/v1/marine",
+    "api.open-meteo.com": "/v1/forecast",
+}
 _SECRET_RE = re.compile(
     r"(?i)\b(api[_-]?key|token|password|secret|authorization|bearer)\b\s*[=:]\s*\S+"
 )
-
-_WAVE_FIELDS = (
-    "significant_wave_height_m",
-    "mean_wave_period",
-    "mean_wave_direction",
-    "note",
-    "source",
-    "timestamp",
-    "simulation",
-)
-_CURRENT_FIELDS = (
-    "speed_ms",
-    "speed_knots",
-    "speed_kmh",
-    "direction_deg",
-    "note",
-    "source",
-    "timestamp",
-    "simulation",
-)
-_WIND_FIELDS = (
-    "windKnots",
-    "dirFromDeg",
-    "model",
-    "summary",
-    "pressHpa",
-    "rainMm",
-    "hs",
-    "waveModel",
-    "currentModel",
-)
+_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z?$")
 
 
-class ReadOnlyViolation(RuntimeError):
-    """A request the snapshot worker must never send."""
+class UpstreamViolation(RuntimeError):
+    """A request this worker must never send."""
 
 
 class PositionError(ValueError):
@@ -140,6 +109,7 @@ class SnapshotRun:
             "reason": self.reason,
             "message": self.message,
             "naviguide_cycle": self.naviguide_cycle,
+            "cycle": self.naviguide_cycle,
             "fetched_at": self.fetched_at,
             "snapshots": [
                 {"name": item.name, "stale": item.stale, "source": item.source}
@@ -148,50 +118,39 @@ class SnapshotRun:
         }
 
 
-def assert_read_only(method: str, path: str) -> None:
-    """Refuse anything other than the public read-only snapshot calls.
+def assert_public_upstream(method: str, url: str) -> None:
+    """Allow GET of the two Open-Meteo endpoints and nothing else.
 
-    ``POST /voyage/official/film`` writes a film and is never sent. Admin
-    routes are never sent.
+    The URL is not repeated in the error. Userinfo and non-default ports
+    are refused before a request can be sent.
     """
 
-    method_name = method.upper()
-    normalized = _normalize_path(path)
-    if "admin" in normalized.lower():
-        raise ReadOnlyViolation(f"admin route refused: {method_name} {normalized}")
-    if method_name == "GET" and normalized in _ALLOWED_GET:
-        return
-    if method_name == "POST" and normalized in _ALLOWED_POST:
-        return
-    if method_name == "POST" and normalized == FILM_PATH:
-        raise ReadOnlyViolation("POST /voyage/official/film is refused")
-    raise ReadOnlyViolation(f"{method_name} {normalized} is refused")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.rstrip("/") or "/"
+    allowed_path = _ALLOWED_GET.get(host)
+    if (
+        method.upper() != "GET"
+        or parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or parsed.port is not None
+        or allowed_path is None
+        or path != allowed_path
+    ):
+        raise UpstreamViolation("upstream request refused")
 
 
 def gfs_cycle_id(moment: datetime) -> str:
     """UTC start of the 6-hour GFS cycle that contains ``moment``."""
 
-    start = gfs_cycle_start(moment)
-    return _utc_iso(start)
+    return _utc_iso(gfs_cycle_start(moment))
 
 
 def gfs_cycle_start(moment: datetime) -> datetime:
     current = _as_utc(moment)
     hour = (current.hour // GFS_CYCLE_HOURS) * GFS_CYCLE_HOURS
     return current.replace(hour=hour, minute=0, second=0, microsecond=0)
-
-
-def normalize_base_url(url: str) -> str:
-    """Origin only. Userinfo and query strings are dropped and never sent."""
-
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("NAVIGUIDE_BASE_URL must be an absolute http(s) URL")
-    host = parsed.hostname
-    if ":" in host:
-        host = f"[{host}]"
-    netloc = f"{host}:{parsed.port}" if parsed.port else host
-    return urlunparse((parsed.scheme, netloc, "", "", "", ""))
 
 
 def normalize_position(latitude: float, longitude: float) -> tuple[float, float]:
@@ -206,6 +165,59 @@ def normalize_position(latitude: float, longitude: float) -> tuple[float, float]
     if not -180.0 <= lon <= 180.0:
         raise PositionError("longitude out of range")
     return lat, lon
+
+
+def sea_spoken(
+    height_m: float,
+    period_s: float,
+    direction_deg: float,
+    speed_kmh: float,
+    current_direction_deg: float,
+) -> dict[str, str]:
+    """Speakable sea state. ``nm`` is expanded before the text is stored."""
+
+    knots = f"{float(speed_kmh) / KMH_PER_KNOT:.1f}"
+    english = (
+        f"Wave height {_figure(height_m)} metres, period {_figure(period_s)} seconds, "
+        f"direction {_figure(direction_deg)} degrees. "
+        f"Current {knots} nm per hour toward {_figure(current_direction_deg)} degrees."
+    )
+    french = (
+        f"Hauteur de vague {_figure(height_m)} mètres, période {_figure(period_s)} secondes, "
+        f"direction {_figure(direction_deg)} degrés. "
+        f"Courant {knots} nm par heure vers {_figure(current_direction_deg)} degrés."
+    )
+    return {
+        "en": expand_spoken_units(english, "en"),
+        "fr": expand_spoken_units(french, "fr"),
+    }
+
+
+def wind_spoken(
+    speed_kn: float,
+    direction_deg: float,
+    gusts_kn: float,
+    pressure_hpa: float,
+    precipitation_mm: float,
+) -> dict[str, str]:
+    """Speakable wind, pressure, and precipitation."""
+
+    english = (
+        f"Wind {_figure(speed_kn)} knots from {_figure(direction_deg)} degrees, "
+        f"gusts {_figure(gusts_kn)} knots. "
+        f"Pressure {_figure(pressure_hpa)} hPa. "
+        f"Precipitation {_figure(precipitation_mm)} millimetres."
+    )
+    french = (
+        f"Vent {_figure(speed_kn)} nœuds depuis {_figure(direction_deg)} degrés, "
+        f"rafales {_figure(gusts_kn)} nœuds. "
+        f"Pression {_figure(pressure_hpa)} hPa. "
+        f"Précipitations {_figure(precipitation_mm)} millimètres."
+    )
+    return {
+        "en": expand_spoken_units(english, "en"),
+        "fr": expand_spoken_units(french, "fr"),
+    }
 
 
 def read_snapshot(directory: str | Path, name: str) -> dict[str, Any]:
@@ -230,26 +242,24 @@ def read_snapshots(directory: str | Path) -> dict[str, dict[str, Any]]:
 def run_snapshot(
     *,
     snapshot_dir: str | Path,
-    base_url: str | None = None,
     client: httpx.Client | None = None,
     now: datetime | Callable[[], datetime] | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
 ) -> SnapshotRun:
-    """Fetch one cycle, or skip when that cycle is already recorded.
+    """Write one cycle, or skip when that cycle is already recorded.
 
-    The cycle lock is held for the whole fetch so a second process cannot
-    start the same run. A failed endpoint keeps the previous payload and
-    sets ``stale`` to true. The cycle is still consumed: the worker does
-    not call NAVIGUIDE again until the next 6-hour cycle.
+    The cycle lock is held for the whole run so a second process cannot
+    start the same cycle. A failed marine or forecast fetch keeps the
+    previous payload and sets ``stale`` to true. The cycle is still
+    consumed: the worker does not call the public APIs again until the
+    next 6-hour cycle. Film files are built from embedded chapters.
     """
 
     directory = Path(snapshot_dir)
     moment = _resolve_now(now)
     cycle = gfs_cycle_id(moment)
     fetched_at = _utc_iso(moment)
-    configured = base_url or os.environ.get("NAVIGUIDE_BASE_URL") or DEFAULT_BASE_URL
-    origin = normalize_base_url(configured)
 
     with _snapshot_lock(directory):
         state = _read_json(directory / CYCLE_STATE_NAME)
@@ -264,69 +274,53 @@ def run_snapshot(
                 files=(),
             )
 
-        own_client = client is None
-        http = client if client is not None else _new_client()
-        try:
-            reader = _NaviguideReader(http, origin)
-            written = (
-                _fetch_film(reader, directory, "en", FILM_EN_NAME, cycle, fetched_at),
-                _fetch_film(reader, directory, "fr", FILM_FR_NAME, cycle, fetched_at),
-            )
-            position, position_error = _resolve_position(
-                reader, fetched_at, latitude, longitude
-            )
-            if position is None:
-                sea = _write_failure(
-                    directory,
-                    SEA_STATE_NAME,
-                    source=f"{origin}{WAVE_PATH}, {origin}{CURRENT_PATH}",
-                    fetched_at=fetched_at,
-                    cycle=cycle,
-                    error=position_error
-                    or {
-                        "where": "position",
-                        "type": "EmptyPayload",
-                        "status_code": None,
-                        "message": "boat position unavailable",
-                    },
-                )
-                grib = _write_failure(
-                    directory,
-                    GRIB_SUMMARY_NAME,
-                    source=f"{origin}{GRIB_PATH}",
-                    fetched_at=fetched_at,
-                    cycle=cycle,
-                    error=position_error
-                    or {
-                        "where": "position",
-                        "type": "EmptyPayload",
-                        "status_code": None,
-                        "message": "boat position unavailable",
-                    },
-                )
-            else:
-                lat, lon = position
-                grib = _fetch_grib(reader, directory, lat, lon, cycle, fetched_at)
-                sea = _fetch_sea(reader, directory, lat, lon, cycle, fetched_at)
-            files = (written[0], written[1], sea, grib)
-            _atomic_write_json(
+        films = (
+            _write_film(directory, "en", FILM_EN_NAME, cycle, fetched_at),
+            _write_film(directory, "fr", FILM_FR_NAME, cycle, fetched_at),
+        )
+        position, position_error = _resolve_position(latitude, longitude)
+        if position is None:
+            missing = position_error or _position_error("boat position unavailable")
+            sea = _write_failure(
                 directory,
-                CYCLE_STATE_NAME,
-                {
-                    "naviguide_cycle": cycle,
-                    "fetched_at": fetched_at,
-                    "status": "fetched",
-                },
+                SEA_STATE_NAME,
+                source=MARINE_ENDPOINT,
+                fetched_at=fetched_at,
+                cycle=cycle,
+                error=missing,
             )
-        finally:
-            if own_client:
-                http.close()
+            grib = _write_failure(
+                directory,
+                GRIB_SUMMARY_NAME,
+                source=FORECAST_ENDPOINT,
+                fetched_at=fetched_at,
+                cycle=cycle,
+                error=missing,
+            )
+        else:
+            lat, lon = position
+            own_client = client is None
+            http = client if client is not None else _new_client()
+            try:
+                sea = _fetch_sea(http, directory, lat, lon, cycle, fetched_at)
+                grib = _fetch_wind(http, directory, lat, lon, cycle, fetched_at)
+            finally:
+                if own_client:
+                    http.close()
+        files = (films[0], films[1], sea, grib)
+        _atomic_write_json(
+            directory,
+            CYCLE_STATE_NAME,
+            {
+                "naviguide_cycle": cycle,
+                "cycle": cycle,
+                "fetched_at": fetched_at,
+                "status": "fetched",
+            },
+        )
 
     stale = [item.name for item in files if item.stale]
-    if stale:
-        message = "fetched: " + ", ".join(stale) + " stale"
-    else:
-        message = "fetched"
+    message = "fetched: " + ", ".join(stale) + " stale" if stale else "fetched"
     return SnapshotRun(
         status="fetched",
         naviguide_cycle=cycle,
@@ -341,14 +335,16 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry. Prints the run status as JSON. Does not print payloads."""
 
     parser = argparse.ArgumentParser(
-        description="Fetch one read-only NAVIGUIDE snapshot for the current GFS cycle."
+        description=(
+            "Write local film snapshots and fetch public marine weather "
+            "for the current GFS cycle."
+        )
     )
     parser.add_argument(
         "--snapshot-dir",
         default=None,
         help="Defaults to $SNAPSHOT_DIR or ./snapshots",
     )
-    parser.add_argument("--base-url", default=None, help="Defaults to $NAVIGUIDE_BASE_URL")
     parser.add_argument("--latitude", type=float, default=None)
     parser.add_argument("--longitude", type=float, default=None)
     parser.add_argument(
@@ -358,17 +354,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     snapshot_dir = args.snapshot_dir or os.environ.get("SNAPSHOT_DIR") or "snapshots"
-    base_url = args.base_url or os.environ.get("NAVIGUIDE_BASE_URL") or DEFAULT_BASE_URL
+    latitude = args.latitude
+    longitude = args.longitude
+    if latitude is None:
+        latitude = _env_float("BOAT_LATITUDE")
+    if longitude is None:
+        longitude = _env_float("BOAT_LONGITUDE")
     moment: datetime | None = None
     if args.now:
         moment = _parse_iso(args.now)
     try:
         result = run_snapshot(
             snapshot_dir=snapshot_dir,
-            base_url=base_url,
             now=moment,
-            latitude=args.latitude,
-            longitude=args.longitude,
+            latitude=latitude,
+            longitude=longitude,
         )
     except (OSError, ValueError, httpx.HTTPError) as exc:
         sys.stderr.write(f"{exc.__class__.__name__}: snapshot run failed\n")
@@ -377,132 +377,109 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-class _NaviguideReader:
-    def __init__(self, client: httpx.Client, base_url: str) -> None:
-        self._client = client
-        self.base_url = base_url
-
-    def get_json(self, path: str, params: dict[str, Any]) -> Any:
-        response = self._send("GET", path, params=params)
-        response.raise_for_status()
-        return response.json()
-
-    def post_json(self, path: str, payload: dict[str, Any]) -> Any:
-        if path not in _ALLOWED_POST:
-            raise ReadOnlyViolation(f"POST {path} is refused")
-        response = self._send("POST", path, json=payload)
-        response.raise_for_status()
-        return response.json()
-
-    def open(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        return self._send(method, path, **kwargs)
-
-    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        assert_read_only(method, path)
-        headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
-        return self._client.request(
-            method,
-            f"{self.base_url}{path}",
-            headers=headers,
-            timeout=TIMEOUT,
-            follow_redirects=False,
-            **kwargs,
-        )
-
-
 def _new_client() -> httpx.Client:
     return httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False)
 
 
-def _fetch_film(
-    reader: _NaviguideReader,
+def _write_film(
     directory: Path,
     lang: str,
     name: str,
     cycle: str,
     fetched_at: str,
 ) -> SnapshotFileResult:
-    attempts: list[dict[str, Any]] = []
-    for style in ("written", "raw"):
-        params = {"lang": lang, "seconds": str(FILM_SECONDS), "style": style}
-        try:
-            response = reader.open("GET", FILM_PATH, params=params)
-        except ReadOnlyViolation:
-            raise
-        except (httpx.HTTPError, ValueError) as exc:
-            attempts.append(_safe_error(f"film:{lang}:{style}", exc))
-            continue
-        if response.status_code >= 400:
-            attempts.append(
-                {
-                    "where": f"film:{lang}:{style}",
-                    "type": "HTTPStatusError",
-                    "status_code": response.status_code,
-                    "message": f"HTTP {response.status_code}",
-                }
-            )
-            continue
-        try:
-            body = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            attempts.append(_safe_error(f"film:{lang}:{style}", exc))
-            continue
-        if _film_usable(body):
-            return _write_success(
-                directory,
-                name,
-                source=_url(reader.base_url, FILM_PATH, params),
-                fetched_at=fetched_at,
-                cycle=cycle,
-                payload=_compact_film(body, lang, style),
-            )
-        attempts.append(
-            {
-                "where": f"film:{lang}:{style}",
-                "type": "EmptyPayload",
-                "status_code": response.status_code,
-                "message": "film chapters empty",
-            }
+    source = f"{FILM_SOURCE}#{lang}"
+    try:
+        payload = _compact_film(lang)
+    except ValueError as exc:
+        return _write_failure(
+            directory,
+            name,
+            source=source,
+            fetched_at=fetched_at,
+            cycle=cycle,
+            error=_safe_error(f"film:{lang}", exc),
         )
-    return _write_failure(
+    return _write_success(
         directory,
         name,
-        source=_url(
-            reader.base_url,
-            FILM_PATH,
-            {"lang": lang, "seconds": str(FILM_SECONDS), "style": "written"},
-        ),
+        source=source,
         fetched_at=fetched_at,
         cycle=cycle,
-        error={
-            "where": f"film:{lang}",
-            "type": "FilmFetchFailed",
-            "status_code": None,
-            "message": "written and raw film fetches failed",
-            "attempts": attempts,
-        },
+        payload=payload,
     )
 
 
-def _fetch_grib(
-    reader: _NaviguideReader,
+def _compact_film(lang: str) -> dict[str, Any]:
+    compact: list[dict[str, Any]] = []
+    for row in chapters(lang):
+        text = row.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        item: dict[str, Any] = {
+            "id": row.get("id"),
+            "tA": row.get("tA"),
+            "tB": row.get("tB"),
+            "text": expand_spoken_units(text, lang),
+        }
+        for key in ("fromName", "toName"):
+            value = row.get(key)
+            if isinstance(value, str):
+                item[key] = expand_spoken_units(value, lang)
+        compact.append(item)
+    if not compact:
+        raise ValueError("embedded film chapters are empty")
+    return {"lang": lang, "style": FILM_STYLE, "chapters": compact}
+
+
+def _fetch_sea(
+    client: httpx.Client,
     directory: Path,
     latitude: float,
     longitude: float,
     cycle: str,
     fetched_at: str,
 ) -> SnapshotFileResult:
-    params = {
-        "lat": _format_coord(latitude),
-        "lon": _format_coord(longitude),
-        "t": fetched_at,
-    }
-    source = _url(reader.base_url, GRIB_PATH, params)
+    source = _marine_url(latitude, longitude)
     try:
-        body = reader.get_json(GRIB_PATH, params)
-    except ReadOnlyViolation:
+        body = _get_json(client, source)
+        payload = _compact_sea(body, latitude, longitude)
+    except UpstreamViolation:
         raise
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        return _write_failure(
+            directory,
+            SEA_STATE_NAME,
+            source=source,
+            fetched_at=fetched_at,
+            cycle=cycle,
+            error=_safe_error("sea_state", exc),
+        )
+    return _write_success(
+        directory,
+        SEA_STATE_NAME,
+        source=source,
+        fetched_at=fetched_at,
+        cycle=cycle,
+        payload=payload,
+    )
+
+
+def _fetch_wind(
+    client: httpx.Client,
+    directory: Path,
+    latitude: float,
+    longitude: float,
+    cycle: str,
+    fetched_at: str,
+) -> SnapshotFileResult:
+    source = _forecast_url(latitude, longitude)
+    try:
+        body = _get_json(client, source)
+        payload = _compact_wind(body, latitude, longitude)
+    except UpstreamViolation:
+        raise
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
         return _write_failure(
             directory,
             GRIB_SUMMARY_NAME,
@@ -511,257 +488,196 @@ def _fetch_grib(
             cycle=cycle,
             error=_safe_error("grib", exc),
         )
-    if not isinstance(body, dict) or not body:
-        return _write_failure(
-            directory,
-            GRIB_SUMMARY_NAME,
-            source=source,
-            fetched_at=fetched_at,
-            cycle=cycle,
-            error={
-                "where": "grib",
-                "type": "EmptyPayload",
-                "status_code": None,
-                "message": "grib payload empty",
-            },
-        )
     return _write_success(
         directory,
         GRIB_SUMMARY_NAME,
         source=source,
         fetched_at=fetched_at,
         cycle=cycle,
-        payload=_compact_grib(body, latitude, longitude),
+        payload=payload,
     )
 
 
-def _fetch_sea(
-    reader: _NaviguideReader,
-    directory: Path,
-    latitude: float,
-    longitude: float,
-    cycle: str,
-    fetched_at: str,
-) -> SnapshotFileResult:
-    source = f"{reader.base_url}{WAVE_PATH}, {reader.base_url}{CURRENT_PATH}"
-    body = _position_body(latitude, longitude)
-    errors: list[dict[str, Any]] = []
-    wave: Any = None
-    current: Any = None
-    for path, slot in ((WAVE_PATH, "wave"), (CURRENT_PATH, "current")):
-        try:
-            payload = reader.post_json(path, body)
-        except ReadOnlyViolation:
-            raise
-        except (httpx.HTTPError, ValueError) as exc:
-            errors.append(_safe_error(slot, exc))
-            continue
-        if not isinstance(payload, dict) or not payload:
-            errors.append(
-                {
-                    "where": slot,
-                    "type": "EmptyPayload",
-                    "status_code": None,
-                    "message": f"{slot} payload empty",
-                }
-            )
-            continue
-        if slot == "wave":
-            wave = payload
-        else:
-            current = payload
-    if errors or wave is None or current is None:
-        return _write_failure(
-            directory,
-            SEA_STATE_NAME,
-            source=source,
-            fetched_at=fetched_at,
-            cycle=cycle,
-            error={
-                "where": "sea_state",
-                "type": "SeaStateFetchFailed",
-                "status_code": None,
-                "message": "wave or current fetch failed",
-                "attempts": errors,
-            },
+def _marine_url(latitude: float, longitude: float) -> str:
+    return _endpoint(
+        MARINE_ENDPOINT,
+        {
+            "latitude": _format_coord(latitude),
+            "longitude": _format_coord(longitude),
+            "current": _MARINE_CURRENT,
+            "cell_selection": "sea",
+            "timezone": "UTC",
+        },
+    )
+
+
+def _forecast_url(latitude: float, longitude: float) -> str:
+    return _endpoint(
+        FORECAST_ENDPOINT,
+        {
+            "latitude": _format_coord(latitude),
+            "longitude": _format_coord(longitude),
+            "current": _FORECAST_CURRENT,
+            "wind_speed_unit": "kn",
+            "timezone": "UTC",
+        },
+    )
+
+
+def _endpoint(endpoint: str, params: Mapping[str, str]) -> str:
+    url = f"{endpoint}?{urlencode(params)}"
+    assert_public_upstream("GET", url)
+    return url
+
+
+def _get_json(client: httpx.Client, url: str) -> dict[str, Any]:
+    assert_public_upstream("GET", url)
+    response = client.request(
+        "GET",
+        url,
+        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        timeout=TIMEOUT,
+        follow_redirects=False,
+    )
+    if response.status_code != 200:
+        raise httpx.HTTPStatusError(
+            f"HTTP {response.status_code}",
+            request=response.request,
+            response=response,
         )
-    return _write_success(
-        directory,
-        SEA_STATE_NAME,
-        source=source,
-        fetched_at=fetched_at,
-        cycle=cycle,
-        payload=_compact_sea(wave, current, latitude, longitude),
-    )
-
-
-def _resolve_position(
-    reader: _NaviguideReader,
-    fetched_at: str,
-    latitude: float | None,
-    longitude: float | None,
-) -> tuple[tuple[float, float] | None, dict[str, Any] | None]:
-    if latitude is not None or longitude is not None:
-        if latitude is None or longitude is None:
-            return None, {
-                "where": "position",
-                "type": "PositionError",
-                "status_code": None,
-                "message": "latitude and longitude are both required",
-            }
-        try:
-            return normalize_position(latitude, longitude), None
-        except (TypeError, ValueError, PositionError) as exc:
-            return None, _safe_error("position", exc)
-    try:
-        body = reader.get_json(POSITION_PATH, {"t": fetched_at})
-    except ReadOnlyViolation:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        return None, _safe_error("position", exc)
-    found = _extract_position(body)
-    if found is None:
-        return None, {
-            "where": "position",
-            "type": "EmptyPayload",
-            "status_code": None,
-            "message": "boat position unavailable",
-        }
-    return found, None
-
-
-def _extract_position(body: Any) -> tuple[float, float] | None:
+    body = response.json()
     if not isinstance(body, dict):
-        return None
-    candidates = [body]
-    for key in ("position", "around", "sample"):
-        nested = body.get(key)
-        if isinstance(nested, dict):
-            candidates.append(nested)
-    for item in candidates:
-        lat = item.get("lat", item.get("latitude"))
-        lon = item.get("lon", item.get("longitude"))
-        if lat is None or lon is None:
-            continue
-        try:
-            return normalize_position(lat, lon)
-        except (TypeError, ValueError, PositionError):
-            return None
+        raise TypeError("upstream payload is not an object")
+    return body
+
+
+def _compact_sea(body: Mapping[str, Any], latitude: float, longitude: float) -> dict[str, Any]:
+    current, units = _current_block(body)
+    _expect_unit(units, "wave_height", "m")
+    _expect_unit(units, "wave_direction", "°")
+    _expect_unit(units, "wave_period", "s")
+    _expect_unit(units, "ocean_current_velocity", "km/h")
+    _expect_unit(units, "ocean_current_direction", "°")
+    height = _number(current, "wave_height")
+    period = _number(current, "wave_period")
+    direction = _number(current, "wave_direction")
+    speed = _number(current, "ocean_current_velocity")
+    current_direction = _number(current, "ocean_current_direction")
+    payload: dict[str, Any] = {
+        "provider": "open-meteo-marine",
+        "position": {"latitude": latitude, "longitude": longitude},
+        "wave": {
+            "height_m": height,
+            "direction_deg": direction,
+            "period_s": period,
+        },
+        "current": {
+            "speed_kmh": speed,
+            "speed_knots": round(speed / KMH_PER_KNOT, 1),
+            "direction_deg": current_direction,
+        },
+        "spoken": sea_spoken(height, period, direction, speed, current_direction),
+    }
+    observed = _observed_time(current.get("time"))
+    if observed is not None:
+        payload["time"] = observed
+    return payload
+
+
+def _compact_wind(body: Mapping[str, Any], latitude: float, longitude: float) -> dict[str, Any]:
+    current, units = _current_block(body)
+    _expect_unit(units, "wind_speed_10m", "kn")
+    _expect_unit(units, "wind_direction_10m", "°")
+    _expect_unit(units, "wind_gusts_10m", "kn")
+    _expect_unit(units, "pressure_msl", "hPa")
+    _expect_unit(units, "precipitation", "mm")
+    speed = _number(current, "wind_speed_10m")
+    direction = _number(current, "wind_direction_10m")
+    gusts = _number(current, "wind_gusts_10m")
+    pressure = _number(current, "pressure_msl")
+    rain = _number(current, "precipitation")
+    payload: dict[str, Any] = {
+        "provider": "open-meteo-forecast",
+        "position": {"latitude": latitude, "longitude": longitude},
+        "wind": {
+            "speed_kn": speed,
+            "direction_deg": direction,
+            "gusts_kn": gusts,
+        },
+        "pressure_hpa": pressure,
+        "precipitation_mm": rain,
+        "spoken": wind_spoken(speed, direction, gusts, pressure, rain),
+    }
+    observed = _observed_time(current.get("time"))
+    if observed is not None:
+        payload["time"] = observed
+    return payload
+
+
+def _current_block(body: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    current = body.get("current")
+    if not isinstance(current, dict):
+        raise TypeError("upstream current block is not an object")
+    if not current:
+        raise ValueError("upstream current block is empty")
+    units = body.get("current_units", {})
+    if not isinstance(units, dict):
+        raise TypeError("upstream units are not an object")
+    return current, units
+
+
+def _expect_unit(units: Mapping[str, Any], key: str, expected: str) -> None:
+    raw = units.get(key)
+    if raw is None:
+        return
+    if raw != expected:
+        raise ValueError("unexpected upstream units")
+
+
+def _number(current: Mapping[str, Any], key: str) -> float:
+    if key not in current or current[key] is None:
+        raise ValueError("upstream value missing")
+    value = current[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("upstream value is not a finite number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("upstream value is not a finite number")
+    return number
+
+
+def _observed_time(value: Any) -> str | None:
+    if isinstance(value, str) and _TIME_RE.fullmatch(value):
+        return value
     return None
 
 
-def _compact_film(body: dict[str, Any], lang: str, style: str) -> dict[str, Any]:
-    chapters: list[dict[str, Any]] = []
-    for chapter in body.get("chapters") or []:
-        if not isinstance(chapter, dict):
-            continue
-        text = chapter.get("text")
-        if not isinstance(text, str) or not text.strip():
-            continue
-        item: dict[str, Any] = {
-            "id": chapter.get("id"),
-            "tA": chapter.get("tA"),
-            "tB": chapter.get("tB"),
-            "text": expand_spoken_units(text, lang),
-        }
-        for key in ("fromName", "toName"):
-            value = chapter.get(key)
-            if isinstance(value, str):
-                item[key] = expand_spoken_units(value, lang)
-        chapters.append(item)
-    return {"lang": lang, "style": style, "seconds": FILM_SECONDS, "chapters": chapters}
+def _figure(value: float) -> str:
+    number = float(value)
+    if number.is_integer():
+        return str(int(number))
+    return format(number, ".4f").rstrip("0").rstrip(".")
 
 
-def _compact_sea(
-    wave: dict[str, Any],
-    current: dict[str, Any],
-    latitude: float,
-    longitude: float,
-) -> dict[str, Any]:
-    payload = {
-        "position": {"latitude": latitude, "longitude": longitude},
-        "wave": _select(wave, _WAVE_FIELDS),
-        "current": _select(current, _CURRENT_FIELDS),
+def _resolve_position(
+    latitude: float | None,
+    longitude: float | None,
+) -> tuple[tuple[float, float] | None, dict[str, Any] | None]:
+    if latitude is None or longitude is None:
+        return None, _position_error("latitude and longitude are both required")
+    try:
+        return normalize_position(latitude, longitude), None
+    except (TypeError, ValueError, PositionError) as exc:
+        return None, _safe_error("position", exc)
+
+
+def _position_error(message: str) -> dict[str, Any]:
+    return {
+        "where": "position",
+        "type": "PositionError",
+        "status_code": None,
+        "message": message,
     }
-    return _with_spoken(payload)
-
-
-def _compact_grib(body: dict[str, Any], latitude: float, longitude: float) -> dict[str, Any]:
-    products: list[dict[str, Any]] = []
-    for product in body.get("products") or []:
-        if not isinstance(product, dict):
-            continue
-        products.append(_select(product, ("model", "status")))
-    wind = body.get("wind")
-    payload: dict[str, Any] = {
-        "position": {"latitude": latitude, "longitude": longitude},
-        "status": body.get("status"),
-        "cycle": body.get("cycle"),
-        "warning": body.get("warning"),
-        "refreshing": body.get("refreshing"),
-        "wind": _select(wind, _WIND_FIELDS) if isinstance(wind, dict) else None,
-        "products": products,
-    }
-    return _with_spoken(payload)
-
-
-def _with_spoken(payload: dict[str, Any]) -> dict[str, Any]:
-    blob = " ".join(_collect_strings(payload))
-    expanded = _expand_tree(payload, "en")
-    if not isinstance(expanded, dict):
-        expanded = {}
-    expanded["spoken"] = {
-        "en": expand_spoken_units(blob, "en"),
-        "fr": expand_spoken_units(blob, "fr"),
-    }
-    return expanded
-
-
-def _expand_tree(value: Any, lang: str) -> Any:
-    if isinstance(value, str):
-        return expand_spoken_units(value, lang)
-    if isinstance(value, list):
-        return [_expand_tree(item, lang) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _expand_tree(item, lang) for key, item in value.items()}
-    return value
-
-
-def _collect_strings(value: Any) -> list[str]:
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, list):
-        found: list[str] = []
-        for item in value:
-            found.extend(_collect_strings(item))
-        return found
-    if isinstance(value, dict):
-        found = []
-        for item in value.values():
-            found.extend(_collect_strings(item))
-        return found
-    return []
-
-
-def _select(data: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
-    return {key: data[key] for key in fields if key in data and data[key] is not None}
-
-
-def _film_usable(body: Any) -> bool:
-    if not isinstance(body, dict):
-        return False
-    chapters = body.get("chapters")
-    if not isinstance(chapters, list):
-        return False
-    for chapter in chapters:
-        text = chapter.get("text") if isinstance(chapter, dict) else None
-        if isinstance(text, str) and text.strip():
-            return True
-    return False
-
-
-def _position_body(latitude: float, longitude: float) -> dict[str, float]:
-    return {"latitude": latitude, "longitude": longitude}
 
 
 def _write_success(
@@ -825,6 +741,7 @@ def _envelope(
         "source": source,
         "fetched_at": fetched_at,
         "naviguide_cycle": cycle,
+        "cycle": cycle,
         "stale": stale,
         "payload": payload,
     }
@@ -873,22 +790,11 @@ def _redact(text: str) -> str:
     return _SECRET_RE.sub(lambda match: f"{match.group(1)}=[redacted]", text)
 
 
-def _url(base: str, path: str, params: dict[str, Any]) -> str:
-    return f"{base}{path}?{urlencode(params)}"
-
-
 def _format_coord(value: float) -> str:
     text = format(float(value), ".8f").rstrip("0").rstrip(".")
     if text in {"", "-", "-0"}:
         return "0"
     return text
-
-
-def _normalize_path(path: str) -> str:
-    bare = path.split("?", 1)[0].strip()
-    if not bare:
-        return "/"
-    return "/" + bare.strip("/")
 
 
 def _atomic_write_json(directory: Path, name: str, document: dict[str, Any]) -> None:
@@ -952,6 +858,13 @@ def _parse_iso(value: str) -> datetime:
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     return _as_utc(datetime.fromisoformat(text))
+
+
+def _env_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    return float(raw.strip())
 
 
 if __name__ == "__main__":
