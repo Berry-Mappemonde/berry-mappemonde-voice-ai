@@ -12,14 +12,11 @@ warnings.filterwarnings(
 )
 from starlette.testclient import TestClient
 
-from voice_ai.app.signatures import compute_signature
-from voice_ai.cost_guard.config import USAGE_TRIGGER_PATH
 from voice_ai.cost_guard.router import create_cost_guard_app
 from voice_ai.cost_guard.store import KillSwitchStore
 
 AUTH_TOKEN = "test-auth-token"
 PUBLIC_BASE_URL = "https://voice.example.com"
-WEBHOOK_URL = PUBLIC_BASE_URL + USAGE_TRIGGER_PATH
 CAP = "10.00"
 
 
@@ -35,12 +32,3 @@ def client(monkeypatch: pytest.MonkeyPatch, store: KillSwitchStore):
     application = create_cost_guard_app(store)
     with TestClient(application) as test_client:
         yield test_client
-
-
-def signed_headers(
-    params: dict[str, str],
-    *,
-    token: str = AUTH_TOKEN,
-    url: str = WEBHOOK_URL,
-) -> dict[str, str]:
-    return {"X-Twilio-Signature": compute_signature(token, url, params)}

@@ -8,7 +8,6 @@ from xml.etree import ElementTree
 import pytest
 from starlette.testclient import TestClient
 
-from tests.cost_guard.conftest import AUTH_TOKEN, WEBHOOK_URL, signed_headers
 from voice_ai.app.signatures import compute_signature
 from voice_ai.cost_guard.config import HEALTH_PATH, USAGE_TRIGGER_PATH
 from voice_ai.cost_guard.errors import CostGuardConfigError
@@ -16,11 +15,24 @@ from voice_ai.cost_guard.router import build_router, create_cost_guard_app
 from voice_ai.cost_guard.store import KillSwitchStore
 from voice_ai.cost_guard.twiml import UNAVAILABLE_EN, UNAVAILABLE_FR
 
+AUTH_TOKEN = "test-auth-token"
+PUBLIC_BASE_URL = "https://voice.example.com"
+WEBHOOK_URL = PUBLIC_BASE_URL + USAGE_TRIGGER_PATH
+
 _PRICE = {
     "TriggerBy": "price",
     "UsageCategory": "totalprice",
     "DateFired": "Wed, 02 Dec 2026 16:00:00 +0000",
 }
+
+
+def signed_headers(
+    params: dict[str, str],
+    *,
+    token: str = AUTH_TOKEN,
+    url: str = WEBHOOK_URL,
+) -> dict[str, str]:
+    return {"X-Twilio-Signature": compute_signature(token, url, params)}
 
 
 def _params(current: str, **extra: str) -> dict[str, str]:
