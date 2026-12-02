@@ -8,7 +8,7 @@ No credential belongs in git. `.env.example` and `render.yaml` hold placeholders
 
 | Piece | Contract |
 |---|---|
-| Image | Python 3.12, user `voice` (uid 10001), `uvicorn` on `0.0.0.0:$PORT` |
+| Image | Python 3.12, user `captain` (uid/gid 10001), `uvicorn` on `0.0.0.0:$PORT` |
 | Web service | `berry-mappemonde-voice`, `POST /twiml`, WebSocket `/ws`, health path `/healthz` |
 | Worker | `berry-mappemonde-voice-snapshots`, `python -m voice_ai.worker` on the 6-hour GFS boundary |
 | Snapshots | Worker disk at `/var/snapshots` (`SNAPSHOT_DIR`). The web service does not mount that disk |
