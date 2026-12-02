@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from voice_ai.tools import get_expedition_facts, get_next_stops, get_stop_details
-from voice_ai.tools.catalog import CREW_COUNT, DEPARTURE_DATE, ROUTE_NM, load_expedition
+from voice_ai.tools.catalog import (
+    CREW_COUNT,
+    DEPARTURE_DATE,
+    ROUTE_NM,
+    SIMULATED_APPROACH_NM,
+    load_expedition,
+)
 
 
 def test_expedition_facts_quote_the_official_figures(grounded):
@@ -31,6 +37,12 @@ def test_expedition_facts_quote_the_official_figures(grounded):
         assert "20" in text
     assert "The crew is 6." in result.spoken["en"]
     assert "L'équipage compte 6 personnes." in result.spoken["fr"]
+    assert "39384" in result.spoken["en"]
+    assert "nautical miles" in result.spoken["en"]
+    assert "virtual simulation" in result.spoken["en"]
+    assert "not the official route" in result.spoken["en"]
+    assert "milles nautiques" in result.spoken["fr"]
+    assert "simulation virtuelle" in result.spoken["fr"]
     grounded(result)
 
 
@@ -159,11 +171,20 @@ def test_next_stops_rejects_bad_arguments(kwargs, message):
         get_next_stops(**kwargs)
 
 
-@pytest.mark.xfail(reason="awaiting P0-3 decision", strict=False)
-def test_approach_nm_sum_equals_route_nm():
+def test_official_route_and_simulated_approaches_stay_distinct():
     plan = load_expedition()
     total = sum(stop.approach_nm or 0 for stop in plan.stops)
-    assert total == ROUTE_NM
+    assert plan.route_nm == ROUTE_NM == 38747
+    assert plan.crew_count == CREW_COUNT == 6
+    assert plan.departure_date == DEPARTURE_DATE == "2027-05-15"
+    assert total == plan.simulated_approach_nm == SIMULATED_APPROACH_NM == 39384
+    assert total - plan.route_nm == 637
+    assert plan.headline()["route_role"] == "official_naviguide_route"
+    assert plan.headline()["approach_role"] == "2026_virtual_simulation_legs"
+    spoken = get_expedition_facts().spoken["en"]
+    assert "38747 nautical miles" in spoken
+    assert "39384 nautical miles" in spoken
+    assert "miles" not in spoken.replace("nautical miles", "")
 
 
 def test_stop_details_rejects_a_blank_id():

@@ -48,6 +48,20 @@ def test_system_prompt_is_in_character_and_forbids_money(language: str):
     assert "crew" in text or "équipage" in text
 
 
+def test_prompt_keeps_official_facts_and_frames_the_2026_film():
+    english = system_prompt("en")
+    french = system_prompt("fr")
+    assert "15 May 2027" in english
+    assert "38747 nautical miles" in english
+    assert "crew of 6" in english
+    assert "2026 virtual simulation" in english
+    assert "nautical miles" in english
+    assert "15 mai 2027" in french
+    assert "38747 milles nautiques" in french
+    assert "simulation virtuelle de 2026" in french
+    assert "aujourd'hui" in french
+
+
 def test_language_tags_select_the_same_prompt():
     assert system_prompt("en-US") == system_prompt("en")
     assert system_prompt("EN") == system_prompt("en")

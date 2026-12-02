@@ -101,6 +101,8 @@ Files on the disk after a fetched cycle:
 - `grib_summary.json`
 - `gfs_cycle.json`
 
+`film_chapters.en.json` and `film_chapters.fr.json` are the 2026 virtual simulation. The official departure, route, and crew stay 15 May 2027, 38747 nautical miles, and 6. Spoken English distances say "nautical miles". The film's last "today" line is not the live boat position.
+
 Confirm in the worker logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/snapshots`. The shell runs as uid 10001. If the list fails with a permission error, the mount is not writable by that user. Do not switch the image to root to paper over it. Fix the mount, or recreate the disk, before relying on the files.
 
 Week 6, when the voice process starts reading `SNAPSHOT_DIR`, needs a store the web service can actually see. A second disk on the web service is a separate copy. Do not describe the worker disk as shared storage.

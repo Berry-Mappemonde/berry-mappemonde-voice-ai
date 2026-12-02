@@ -275,8 +275,9 @@ class LiveNarration:
     async def play(self) -> tuple[SpokenLine, ...]:
         """Speak from the cursor until a barge-in or the end of the film.
 
-        Lines come from ``FilmNarration.next_sentence``. Their text is not
-        rebuilt here. Returns only the lines spoken by this call.
+        Lines come from ``FilmNarration.next_sentence``. That class already framed
+        each sentence as the 2026 virtual simulation. This method does not
+        rebuild the text. Returns only the lines spoken by this call.
         """
         if self._state is NarrationState.PLAYING:
             raise RuntimeError("narration is already playing")

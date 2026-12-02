@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from voice_ai.tools.catalog import DEPARTURE_DATE, SIMULATION_YEAR
 from voice_ai.tools.grounding import ToolResult, json_number, make_result, number_token
 from voice_ai.tools.snapshots import SnapshotRecord, read_local_snapshot, resolve_snapshot_dir
 from voice_ai.tools.speech import snapshot_status
@@ -76,7 +77,40 @@ def get_film_chapter_info(
         fr.append("Je n'ai pas ce chapitre dans le relevé local du film.")
     else:
         _describe(selected, en, fr)
+    _stamp_simulation(facts)
+    sim_en, sim_fr = _simulation_lines()
+    en.extend(sim_en)
+    fr.extend(sim_fr)
     return make_result(_TOOL, ok=True, facts=facts, en=en, fr=fr)
+
+
+def _stamp_simulation(facts: dict[str, Any]) -> None:
+    day_text, year_text = _official_clock()
+    facts["film_role"] = "2026_virtual_simulation"
+    facts["simulation_year"] = SIMULATION_YEAR
+    facts["official_departure_day"] = day_text
+    facts["official_departure_year"] = year_text
+
+
+def _simulation_lines() -> tuple[list[str], list[str]]:
+    day_text, year_text = _official_clock()
+    day = number_token(day_text)
+    year = number_token(year_text)
+    simulation = number_token(SIMULATION_YEAR)
+    en = [
+        f"This film is the {simulation} virtual simulation, not the live voyage.",
+        f"The official departure is {day} May {year}.",
+    ]
+    fr = [
+        f"Ce film est la simulation virtuelle de {simulation}, pas le voyage en cours.",
+        f"Le départ officiel est le {day} mai {year}.",
+    ]
+    return en, fr
+
+
+def _official_clock() -> tuple[int, int]:
+    year_text, _month_text, day_text = DEPARTURE_DATE.split("-")
+    return int(day_text), int(year_text)
 
 
 def _describe(chapter: dict[str, Any], en: list[str], fr: list[str]) -> None:

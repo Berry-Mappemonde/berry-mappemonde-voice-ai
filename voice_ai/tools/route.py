@@ -6,7 +6,13 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from voice_ai.tools.catalog import Expedition, Project, Stop, load_expedition
+from voice_ai.tools.catalog import (
+    SIMULATION_YEAR,
+    Expedition,
+    Project,
+    Stop,
+    load_expedition,
+)
 from voice_ai.tools.grounding import ToolResult, make_result, number_token
 
 _NEXT = "get_next_stops"
@@ -26,17 +32,29 @@ def get_expedition_facts() -> ToolResult:
     crew = number_token(plan.crew_count)
     stops = number_token(len(plan.stops))
     projects = number_token(len(plan.projects))
+    simulated = number_token(plan.simulated_approach_nm)
+    simulation_year = number_token(SIMULATION_YEAR)
     en = [
         f"The official route is {route} nautical miles.",
         f"The crew is {crew}.",
         f"Departure is {day} May {year}.",
         f"The plan lists {stops} stops and {projects} marine projects.",
+        (
+            f"The {simulation_year} virtual simulation legs add up to "
+            f"{simulated} nautical miles."
+        ),
+        "That sum is not the official route.",
     ]
     fr = [
         f"La route officielle fait {route} milles nautiques.",
         f"L'équipage compte {crew} personnes.",
         f"Le départ est le {day} mai {year}.",
         f"Le plan compte {stops} escales et {projects} projets marins.",
+        (
+            f"Les étapes de la simulation virtuelle de {simulation_year} "
+            f"totalisent {simulated} milles nautiques."
+        ),
+        "Cette somme n'est pas la route officielle.",
     ]
     return make_result(_FACTS, ok=True, facts=facts, en=en, fr=fr)
 
@@ -75,6 +93,8 @@ def get_next_stops(
         "departure_utc": plan.departure_utc,
         "departure_day": plan.departure_day,
         "departure_year": plan.departure_year,
+        "simulation_year": SIMULATION_YEAR,
+        "approach_role": "2026_virtual_simulation_legs",
         "current_stop": current.to_dict() if current is not None else None,
         "after_stop": anchor.to_dict() if anchor is not None else None,
         "next_stops": [item.to_dict() for item in selected],
@@ -108,6 +128,8 @@ def get_stop_details(*, stop_id: str) -> ToolResult:
     facts = {
         "source": "vendored",
         "found": True,
+        "simulation_year": SIMULATION_YEAR,
+        "approach_role": "2026_virtual_simulation_legs",
         "stop": stop.to_dict(),
         "projects": [item.to_dict() for item in projects],
         "project_count": len(projects),
@@ -155,9 +177,9 @@ def _next_speech(
     en.append(f"The next stop is {first.name_en}.")
     fr.append(f"La prochaine escale est {first.name_fr}.")
     if first.approach_nm is not None:
-        token = number_token(first.approach_nm)
-        en.append(f"The approach is {token} nautical miles.")
-        fr.append(f"L'approche fait {token} milles nautiques.")
+        en_approach, fr_approach = _simulated_approach(first.approach_nm)
+        en.append(en_approach)
+        fr.append(fr_approach)
     if len(selected) > 1:
         rest_en = ", ".join(item.name_en for item in selected[1:])
         rest_fr = ", ".join(item.name_fr for item in selected[1:])
@@ -190,9 +212,9 @@ def _detail_speech(
         en.append("This call is reached by sea.")
         fr.append("Cette escale se fait par la mer.")
     if stop.approach_nm is not None:
-        token = number_token(stop.approach_nm)
-        en.append(f"The approach is {token} nautical miles.")
-        fr.append(f"L'approche fait {token} milles nautiques.")
+        en_approach, fr_approach = _simulated_approach(stop.approach_nm)
+        en.append(en_approach)
+        fr.append(fr_approach)
     if stop.stay_days is not None:
         token = number_token(stop.stay_days)
         unit = "day" if stop.stay_days == 1 else "days"
@@ -217,6 +239,15 @@ def _detail_speech(
         en.append(f"The closest is {closest.name_en}, at {distance} nautical miles.")
         fr.append(f"Le plus proche est {closest.name_fr}, à {distance} milles nautiques.")
     return en, fr
+
+
+def _simulated_approach(distance_nm: int) -> tuple[str, str]:
+    token = number_token(distance_nm)
+    year = number_token(SIMULATION_YEAR)
+    return (
+        f"In the {year} virtual simulation, the approach is {token} nautical miles.",
+        f"Dans la simulation virtuelle de {year}, l'approche fait {token} milles nautiques.",
+    )
 
 
 def _unknown_anchor(stop_id: str) -> ToolResult:

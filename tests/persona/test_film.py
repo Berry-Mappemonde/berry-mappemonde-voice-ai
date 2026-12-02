@@ -9,6 +9,7 @@ import pytest
 from voice_ai.naviguide.spoken_guard import split_short_sentences
 from voice_ai.persona import ChapterStarted, FilmNarration
 from voice_ai.persona import film as film_module
+from voice_ai.persona.framing import frame_spoken_film
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "naviguide"
 SYNTHETIC_EN = Path(__file__).resolve().parent / "fixtures" / "film_chapters.en.json"
@@ -24,6 +25,16 @@ class _Collector:
 
     def on_chapter_started(self, event: ChapterStarted) -> None:
         self.events.append(event)
+
+
+def _expected_spoken(text: str, language: str) -> str:
+    """Split the way ``FilmNarration`` does, then apply the simulation frame."""
+
+    spoken = split_short_sentences(text).strip()
+    if not spoken:
+        return ""
+    parts = [part.strip() for part in re.split(r"(?<=[.!?…])\s+", spoken) if part.strip()]
+    return " ".join(frame_spoken_film(part, language) for part in parts)
 
 
 def _expected_sentence_count(text: str) -> int:
@@ -179,11 +190,12 @@ def test_raw_fixture_iterates_every_chapter_and_resumes():
     for chapter in document["chapters"]:
         spoken = spoken_by_id[chapter["id"]]
         assert spoken
-        assert " ".join(spoken) == split_short_sentences(chapter["text"]).strip()
+        assert " ".join(spoken) == _expected_spoken(chapter["text"], "fr")
         assert len(spoken) == _expected_sentence_count(chapter["text"])
 
     leg0 = document["chapters"][0]["text"]
-    assert spoken_by_id["leg-0"][0] == leg0[: leg0.index(". ") + 1]
+    opening = leg0[: leg0.index(". ") + 1]
+    assert spoken_by_id["leg-0"][0] == frame_spoken_film(opening, "fr")
     assert len(spoken_by_id["leg-0"]) == 3
 
     assert [event.chapter_id for event in collector.events] == list(film.chapter_ids)
@@ -237,7 +249,7 @@ def test_integral_fixture_reads_each_language_without_mixing():
             by_id.setdefault(line.chapter_id, []).append(line.text)
         for chapter in chapters:
             spoken = by_id[chapter["id"]]
-            assert " ".join(spoken) == split_short_sentences(chapter["text"]).strip()
+            assert " ".join(spoken) == _expected_spoken(chapter["text"], language)
             assert len(spoken) == _expected_sentence_count(chapter["text"])
         opening = by_id["leg-0"][0]
         if language == "en":

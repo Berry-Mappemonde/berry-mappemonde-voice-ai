@@ -4,7 +4,8 @@ Chapters are read from ``film_chapters.{en,fr}.json`` (snapshot envelope or the
 raw NAVIGUIDE fixture shape) and split once with
 ``voice_ai.naviguide.spoken_guard.split_short_sentences``. Playback only moves
 a ``(chapter_id, sentence_index)`` cursor. Nothing here calls a language model
-or rebuilds chapter text.
+or rewrites the chapter JSON. Spoken sentences are framed as the 2026 virtual
+simulation.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
 from voice_ai.naviguide.spoken_guard import split_short_sentences
+from voice_ai.persona.framing import frame_spoken_film
 from voice_ai.persona.prompts import normalize_language
 
 # After split_short_sentences, sentences are separated by whitespace that
@@ -161,7 +163,12 @@ def extract_chapters(payload: Any, language: str) -> tuple[list[Any], dict[str, 
     return _chapters_for_language(node, lang), document_meta
 
 
-def _parse_chapter(raw: Any, index: int, document_meta: Mapping[str, Any]) -> _Chapter:
+def _parse_chapter(
+    raw: Any,
+    index: int,
+    document_meta: Mapping[str, Any],
+    language: str,
+) -> _Chapter:
     if not isinstance(raw, dict):
         raise TypeError(f"chapter {index} must be an object")
     chapter_id = raw.get("id")
@@ -182,7 +189,9 @@ def _parse_chapter(raw: Any, index: int, document_meta: Mapping[str, Any]) -> _C
     return _Chapter(
         id=chapter_id,
         index=index,
-        sentences=_split_spoken_sentences(text),
+        sentences=tuple(
+            frame_spoken_film(sentence, language) for sentence in _split_spoken_sentences(text)
+        ),
         metadata=meta,
     )
 
@@ -255,7 +264,8 @@ class FilmNarration:
         raw_chapters = deepcopy(raw_chapters)
         document_meta = deepcopy(document_meta)
         chapters = [
-            _parse_chapter(raw, index, document_meta) for index, raw in enumerate(raw_chapters)
+            _parse_chapter(raw, index, document_meta, lang)
+            for index, raw in enumerate(raw_chapters)
         ]
         return cls(chapters, language=lang, on_chapter_started=on_chapter_started)
 

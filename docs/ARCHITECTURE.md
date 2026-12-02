@@ -14,7 +14,7 @@ The voice process is independent of the expedition sites that are submitted
 alongside this repository. A call reads local JSON only. The snapshot worker,
 which runs off the call, writes that JSON from two sources:
 
-- Film chapters are embedded in `voice_ai/worker/film_data.py` (`FILM_SOURCE = "embedded:voice_ai.worker.film_data"`). The worker copies them into `film_chapters.en.json` and `film_chapters.fr.json`. It does not fetch the film.
+- Film chapters are embedded in `voice_ai/worker/film_data.py` (`FILM_SOURCE = "embedded:voice_ai.worker.film_data"`). The worker copies them into `film_chapters.en.json` and `film_chapters.fr.json`. It does not fetch the film. That film is the 2026 virtual simulation. `FilmNarration` frames each spoken sentence (`voice_ai/persona/framing.py`) before `LiveNarration` plays it: a 2026 date is the simulation, and a line such as "Today, the boat is in La Rochelle" is not spoken as the live position. The official expedition stays departure on 15 May 2027, a crew of 6, and a route of 38747 nautical miles (`route_nm`, role `official_naviguide_route`). `approach_nm` values are the simulation legs. Their sum is `simulated_approach_nm` (39384). That sum is not the official route. English route distances are spoken as "nautical miles".
 - Sea state and wind are direct HTTPS GET requests to Open-Meteo, and only those two URLs: `https://marine-api.open-meteo.com/v1/marine` and `https://api.open-meteo.com/v1/forecast` (`MARINE_ENDPOINT`, `FORECAST_ENDPOINT` in `voice_ai/worker/snapshot.py`). `assert_public_upstream` refuses every other method, host, path, port, and userinfo.
 
 Zero runtime HTTP calls go to the submitted sites:

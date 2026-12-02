@@ -1,10 +1,10 @@
 """Vendored expedition plan.
 
 Official figures are fixed: the route is 38747 nautical miles, the crew is 6,
-and departure is 15 May 2027. Stops and marine projects are static data in
-``data/expedition.json``. Leg order and leg lengths follow the voyage plan
-already shipped with this repository, with call times anchored on that
-departure. This module only reads that local file.
+and departure is 15 May 2027. ``simulated_approach_nm`` is the sum of the
+2026 virtual-simulation leg approaches. It is not the official route.
+Stops and marine projects are static data in ``data/expedition.json``.
+This module only reads that local file.
 """
 
 from __future__ import annotations
@@ -18,6 +18,10 @@ from typing import Any
 _DATA_PATH = Path(__file__).resolve().parent / "data" / "expedition.json"
 
 ROUTE_NM = 38747
+SIMULATED_APPROACH_NM = 39384
+SIMULATION_YEAR = 2026
+ROUTE_ROLE = "official_naviguide_route"
+APPROACH_ROLE = "2026_virtual_simulation_legs"
 CREW_COUNT = 6
 DEPARTURE_DATE = "2027-05-15"
 BOAT = "Berry-Mappemonde"
@@ -87,6 +91,7 @@ class Expedition:
     boat: str
     vessel: str
     route_nm: int
+    simulated_approach_nm: int
     crew_count: int
     departure_date: str
     departure_utc: str
@@ -111,7 +116,11 @@ class Expedition:
             "boat": self.boat,
             "vessel": self.vessel,
             "route_nm": self.route_nm,
+            "route_role": ROUTE_ROLE,
             "distance_unit": "nautical_miles",
+            "simulated_approach_nm": self.simulated_approach_nm,
+            "approach_role": APPROACH_ROLE,
+            "simulation_year": SIMULATION_YEAR,
             "crew_count": self.crew_count,
             "departure_date": self.departure_date,
             "departure_utc": self.departure_utc,
@@ -135,6 +144,10 @@ def load_expedition() -> Expedition:
     _require(raw.get("boat") == BOAT, "boat")
     _require(raw.get("vessel") == VESSEL, "vessel")
     _require(raw.get("route_nm") == ROUTE_NM, "route_nm")
+    _require(raw.get("route_role") == ROUTE_ROLE, "route_role")
+    _require(raw.get("simulated_approach_nm") == SIMULATED_APPROACH_NM, "simulated_approach_nm")
+    _require(raw.get("approach_role") == APPROACH_ROLE, "approach_role")
+    _require(raw.get("simulation_year") == SIMULATION_YEAR, "simulation_year")
     _require(raw.get("crew_count") == CREW_COUNT, "crew_count")
     departure_date = raw.get("departure_date")
     departure_utc = raw.get("departure_utc")
@@ -145,11 +158,15 @@ def load_expedition() -> Expedition:
     )
     year_text, month_text, day_text = DEPARTURE_DATE.split("-")
     stops = _stops(raw.get("stops"))
+    approaches = sum(item.approach_nm or 0 for item in stops)
+    _require(approaches == SIMULATED_APPROACH_NM, "approach sum")
+    _require(approaches != ROUTE_NM, "approach sum is not the official route")
     projects = _projects(raw.get("projects"), {item.id for item in stops})
     return Expedition(
         boat=BOAT,
         vessel=VESSEL,
         route_nm=ROUTE_NM,
+        simulated_approach_nm=SIMULATED_APPROACH_NM,
         crew_count=CREW_COUNT,
         departure_date=DEPARTURE_DATE,
         departure_utc=departure_utc,
