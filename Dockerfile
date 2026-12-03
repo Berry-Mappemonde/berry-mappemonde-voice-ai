@@ -13,8 +13,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --gid 10001 captain \
     && useradd --create-home --uid 10001 --gid 10001 captain \
-    && mkdir -p /var/snapshots \
-    && chown captain:captain /var/snapshots
+    && mkdir -p /var/data/snapshots \
+    && chown -R captain:captain /var/data
 
 COPY pyproject.toml README.md /build/
 COPY voice_ai /build/voice_ai

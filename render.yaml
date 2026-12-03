@@ -10,7 +10,7 @@ services:
   - type: web
     name: berry-mappemonde-voice
     runtime: docker
-    plan: 0.5c-512mb
+    plan: starter
     region: oregon
     branch: dev/voice-ai
     numInstances: 1
@@ -19,7 +19,11 @@ services:
     healthCheckPath: /healthz
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    dockerCommand: "sh -c \"exec uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log\""
+    dockerCommand: "sh -c 'mkdir -p /var/data/snapshots && (while true; do python -m voice_ai.worker || true; python -c \"import time; now=time.gmtime(); secs=now.tm_hour*3600+now.tm_min*60+now.tm_sec; step=21600; wait=step-(secs%step); time.sleep(wait or step)\"; done) & exec uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log'"
+    disk:
+      name: voice-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: TWILIO_ACCOUNT_SID
         sync: false
@@ -28,6 +32,10 @@ services:
       - key: TWILIO_PHONE_NUMBER
         sync: false
       - key: TWILIO_TWIML_APP_SID
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
         sync: false
       - key: ELEVENLABS_VOICE_ID
         sync: false
@@ -43,31 +51,23 @@ services:
         sync: false
       - key: VOICE_AI_CALLER_SALT
         sync: false
-      - key: VOICE_AI_HANDOFF_NUMBER
+      - key: VOICE_AI_COST_CAP_USD
         sync: false
-      - key: DAILY_CALL_MINUTES_CAP
-        sync: false
-      - key: KILL_SWITCH
+      - key: VOICE_AI_ENABLE_DEMO_UI
         value: "false"
-
-  - type: worker
-    name: berry-mappemonde-voice-snapshots
-    runtime: docker
-    plan: 0.5c-512mb
-    region: oregon
-    branch: dev/voice-ai
-    autoDeployTrigger: "off"
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
-    dockerCommand: "sh -c 'while true; do python -m voice_ai.worker; python -c \"import time; now=time.gmtime(); secs=now.tm_hour*3600+now.tm_min*60+now.tm_sec; step=21600; wait=step-(secs%step); time.sleep(wait or step)\"; done'"
-    disk:
-      name: voice-snapshots
-      mountPath: /var/snapshots
-      sizeGB: 1
-    envVars:
+      - key: TWILIO_VALIDATE_SIGNATURES
+        value: "true"
+      - key: TWILIO_SMS_DAILY_CAP
+        value: "50"
+      - key: MAX_CALL_SECONDS
+        value: "300"
       - key: SNAPSHOT_DIR
-        value: /var/snapshots
+        value: /var/data/snapshots
+      - key: VOICE_AI_COST_GUARD_STATE_PATH
+        value: /var/data/cost_guard_state.json
       - key: BOAT_LATITUDE
         sync: false
       - key: BOAT_LONGITUDE
         sync: false
+      - key: KILL_SWITCH
+        value: "false"
