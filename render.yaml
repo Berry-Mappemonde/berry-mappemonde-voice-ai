@@ -36,6 +36,10 @@ services:
         sync: false
       - key: TWILIO_API_KEY_SECRET
         sync: false
+      - key: ELEVENLABS_VOICE_ID_EN
+        sync: false
+      - key: ELEVENLABS_VOICE_ID_FR
+        sync: false
       - key: ELEVENLABS_VOICE_ID
         value: JBFqnCBsd6RMkjVDRZzb
       - key: TTS_PROVIDER
@@ -64,6 +68,8 @@ services:
         value: /var/data/snapshots
       - key: VOICE_AI_COST_GUARD_STATE_PATH
         value: /var/data/cost_guard_state.json
+      - key: VOICE_AI_MEMORY_DIR
+        value: /var/data/memory
       - key: BOAT_LATITUDE
         value: "43.5528"
       - key: BOAT_LONGITUDE
