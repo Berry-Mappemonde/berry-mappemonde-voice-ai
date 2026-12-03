@@ -64,6 +64,8 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
 | `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
+| `LLM_CHAIN` | Optional failover chain, for example `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
+| `NVIDIA_API_KEY` | NVIDIA NIM key for the `nim:` entries. While it is unset, `nim:` entries are skipped with one startup warning |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
@@ -82,6 +84,7 @@ Already set by the blueprint, not secrets:
 | `TTS_PROVIDER` | `ElevenLabs` |
 | `STT_PROVIDER` | `Deepgram` |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `LLM_FIRST_TOKEN_TIMEOUT_S` | `3.0`. Seconds each provider in `LLM_CHAIN` gets to produce its first token |
 | `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
@@ -94,6 +97,26 @@ Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `H
 `PUBLIC_BASE_URL` does not exist until the service has a hostname. Create the service, copy the `onrender.com` host, set `PUBLIC_BASE_URL` to `https://` plus that host, and deploy again. Signature checks rebuild the signed URL as that origin plus the request path. If the dashboard value includes `/twiml`, every signature fails closed with `403`.
 
 The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only paths under that mount survive a deploy or restart. With `VOICE_AI_COST_CAP_USD` set, `VOICE_AI_COST_GUARD_STATE_PATH` keeps a tripped cost guard across restarts. With `VOICE_AI_CALLER_SALT` set, `VOICE_AI_MEMORY_DIR` keeps returning callers across restarts. Changing the salt orphans the stored records. A disk-backed web service runs as a single instance and cannot use zero-downtime deploys: Render stops the old instance before starting the replacement.
+
+### LLM failover chain
+
+Gemini stays the primary model. With `LLM_CHAIN` and `NVIDIA_API_KEY` set, the Captain falls back to NVIDIA NIM (Nemotron) when Gemini cannot answer, so an outage, a quota error, or a slow first token does not leave the caller in silence.
+
+- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `gemini` (model optional; `GEMINI_MODEL` when omitted) and `nim` (model required). The NIM model id comes from the dashboard only; the code has no Nemotron default.
+- If `LLM_CHAIN` is unset, or it is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only, exactly as before. A bad value logs one `llm chain config:` warning at startup and never stops the service.
+- Optional: `NIM_BASE_URL` (default `https://integrate.api.nvidia.com/v1`, https only) and `NIM_EXTRA_BODY`, a JSON object keyed by model id whose fields are merged into each request, for example a token or reasoning cap. It cannot replace `model`, `messages`, or `stream`.
+
+How a turn is routed:
+
+1. Each provider, in order, gets `LLM_FIRST_TOKEN_TIMEOUT_S` to send its first spoken token.
+2. HTTP 429 or 5xx, any other non-200, a connection error, an empty reply, or a missed first token moves on to the next provider at once. A 429 with `Retry-After` (or Gemini's `retryDelay`) skips that provider until then, capped at five minutes.
+3. After the first token the reply stays with that provider. An error mid-reply ends the reply; it is not restarted elsewhere.
+4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A caller hanging up or barging in is not counted as a failure.
+5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
+
+Transparency logs name the provider and model that actually answered (`ai_source` `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
+
+**Worst case for live-call calibration.** When every provider is slow, the caller hears about `n × LLM_FIRST_TOKEN_TIMEOUT_S + 1 s` of silence before the canned line (two providers at `3.0`: about 7 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard Gemini outage normally reaches NIM within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above Gemini's slow tail.
 
 ### Snapshot loop on the web service
 

@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from voice_ai.actions.sms import sms_sender_from_env
-from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
+from voice_ai.app.llm import LLMProvider
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import (
     install_secret_redaction,
@@ -42,6 +42,7 @@ from voice_ai.app.twiml import (
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
+from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
@@ -74,7 +75,7 @@ def create_captain_app(
     _log_twiml_problems()
 
     if orchestrator is None:
-        provider = llm if llm is not None else GeminiLLMProvider()
+        provider = llm if llm is not None else build_llm_from_env()
         orchestrator = CaptainOrchestrator(
             snapshot_dir=snapshot_dir,
             llm=provider,

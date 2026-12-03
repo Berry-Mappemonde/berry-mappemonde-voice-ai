@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Mapping, Sequence
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx
@@ -49,6 +52,25 @@ class LLMConfigurationError(RuntimeError):
 
 class LLMResponseError(RuntimeError):
     """The provider returned a response that cannot be spoken."""
+
+
+class ProviderHTTPError(LLMResponseError):
+    """A provider answered with a non-200 status.
+
+    ``retry_after_s`` is the server's back-off hint in seconds, when it sent
+    one. The message names the status only, never the response body.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int,
+        retry_after_s: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after_s = retry_after_s
 
 
 class LLMProvider(Protocol):
@@ -102,9 +124,20 @@ class FakeLLMProvider:
 
 
 class GeminiLLMProvider:
-    """Stream Gemini tokens over HTTP. The API key is read from ``GEMINI_API_KEY`` only."""
+    """Stream Gemini tokens over HTTP. The API key is read from ``GEMINI_API_KEY`` only.
 
-    def __init__(self, http_client: httpx.AsyncClient | None = None) -> None:
+    ``model`` pins the model id. ``None`` reads ``GEMINI_MODEL`` on each call.
+    """
+
+    def __init__(
+        self,
+        http_client: httpx.AsyncClient | None = None,
+        *,
+        model: str | None = None,
+    ) -> None:
+        if model is not None and _MODEL_ID.fullmatch(model) is None:
+            raise LLMConfigurationError("Gemini model is not a valid model id")
+        self.model = model
         self._http = http_client
         self._owned: httpx.AsyncClient | None = None
 
@@ -131,9 +164,9 @@ class GeminiLLMProvider:
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise LLMConfigurationError("GEMINI_API_KEY is unset")
-        model = _model_id()
+        model = self.model or _model_id()
         payload = {
-            "systemInstruction": {"parts": [{"text": _system_instruction(system, language)}]},
+            "systemInstruction": {"parts": [{"text": system_instruction(system, language)}]},
             "contents": _contents(history, user),
         }
         headers = {
@@ -153,14 +186,66 @@ class GeminiLLMProvider:
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise LLMResponseError(
-                        f"Gemini stream failed with HTTP {response.status_code}"
+                    raise ProviderHTTPError(
+                        f"Gemini stream failed with HTTP {response.status_code}",
+                        status_code=response.status_code,
+                        retry_after_s=retry_after_seconds(response),
                     )
                 async for line in response.aiter_lines():
                     for text in texts_from_sse_line(line):
                         yield text
         except httpx.HTTPError as exc:
             raise LLMResponseError("Gemini stream failed") from exc
+
+
+def retry_after_seconds(response: httpx.Response) -> float | None:
+    """Back-off hint from ``Retry-After`` or a Google ``RetryInfo.retryDelay``.
+
+    Accepts delta seconds or an HTTP date in the header. The body is parsed
+    only for the delay and is never logged.
+    """
+    header = parse_retry_after(response.headers.get("retry-after"))
+    if header is not None:
+        return header
+    try:
+        payload = response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    for detail in details if isinstance(details, list) else ():
+        delay = detail.get("retryDelay") if isinstance(detail, dict) else None
+        if isinstance(delay, str) and delay.endswith("s"):
+            seconds = _non_negative_float(delay[:-1])
+            if seconds is not None:
+                return seconds
+    return None
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Seconds from a ``Retry-After`` value: delta seconds or an HTTP date."""
+    if value is None or not value.strip():
+        return None
+    seconds = _non_negative_float(value.strip())
+    if seconds is not None:
+        return seconds
+    try:
+        when = parsedate_to_datetime(value.strip())
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _non_negative_float(text: str) -> float | None:
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
 
 
 def _model_id() -> str:
@@ -170,7 +255,8 @@ def _model_id() -> str:
     return model
 
 
-def _system_instruction(system: str, language: str | None) -> str:
+def system_instruction(system: str, language: str | None) -> str:
+    """System prompt plus the reply-language line for ``language``."""
     line = _LANGUAGE_LINES.get(language or "")
     if line is None or system.endswith(line):
         return system
@@ -185,7 +271,8 @@ def _gemini_role(role: object) -> str | None:
     return None
 
 
-def _turn_text(turn: Mapping[str, str]) -> str | None:
+def turn_text(turn: Mapping[str, str]) -> str | None:
+    """Text of one history row, from ``text`` or ``content``."""
     for key in ("text", "content"):
         value = turn.get(key)
         if isinstance(value, str) and value:
@@ -197,7 +284,7 @@ def _contents(history: Sequence[Mapping[str, str]] | None, user: str) -> list[di
     contents: list[dict[str, Any]] = []
     for turn in history or ():
         role = _gemini_role(turn.get("role"))
-        text = _turn_text(turn)
+        text = turn_text(turn)
         if role is None or text is None:
             continue
         contents.append({"role": role, "parts": [{"text": text}]})
