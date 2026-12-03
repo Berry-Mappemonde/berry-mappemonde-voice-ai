@@ -122,7 +122,7 @@ def test_dockerfile_is_python_312_and_runs_as_non_root():
     assert len(from_args) == 1
     assert from_args[0].startswith("python:3.12")
     users = [arg for name, arg in instructions if name == "USER"]
-    assert users[-1] == "voice"
+    assert users[-1] == "captain"
     for user in users:
         assert user not in {"root", "0", "0:0"}
     command = "\n".join(arg for name, arg in instructions if name in {"CMD", "ENTRYPOINT"})

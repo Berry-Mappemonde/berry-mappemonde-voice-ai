@@ -1,6 +1,8 @@
 # Python 3.12 image for the FastAPI voice service and the snapshot worker.
-# The process runs as uid 10001 (voice). Render injects PORT; this image does not set it.
-# Only the installable package is copied. A local .env file is not part of the image.
+# The process runs as uid 10001 (captain). Debian already has a system group named voice.
+# Render injects PORT; this image does not set it.
+# Only the installable package is copied, into /build, and /build is deleted after install.
+# /app holds no source, so uvicorn imports the installed package. No .env is in the image.
 
 FROM python:3.12-slim-bookworm
 
@@ -9,19 +11,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
-RUN useradd --create-home --uid 10001 --user-group voice \
+RUN groupadd --gid 10001 captain \
+    && useradd --create-home --uid 10001 --gid 10001 captain \
     && mkdir -p /var/snapshots \
-    && chown voice:voice /var/snapshots
+    && chown captain:captain /var/snapshots
+
+COPY pyproject.toml README.md /build/
+COPY voice_ai /build/voice_ai
+COPY vendor /build/vendor
+
+RUN pip install --no-cache-dir /build \
+    && rm -rf /build
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
-COPY voice_ai ./voice_ai
-COPY vendor ./vendor
-
-RUN pip install --no-cache-dir .
-
-USER voice
+USER captain
 
 EXPOSE 8000
 
