@@ -40,7 +40,7 @@ ENV_DEFAULTS = {
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
     "GEMINI_API_KEY": PLACEHOLDER,
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "HARNESS_PROVIDER": "fake",
     "PUBLIC_BASE_URL": "https://example.com",
     "TWILIO_VALIDATE_SIGNATURES": "true",
@@ -74,7 +74,7 @@ WEB_GENERATE_VALUE = ("VOICE_AI_CALLER_SALT",)
 WEB_LITERALS = {
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
     "ELEVENLABS_VOICE_ID": RENDER_ELEVENLABS_VOICE_ID,
     "PUBLIC_BASE_URL": RENDER_PUBLIC_BASE_URL,
     "VOICE_AI_COST_CAP_USD": "20",

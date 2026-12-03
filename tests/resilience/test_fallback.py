@@ -192,7 +192,7 @@ async def test_gemini_labels_do_not_require_a_network_call(monkeypatch: pytest.M
     assert provider.ai_transparency == {
         "ai_generated": True,
         "ai_source": "gemini",
-        "ai_model": "gemini-2.5-flash",
+        "ai_model": "gemini-3.5-flash-lite",
     }
 
 

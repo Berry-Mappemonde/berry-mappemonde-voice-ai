@@ -79,7 +79,7 @@ Already set by the blueprint, not secrets:
 |---|---|
 | `TTS_PROVIDER` | `ElevenLabs` |
 | `STT_PROVIDER` | `Deepgram` |
-| `GEMINI_MODEL` | `gemini-2.5-flash` |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 | `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |

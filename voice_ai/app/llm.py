@@ -24,7 +24,7 @@ from voice_ai.app.twiml import PRIMARY_LANGUAGE, SECONDARY_LANGUAGE
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
