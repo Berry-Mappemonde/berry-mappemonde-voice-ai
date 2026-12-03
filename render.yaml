@@ -51,7 +51,7 @@ services:
       - key: VOICE_AI_CALLER_SALT
         generateValue: true
       - key: VOICE_AI_COST_CAP_USD
-        value: "15"
+        value: "20"
       - key: VOICE_AI_ENABLE_DEMO_UI
         value: "false"
       - key: TWILIO_VALIDATE_SIGNATURES
