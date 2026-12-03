@@ -1,0 +1,38 @@
+{
+  "source": "local-fixture",
+  "fetched_at": "2026-10-29T03:00:00Z",
+  "body": {
+    "chapters": [
+      {
+        "id": "leg-0",
+        "tA": "2026-05-15T08:00:00Z",
+        "tB": "2026-06-01T22:13:28Z",
+        "fromName": "Saint-Maur",
+        "toName": "Ajaccio",
+        "latitude": 48.806,
+        "longitude": 2.485,
+        "anchors": [
+          {"t": "2026-05-15T08:00:00Z", "kind": "depart"}
+        ],
+        "text": "The expedition left Saint-Maur. The same day, the boat sailed for Ajaccio."
+      },
+      {
+        "id": "leg-1",
+        "tA": "2026-06-01T22:13:28Z",
+        "tB": "2026-07-14T17:57:14Z",
+        "fromName": "Ajaccio",
+        "toName": "Fort-de-France",
+        "waypoint": {"name": "Ajaccio", "latitude": 41.919, "longitude": 8.739},
+        "text": "On June 4 the boat left Ajaccio. Arrival at Fort-de-France was on July 14."
+      },
+      {
+        "id": "leg-2",
+        "tA": "2026-07-14T17:57:14Z",
+        "tB": "2026-07-18T19:40:22Z",
+        "fromName": "Fort-de-France",
+        "toName": "Pointe-a-Pitre",
+        "text": "The boat then sailed north. The leg ended at Pointe-a-Pitre."
+      }
+    ]
+  }
+}

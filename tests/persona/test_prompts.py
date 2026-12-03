@@ -1,0 +1,75 @@
+"""Captain system prompts stay in character and refuse money in both languages."""
+
+import pytest
+
+from voice_ai.persona import CAPTAIN_SYSTEM_PROMPTS, normalize_language, system_prompt
+
+# Ideas the spoken-voice prompt must carry. Checked case-insensitively.
+_REQUIRED = {
+    "en": (
+        "captain",
+        "berry-mappemonde",
+        "short spoken sentences",
+        "payment",
+        "pledge",
+        "card",
+        "paypal",
+        "donation",
+        "voice",
+        "dtmf",
+        "sms",
+        "crew",
+    ),
+    "fr": (
+        "capitaine",
+        "berry-mappemonde",
+        "phrases courtes",
+        "paiement",
+        "promesse",
+        "carte",
+        "paypal",
+        "don",
+        "voix",
+        "dtmf",
+        "sms",
+        "équipage",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_system_prompt_is_in_character_and_forbids_money(language: str):
+    text = system_prompt(language).casefold()
+    assert text == CAPTAIN_SYSTEM_PROMPTS[language].casefold()
+    for idea in _REQUIRED[language]:
+        assert idea in text, idea
+    # The prompt offers an SMS link or the crew instead of taking money.
+    assert "sms" in text
+    assert "crew" in text or "équipage" in text
+
+
+def test_prompt_keeps_official_facts_and_frames_the_2026_film():
+    english = system_prompt("en")
+    french = system_prompt("fr")
+    assert "15 May 2027" in english
+    assert "38747 nautical miles" in english
+    assert "crew of 6" in english
+    assert "2026 virtual simulation" in english
+    assert "nautical miles" in english
+    assert "15 mai 2027" in french
+    assert "38747 milles nautiques" in french
+    assert "simulation virtuelle de 2026" in french
+    assert "aujourd'hui" in french
+
+
+def test_language_tags_select_the_same_prompt():
+    assert system_prompt("en-US") == system_prompt("en")
+    assert system_prompt("EN") == system_prompt("en")
+    assert system_prompt("fr_FR") == system_prompt("fr")
+    assert system_prompt("français") == system_prompt("fr")
+    assert normalize_language("en") == "en"
+
+
+def test_unsupported_language_is_rejected():
+    with pytest.raises(ValueError, match="unsupported language"):
+        system_prompt("de")

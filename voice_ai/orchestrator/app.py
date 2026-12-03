@@ -1,0 +1,243 @@
+"""FastAPI voice plane for the unified Captain.
+
+``GET /healthz`` reports snapshot freshness and no secrets.
+``GET /events`` and ``WebSocket /events`` stream map-sync events.
+``GET /events?once=true`` sends the events already published and then closes.
+``POST /twiml`` and ``WebSocket /ws`` are Conversation Relay.
+
+Run with ``uvicorn voice_ai.orchestrator.app:create_captain_app --factory
+--host 0.0.0.0 --port ${PORT:-8000} --no-access-log``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import parse_qsl
+
+from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi.responses import Response, StreamingResponse
+from starlette.requests import Request
+from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
+
+from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
+from voice_ai.app.relay import CallTokenStore
+from voice_ai.app.signatures import (
+    install_secret_redaction,
+    signature_is_valid,
+    signed_url_for_request,
+)
+from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_relay_websocket_url
+from voice_ai.narration import encode_sse, encode_websocket
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.relay import handle_captain_relay
+
+logger = logging.getLogger(__name__)
+install_secret_redaction(logger)
+
+
+def create_captain_app(
+    *,
+    orchestrator: CaptainOrchestrator | None = None,
+    llm: LLMProvider | None = None,
+    snapshot_dir: str | Path | None = None,
+    tokens: CallTokenStore | None = None,
+    enable_demo_ui: bool | None = None,
+) -> FastAPI:
+    """Build the Captain app. Tests pass an orchestrator and never open the network.
+
+    ``enable_demo_ui`` mounts ``/demo`` on a separate fake-model captain.
+    ``None`` reads ``VOICE_AI_ENABLE_DEMO_UI`` (default off). The phone routes
+    keep the captain built here, including its provider and caller salt.
+    """
+
+    if orchestrator is None:
+        provider = llm if llm is not None else GeminiLLMProvider()
+        orchestrator = CaptainOrchestrator(snapshot_dir=snapshot_dir, llm=provider)
+    captain = orchestrator
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        yield
+        for call in list(application.state.calls):
+            await call.aclose()
+        demo = getattr(application.state, "demo_orchestrator", None)
+        if demo is not None:
+            await demo.aclose()
+        await application.state.orchestrator.aclose()
+
+    application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
+    application.state.orchestrator = captain
+    application.state.calls = []
+    application.state.tokens = tokens if tokens is not None else CallTokenStore()
+    application.state.demo_orchestrator = None
+    if demo_ui_requested(enable_demo_ui):
+        _mount_isolated_demo(application)
+
+    @application.get("/healthz")
+    def healthz() -> dict[str, object]:
+        return captain.health()
+
+    @application.get("/events")
+    async def events(once: bool = False) -> StreamingResponse:
+        async def frames() -> AsyncIterator[str]:
+            for event in captain.recent_events:
+                yield encode_sse(event)
+            if once:
+                return
+            queue = captain.bus.subscribe()
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        return
+                    yield encode_sse(event)
+            finally:
+                captain.bus.unsubscribe(queue)
+
+        return StreamingResponse(
+            frames(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @application.websocket("/events")
+    async def events_ws(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            for event in captain.recent_events:
+                await websocket.send_text(encode_websocket(event))
+        except (WebSocketDisconnect, RuntimeError):
+            return
+        queue = captain.bus.subscribe()
+        try:
+            await _pump_events(websocket, queue)
+        finally:
+            captain.bus.unsubscribe(queue)
+
+    @application.post("/twiml")
+    async def twiml_endpoint(request: Request) -> Response:
+        await _require_twilio_signature(request)
+        token = application.state.tokens.issue()
+        websocket_url = conversation_relay_websocket_url(request, token)
+        voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or None
+        xml = build_conversation_relay_twiml(websocket_url=websocket_url, voice_id=voice_id)
+        return Response(content=xml, media_type="text/xml")
+
+    @application.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await handle_captain_relay(
+            websocket,
+            orchestrator=captain,
+            tokens=application.state.tokens,
+        )
+
+    return application
+
+
+_DEMO_UI_TRUTHY = frozenset({"1", "true", "yes"})
+
+
+def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
+    """True when ``/demo`` should be mounted beside the live Captain.
+
+    An explicit bool wins. Otherwise ``VOICE_AI_ENABLE_DEMO_UI`` must be
+    ``1``, ``true``, or ``yes``. Unset, ``false``, and every other value stay off.
+    """
+
+    if enable_demo_ui is not None:
+        return bool(enable_demo_ui)
+    raw = os.environ.get("VOICE_AI_ENABLE_DEMO_UI", "")
+    return raw.strip().casefold() in _DEMO_UI_TRUTHY
+
+
+def _mount_isolated_demo(application: FastAPI) -> None:
+    """Mount ``/demo`` on its own fake-model captain.
+
+    The live orchestrator on ``application.state`` is not replaced. Phone
+    routes keep that captain's provider and ``VOICE_AI_CALLER_SALT``.
+    """
+
+    from voice_ai.demo_ui.app import isolated_demo_captain
+    from voice_ai.demo_ui.router import create_demo_router
+
+    demo = isolated_demo_captain()
+    application.state.demo_orchestrator = demo
+    application.include_router(create_demo_router(orchestrator=demo))
+
+
+def _form_params(body: bytes) -> dict[str, str | list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for key, value in parse_qsl(body.decode("utf-8"), keep_blank_values=True):
+        grouped.setdefault(key, []).append(value)
+    return {key: values[0] if len(values) == 1 else values for key, values in grouped.items()}
+
+
+async def _require_twilio_signature(request: Request) -> None:
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    if not auth_token:
+        logger.warning("rejected twiml webhook: TWILIO_AUTH_TOKEN is unset")
+        raise HTTPException(status_code=403, detail="Forbidden")
+    signature = request.headers.get("x-twilio-signature")
+    try:
+        params = _form_params(await request.body())
+    except UnicodeError:
+        logger.warning("rejected twiml webhook: unreadable form body")
+        raise HTTPException(status_code=403, detail="Forbidden") from None
+    if not signature_is_valid(auth_token, signed_url_for_request(request), params, signature):
+        logger.warning("rejected twiml webhook: missing or invalid signature")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+
+def _socket_closed(task: asyncio.Task[object]) -> bool:
+    """True when a websocket receive task observed a disconnect."""
+
+    if task.cancelled():
+        return True
+    error = task.exception()
+    if isinstance(error, (WebSocketDisconnect, WebSocketDisconnected)):
+        return True
+    if error is not None:
+        raise error
+    message = task.result()
+    return isinstance(message, dict) and message.get("type") == "websocket.disconnect"
+
+
+async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> None:
+    """Forward live events until the socket closes or the bus closes."""
+
+    pending: set[asyncio.Task[object]] = set()
+    try:
+        while True:
+            incoming: asyncio.Task[object] = asyncio.create_task(websocket.receive())
+            queued: asyncio.Task[object] = asyncio.create_task(queue.get())
+            pending = {incoming, queued}
+            done, _waiting = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            if incoming not in done:
+                incoming.cancel()
+            if queued not in done:
+                queued.cancel()
+            if incoming in done and _socket_closed(incoming):
+                return
+            if incoming in done and queued not in done:
+                continue
+            if queued in done:
+                event = queued.result()
+                if event is None:
+                    return
+                await websocket.send_text(encode_websocket(event))
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError,
+                WebSocketDisconnect,
+                WebSocketDisconnected,
+            ):
+                await task

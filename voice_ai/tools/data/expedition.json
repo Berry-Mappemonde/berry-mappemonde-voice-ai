@@ -1,0 +1,403 @@
+{
+  "boat": "Berry-Mappemonde",
+  "vessel": "catamaran",
+  "route_nm": 38747,
+  "route_role": "official_naviguide_route",
+  "simulated_approach_nm": 39384,
+  "approach_role": "2026_virtual_simulation_legs",
+  "simulation_year": 2026,
+  "crew_count": 6,
+  "departure_date": "2027-05-15",
+  "departure_utc": "2027-05-15T08:00:00Z",
+  "stops": [
+    {
+      "id": "la-rochelle",
+      "order": 0,
+      "name_en": "La Rochelle",
+      "name_fr": "La Rochelle",
+      "role": "departure",
+      "transport": "departure",
+      "arrival_utc": null,
+      "stay_days": null,
+      "approach_nm": null,
+      "berth_en": null,
+      "berth_fr": null
+    },
+    {
+      "id": "ajaccio",
+      "order": 1,
+      "name_en": "Ajaccio (Corsica)",
+      "name_fr": "Ajaccio (Corse)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-06-01T22:13:28Z",
+      "stay_days": 3,
+      "approach_nm": 1819,
+      "berth_en": "Ajaccio port",
+      "berth_fr": "port d'Ajaccio"
+    },
+    {
+      "id": "fort-de-france",
+      "order": 2,
+      "name_en": "Fort-de-France (Martinique)",
+      "name_fr": "Fort-de-France (Martinique)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-07-14T17:57:14Z",
+      "stay_days": 3,
+      "approach_nm": 5153,
+      "berth_en": "Étang Z'Abricots marina",
+      "berth_fr": "marina de l'Étang Z'Abricots"
+    },
+    {
+      "id": "pointe-a-pitre",
+      "order": 3,
+      "name_en": "Pointe-à-Pitre (Guadeloupe)",
+      "name_fr": "Pointe-à-Pitre (Guadeloupe)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-07-18T19:40:22Z",
+      "stay_days": 3,
+      "approach_nm": 192,
+      "berth_en": "Baie-Mahault marina",
+      "berth_fr": "marina de Baie-Mahault"
+    },
+    {
+      "id": "gustavia",
+      "order": 4,
+      "name_en": "Gustavia (Saint-Barthélemy)",
+      "name_fr": "Gustavia (Saint-Barthélemy)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-07-23T11:23:54Z",
+      "stay_days": null,
+      "approach_nm": 173,
+      "berth_en": "Gustavia port",
+      "berth_fr": "port de Gustavia"
+    },
+    {
+      "id": "marigot",
+      "order": 5,
+      "name_en": "Marigot (Saint Martin)",
+      "name_fr": "Marigot (Saint-Martin)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-07-27T08:58:13Z",
+      "stay_days": null,
+      "approach_nm": 41,
+      "berth_en": "Marigot port",
+      "berth_fr": "port de Marigot"
+    },
+    {
+      "id": "cayenne",
+      "order": 6,
+      "name_en": "Cayenne (French Guiana)",
+      "name_fr": "Cayenne (Guyane)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-08-15T20:20:47Z",
+      "stay_days": 3,
+      "approach_nm": 1200,
+      "berth_en": "Dégrad des Cannes marina",
+      "berth_fr": "marina de Dégrad des Cannes"
+    },
+    {
+      "id": "halifax",
+      "order": 7,
+      "name_en": "Halifax (Nova Scotia)",
+      "name_fr": "Halifax (Nouvelle-Écosse)",
+      "role": "stop",
+      "transport": "flight",
+      "arrival_utc": "2027-08-19T04:28:25Z",
+      "stay_days": null,
+      "approach_nm": null,
+      "berth_en": "Halifax port",
+      "berth_fr": "port d'Halifax"
+    },
+    {
+      "id": "saint-pierre",
+      "order": 8,
+      "name_en": "Saint-Pierre (Saint Pierre and Miquelon)",
+      "name_fr": "Saint-Pierre (Saint-Pierre-et-Miquelon)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-08-21T18:34:56Z",
+      "stay_days": null,
+      "approach_nm": 497,
+      "berth_en": "Saint-Pierre port",
+      "berth_fr": "port de Saint-Pierre"
+    },
+    {
+      "id": "halifax-return",
+      "order": 9,
+      "name_en": "Halifax (Nova Scotia)",
+      "name_fr": "Halifax (Nouvelle-Écosse)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-08-28T20:31:05Z",
+      "stay_days": null,
+      "approach_nm": 417,
+      "berth_en": "Halifax port",
+      "berth_fr": "port d'Halifax"
+    },
+    {
+      "id": "cayenne-return",
+      "order": 10,
+      "name_en": "Cayenne (French Guiana)",
+      "name_fr": "Cayenne (Guyane)",
+      "role": "stop",
+      "transport": "flight",
+      "arrival_utc": "2027-08-29T04:31:05Z",
+      "stay_days": null,
+      "approach_nm": null,
+      "berth_en": "Dégrad des Cannes marina",
+      "berth_fr": "marina de Dégrad des Cannes"
+    },
+    {
+      "id": "papeete",
+      "order": 11,
+      "name_en": "Papeete (French Polynesia)",
+      "name_fr": "Papeete (Polynésie française)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-10-14T03:34:42Z",
+      "stay_days": 3,
+      "approach_nm": 6671,
+      "berth_en": "Papeete port",
+      "berth_fr": "port de Papeete"
+    },
+    {
+      "id": "mata-utu",
+      "order": 12,
+      "name_en": "Mata-Utu (Wallis and Futuna)",
+      "name_fr": "Mata-Utu (Wallis-et-Futuna)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-10-27T13:55:18Z",
+      "stay_days": null,
+      "approach_nm": 1642,
+      "berth_en": "Mata-Utu port",
+      "berth_fr": "port de Mata-Utu"
+    },
+    {
+      "id": "noumea",
+      "order": 13,
+      "name_en": "Noumea (New Caledonia)",
+      "name_fr": "Nouméa (Nouvelle-Calédonie)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-11-07T15:57:44Z",
+      "stay_days": 3,
+      "approach_nm": 1330,
+      "berth_en": "Port Brunelet",
+      "berth_fr": "Port Brunelet"
+    },
+    {
+      "id": "dzaoudzi",
+      "order": 14,
+      "name_en": "Dzaoudzi (Mayotte)",
+      "name_fr": "Dzaoudzi (Mayotte)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2027-12-31T04:25:31Z",
+      "stay_days": null,
+      "approach_nm": 9152,
+      "berth_en": "Dzaoudzi port",
+      "berth_fr": "port de Dzaoudzi"
+    },
+    {
+      "id": "tromelin",
+      "order": 15,
+      "name_en": "Tromelin (French Southern and Antarctic Lands)",
+      "name_fr": "Tromelin (TAAF)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2028-01-21T11:19:02Z",
+      "stay_days": null,
+      "approach_nm": 925,
+      "berth_en": "Tromelin port",
+      "berth_fr": "port de Tromelin"
+    },
+    {
+      "id": "saint-gilles",
+      "order": 16,
+      "name_en": "Saint-Gilles (Réunion)",
+      "name_fr": "Saint-Gilles (La Réunion)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2028-01-27T07:32:22Z",
+      "stay_days": null,
+      "approach_nm": 322,
+      "berth_en": "Saint-Gilles port",
+      "berth_fr": "port de Saint-Gilles"
+    },
+    {
+      "id": "europa",
+      "order": 17,
+      "name_en": "Europa (French Southern and Antarctic Lands)",
+      "name_fr": "Europa (TAAF)",
+      "role": "stop",
+      "transport": "sea",
+      "arrival_utc": "2028-02-21T14:02:26Z",
+      "stay_days": null,
+      "approach_nm": 1457,
+      "berth_en": "Europa port",
+      "berth_fr": "port d'Europa"
+    },
+    {
+      "id": "la-rochelle-return",
+      "order": 18,
+      "name_en": "La Rochelle",
+      "name_fr": "La Rochelle",
+      "role": "arrival",
+      "transport": "sea",
+      "arrival_utc": "2028-05-31T22:50:43Z",
+      "stay_days": null,
+      "approach_nm": 8393,
+      "berth_en": "Port de Saint-Martin-de-Ré",
+      "berth_fr": "Port de Saint-Martin-de-Ré"
+    }
+  ],
+  "projects": [
+    {
+      "id": "cape-verde-mpa",
+      "stop_id": "fort-de-france",
+      "name_en": "Cape Verde Marine Protected Areas Network",
+      "name_fr": "Cape Verde Marine Protected Areas Network",
+      "distance_nm": 28
+    },
+    {
+      "id": "damselfish-corals",
+      "stop_id": "pointe-a-pitre",
+      "name_en": "Restore the preferred corals of the damselfish, year 1",
+      "name_fr": "Restaurer les coraux préférés des poissons-demoiselles, année 1",
+      "distance_nm": 21
+    },
+    {
+      "id": "nautik-cul-sac",
+      "stop_id": "pointe-a-pitre",
+      "name_en": "NAUTIK N/BT preservation of the Grand Cul Sac Marin",
+      "name_fr": "NAUTIK N/BT, préservation de la biodiversité du Grand Cul Sac Marin",
+      "distance_nm": 27
+    },
+    {
+      "id": "clean-my-island",
+      "stop_id": "pointe-a-pitre",
+      "name_en": "CleanMyIsland",
+      "name_fr": "CleanMyIsland",
+      "distance_nm": 27
+    },
+    {
+      "id": "conch-survey",
+      "stop_id": "gustavia",
+      "name_en": "Conch Surveying in St Kitts and Nevis",
+      "name_fr": "Conch Surveying in St Kitts and Nevis",
+      "distance_nm": 27
+    },
+    {
+      "id": "sandy-island-oyster",
+      "stop_id": "cayenne",
+      "name_en": "Sandy Island Oyster Bed Marine Protected Area",
+      "name_fr": "Sandy Island Oyster Bed Marine Protected Area",
+      "distance_nm": 21
+    },
+    {
+      "id": "plastic-producer-accountability",
+      "stop_id": "cayenne",
+      "name_en": "Tackling Plastic Pollution Through Producer Accountability",
+      "name_fr": "Tackling Plastic Pollution Through Producer Accountability",
+      "distance_nm": 26
+    },
+    {
+      "id": "tiai-fenua",
+      "stop_id": "mata-utu",
+      "name_en": "Tia'i fenua, nana sac plastique",
+      "name_fr": "Tia'i fenua, nana sac plastique",
+      "distance_nm": 5
+    },
+    {
+      "id": "shark-spy",
+      "stop_id": "mata-utu",
+      "name_en": "Shark spy: bird's eye view",
+      "name_fr": "Shark spy: bird's eye view",
+      "distance_nm": 10
+    },
+    {
+      "id": "ocean-initiative",
+      "stop_id": "mata-utu",
+      "name_en": "Ocean Initiative",
+      "name_fr": "Ocean Initiative",
+      "distance_nm": 22
+    },
+    {
+      "id": "animlagon",
+      "stop_id": "noumea",
+      "name_en": "Animlagon programme in New Caledonia",
+      "name_fr": "Programme Animlagon en Nouvelle-Calédonie",
+      "distance_nm": 26
+    },
+    {
+      "id": "children-for-corals",
+      "stop_id": "noumea",
+      "name_en": "10000 children for the corals",
+      "name_fr": "10000 enfants pour les coraux",
+      "distance_nm": 26
+    },
+    {
+      "id": "best-run",
+      "stop_id": "saint-gilles",
+      "name_en": "Best Run",
+      "name_fr": "Best Run",
+      "distance_nm": 25
+    },
+    {
+      "id": "reunion-biodiversity-agency",
+      "stop_id": "saint-gilles",
+      "name_en": "Research agency for biodiversity in Reunion",
+      "name_fr": "Agence de recherche pour la biodiversité à La Réunion",
+      "distance_nm": 26
+    },
+    {
+      "id": "kosa",
+      "stop_id": "saint-gilles",
+      "name_en": "Kosa citizen science in Reunion",
+      "name_fr": "Kosa, sciences participatives citoyennes à La Réunion",
+      "distance_nm": 26
+    },
+    {
+      "id": "iseo",
+      "stop_id": "europa",
+      "name_en": "The Scattered Islands, sentinels of ocean change (ISEO)",
+      "name_fr": "Les Îles Éparses, sentinelles de l'évolution de l'océan (ISEO)",
+      "distance_nm": 19
+    },
+    {
+      "id": "cresta-coastal",
+      "stop_id": "la-rochelle-return",
+      "name_en": "Cresta Coastal Network",
+      "name_fr": "Cresta Coastal Network",
+      "distance_nm": 28
+    },
+    {
+      "id": "causality",
+      "stop_id": "la-rochelle-return",
+      "name_en": "Causality",
+      "name_fr": "Causality",
+      "distance_nm": 24
+    },
+    {
+      "id": "southern-right-whales",
+      "stop_id": "la-rochelle-return",
+      "name_en": "ID-shot Southern Right Whales",
+      "name_fr": "ID-shot Southern Right Whales",
+      "distance_nm": 24
+    },
+    {
+      "id": "high-seas",
+      "stop_id": "la-rochelle-return",
+      "name_en": "High Seas: New Hope Beyond National Boundaries",
+      "name_fr": "High Seas: New Hope Beyond National Boundaries",
+      "distance_nm": 23
+    }
+  ]
+}

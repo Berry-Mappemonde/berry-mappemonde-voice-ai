@@ -1,0 +1,23 @@
+{
+  "latitude": 14.625,
+  "longitude": -170.0,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "timezone_abbreviation": "GMT",
+  "current_units": {
+    "time": "iso8601",
+    "wind_speed_10m": "km/h",
+    "wind_direction_10m": "°",
+    "wind_gusts_10m": "km/h",
+    "pressure_msl": "hPa",
+    "precipitation": "mm"
+  },
+  "current": {
+    "time": "2026-12-02T07:00",
+    "wind_speed_10m": 25.928,
+    "wind_direction_10m": 80,
+    "wind_gusts_10m": 33.336,
+    "pressure_msl": 1016.0,
+    "precipitation": 0.0
+  }
+}
