@@ -50,6 +50,12 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
+      - key: LLM_CHAIN
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: LLM_FIRST_TOKEN_TIMEOUT_S
+        value: "3.0"
       - key: PUBLIC_BASE_URL
         value: https://berry-mappemonde-voice-9xwe.onrender.com
       - key: VOICE_AI_CALLER_SALT
