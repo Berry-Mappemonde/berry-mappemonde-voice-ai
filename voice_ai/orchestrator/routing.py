@@ -1,10 +1,15 @@
 """Pick a Track 1 tool from a caller utterance.
 
 The choice is a fixed phrase list. No language model is called and no
-socket is opened.
+socket is opened. Requested narration length is the same kind of list:
+digits and spelled minutes, short and full phrases, in French and English.
 """
 
 from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
 
 _NEXT_STOP = (
     "next stop",
@@ -203,3 +208,430 @@ def wants_handoff(text: str) -> bool:
     """
 
     return _contains(normalize_utterance(text), _HANDOFF)
+
+
+# Shortest standard narration (2, 3, 5, or 10 minutes, or the full voyage).
+SHORT_VERSION_MINUTES = 2
+
+DurationMode = Literal["minutes", "full", "unspecified"]
+DurationLanguage = Literal["fr", "en"]
+
+_NUMBER_WORDS: dict[str, tuple[int, DurationLanguage | None]] = {
+    "une": (1, "fr"),
+    "un": (1, "fr"),
+    "deux": (2, "fr"),
+    "trois": (3, "fr"),
+    "quatre": (4, "fr"),
+    "cinq": (5, "fr"),
+    "sept": (7, "fr"),
+    "huit": (8, "fr"),
+    "neuf": (9, "fr"),
+    "dix": (10, "fr"),
+    "onze": (11, "fr"),
+    "douze": (12, "fr"),
+    "treize": (13, "fr"),
+    "quatorze": (14, "fr"),
+    "quinze": (15, "fr"),
+    "seize": (16, "fr"),
+    "vingt": (20, "fr"),
+    "trente": (30, "fr"),
+    "quarante": (40, "fr"),
+    "cinquante": (50, "fr"),
+    "soixante": (60, "fr"),
+    "one": (1, "en"),
+    "two": (2, "en"),
+    "three": (3, "en"),
+    "four": (4, "en"),
+    "five": (5, "en"),
+    "seven": (7, "en"),
+    "eight": (8, "en"),
+    "nine": (9, "en"),
+    "ten": (10, "en"),
+    "eleven": (11, "en"),
+    "twelve": (12, "en"),
+    "thirteen": (13, "en"),
+    "fourteen": (14, "en"),
+    "fifteen": (15, "en"),
+    "sixteen": (16, "en"),
+    "twenty": (20, "en"),
+    "thirty": (30, "en"),
+    "forty": (40, "en"),
+    "fifty": (50, "en"),
+    "sixty": (60, "en"),
+    "six": (6, None),
+}
+_FR_PREFIXES = frozenset({"environ", "pendant", "durant", "pour", "vers", "en"})
+_EN_PREFIXES = frozenset({"within", "during", "around", "about", "under", "for", "in"})
+_FR_CUES = frozenset(
+    {
+        "le",
+        "la",
+        "les",
+        "des",
+        "du",
+        "de",
+        "une",
+        "un",
+        "je",
+        "moi",
+        "il",
+        "elle",
+        "nous",
+        "vous",
+        "pas",
+        "plus",
+        "petit",
+        "petite",
+        "vite",
+        "histoire",
+        "courte",
+        "breve",
+        "brève",
+        "rapide",
+        "résumé",
+        "resume",
+        "intégral",
+        "integral",
+        "intégrale",
+        "integrale",
+        "intégralité",
+        "integralite",
+        "entier",
+        "entière",
+        "entiere",
+        "merci",
+        "capitaine",
+        "bateau",
+        "escale",
+        "bonjour",
+        "pour",
+        "dans",
+        "avec",
+        "raconte",
+        "en",
+    }
+)
+_EN_CUES = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "please",
+        "tell",
+        "about",
+        "story",
+        "short",
+        "quick",
+        "summary",
+        "full",
+        "complete",
+        "entire",
+        "whole",
+        "trip",
+        "captain",
+        "hello",
+        "brief",
+        "me",
+        "my",
+        "in",
+        "for",
+        "during",
+    }
+)
+# Longer phrases first is unnecessary: the latest, then the longest, wins.
+_FULL_PHRASES: tuple[tuple[str, DurationLanguage], ...] = (
+    ("version intégrale", "fr"),
+    ("version integrale", "fr"),
+    ("en intégralité", "fr"),
+    ("en integralite", "fr"),
+    ("le voyage en entier", "fr"),
+    ("l histoire en entier", "fr"),
+    ("toute l histoire", "fr"),
+    ("tout le voyage", "fr"),
+    ("histoire complète", "fr"),
+    ("histoire complete", "fr"),
+    ("film intégral", "fr"),
+    ("film integral", "fr"),
+    ("voyage complet", "fr"),
+    ("en entier", "fr"),
+    ("intégralité", "fr"),
+    ("integralite", "fr"),
+    ("intégrale", "fr"),
+    ("integrale", "fr"),
+    ("intégral", "fr"),
+    ("integral", "fr"),
+    ("the complete story", "en"),
+    ("the full story", "en"),
+    ("the entire voyage", "en"),
+    ("the whole trip", "en"),
+    ("the entire story", "en"),
+    ("the whole story", "en"),
+    ("complete story", "en"),
+    ("full story", "en"),
+    ("entire voyage", "en"),
+    ("whole trip", "en"),
+    ("entire story", "en"),
+    ("whole story", "en"),
+    ("full voyage", "en"),
+    ("complete voyage", "en"),
+    ("entire trip", "en"),
+    ("whole voyage", "en"),
+    ("complete film", "en"),
+    ("entire film", "en"),
+    ("whole film", "en"),
+    ("full film", "en"),
+    ("full version", "en"),
+    ("complete version", "en"),
+)
+_SHORT_PHRASES: tuple[tuple[str, DurationLanguage], ...] = (
+    ("version courte", "fr"),
+    ("version brève", "fr"),
+    ("version breve", "fr"),
+    ("résumé rapide", "fr"),
+    ("resume rapide", "fr"),
+    ("résumé court", "fr"),
+    ("resume court", "fr"),
+    ("histoire courte", "fr"),
+    ("en bref", "fr"),
+    ("short version", "en"),
+    ("short story", "en"),
+    ("brief version", "en"),
+    ("brief story", "en"),
+    ("quick summary", "en"),
+    ("short summary", "en"),
+    ("brief summary", "en"),
+    ("quick version", "en"),
+)
+_EXPLICIT_PRIORITY = 3
+_FULL_PRIORITY = 2
+_SHORT_PRIORITY = 1
+
+
+def _compile_minute_pattern() -> re.Pattern[str]:
+    words = sorted(_NUMBER_WORDS, key=len, reverse=True)
+    heads = sorted(_FR_PREFIXES | _EN_PREFIXES, key=len, reverse=True)
+    # Digits may be glued to the unit ("5mn"). Words stay whole tokens so
+    # "four" does not match inside "fourteen".
+    number = (
+        "(?<![\\w])(?:(?P<digits>[1-9]\\d?)|(?P<word>"
+        + "|".join(words)
+        + ")(?![\\w]))"
+    )
+    head = "(?:(?P<head>" + "|".join(heads) + r")\s+)?"
+    return re.compile(
+        head
+        + number
+        + r"(?:(?P<hyphen>\s*-\s*)|\s+)?"
+        + r"(?P<unit>minutes|minute|mins|min|mn)\b"
+        + r"(?:\s+(?P<tail>version|story|voyage|film|histoire))?"
+    )
+
+
+_MINUTE_RE = _compile_minute_pattern()
+
+
+@dataclass(frozen=True, slots=True)
+class RequestedDuration:
+    """Normalized narration length taken from one caller utterance.
+
+    ``minutes`` carries ``target_minutes`` and ``target_seconds``. ``full``
+    and ``unspecified`` do not invent a length. ``language`` is ``fr``,
+    ``en``, or ``None`` when the phrase is shared by both.
+    """
+
+    mode: DurationMode
+    target_minutes: int | None = None
+    target_seconds: int | None = None
+    matched_phrase: str | None = None
+    language: DurationLanguage | None = None
+
+    def __post_init__(self) -> None:
+        if self.mode not in ("minutes", "full", "unspecified"):
+            raise ValueError("duration mode must be minutes, full, or unspecified")
+        if self.language not in (None, "fr", "en"):
+            raise ValueError("duration language must be fr, en, or unset")
+        if self.mode == "minutes":
+            if (
+                isinstance(self.target_minutes, bool)
+                or not isinstance(self.target_minutes, int)
+                or self.target_minutes < 1
+            ):
+                raise ValueError("target_minutes must be a positive integer")
+            if self.target_seconds != self.target_minutes * 60:
+                raise ValueError("target_seconds must equal target_minutes times 60")
+            return
+        if self.target_minutes is not None or self.target_seconds is not None:
+            raise ValueError("only a minutes request carries a target length")
+
+
+@dataclass(frozen=True, slots=True)
+class _DurationHit:
+    end: int
+    length: int
+    priority: int
+    mode: Literal["minutes", "full"]
+    minutes: int | None
+    phrase: str
+    language: DurationLanguage | None
+
+    def as_duration(self) -> RequestedDuration:
+        if self.mode == "full":
+            return RequestedDuration(
+                mode="full",
+                matched_phrase=self.phrase,
+                language=self.language,
+            )
+        if self.minutes is None:
+            raise ValueError("a minutes hit needs a minute count")
+        return RequestedDuration(
+            mode="minutes",
+            target_minutes=self.minutes,
+            target_seconds=self.minutes * 60,
+            matched_phrase=self.phrase,
+            language=self.language,
+        )
+
+
+def requested_duration(text: str) -> RequestedDuration:
+    """Return the narration length named in ``text``.
+
+    Matching is a closed French and English phrase list. No language model
+    is called and no socket is opened. An utterance with no length phrase is
+    ``unspecified``.
+    """
+
+    if not isinstance(text, str):
+        raise TypeError("utterance must be a string")
+    folded = normalize_utterance(text)
+    if not folded:
+        return RequestedDuration("unspecified")
+    hits = (
+        *_minute_hits(folded),
+        *_phrase_hits(folded, _FULL_PHRASES, "full", None, _FULL_PRIORITY),
+        *_phrase_hits(
+            folded,
+            _SHORT_PHRASES,
+            "minutes",
+            SHORT_VERSION_MINUTES,
+            _SHORT_PRIORITY,
+        ),
+    )
+    if not hits:
+        return RequestedDuration("unspecified")
+    winner = max(hits, key=lambda hit: (hit.end, hit.priority, hit.length))
+    return winner.as_duration()
+
+
+def _minute_hits(text: str) -> tuple[_DurationHit, ...]:
+    hits: list[_DurationHit] = []
+    for match in _MINUTE_RE.finditer(text):
+        minutes = _minutes_from_match(match)
+        if minutes is None:
+            continue
+        phrase = match.group(0)
+        hits.append(
+            _DurationHit(
+                end=match.end(),
+                length=len(phrase),
+                priority=_EXPLICIT_PRIORITY,
+                mode="minutes",
+                minutes=minutes,
+                phrase=phrase,
+                language=_minute_language(match, text),
+            )
+        )
+    return tuple(hits)
+
+
+def _minutes_from_match(match: re.Match[str]) -> int | None:
+    digits = match.group("digits")
+    if digits is not None:
+        return int(digits)
+    word = match.group("word")
+    if word is None:
+        return None
+    value = _NUMBER_WORDS.get(word)
+    if value is None:
+        return None
+    return value[0]
+
+
+def _minute_language(match: re.Match[str], text: str) -> DurationLanguage | None:
+    head = match.group("head")
+    if head in _FR_PREFIXES:
+        return "fr"
+    if head in _EN_PREFIXES:
+        return "en"
+    word = match.group("word")
+    if word is not None:
+        word_language = _NUMBER_WORDS[word][1]
+        if word_language is not None:
+            return word_language
+    if match.group("hyphen"):
+        return "en"
+    unit = match.group("unit")
+    if unit == "mn":
+        return "fr"
+    if unit == "mins":
+        return "en"
+    tail = match.group("tail")
+    if tail == "histoire":
+        return "fr"
+    if tail in {"story", "version"}:
+        return "en"
+    before = text[: match.start()].rstrip()
+    if before.endswith(("version de", "histoire de")):
+        return "fr"
+    return _utterance_language(text)
+
+
+def _utterance_language(text: str) -> DurationLanguage | None:
+    tokens = text.replace("-", " ").split()
+    french = sum(token in _FR_CUES for token in tokens)
+    english = sum(token in _EN_CUES for token in tokens)
+    if french > english:
+        return "fr"
+    if english > french:
+        return "en"
+    return None
+
+
+def _phrase_hits(
+    text: str,
+    table: tuple[tuple[str, DurationLanguage], ...],
+    mode: Literal["minutes", "full"],
+    minutes: int | None,
+    priority: int,
+) -> tuple[_DurationHit, ...]:
+    hits: list[_DurationHit] = []
+    for phrase, language in table:
+        span = _last_phrase_span(text, phrase)
+        if span is None:
+            continue
+        start, end = span
+        matched = text[start:end]
+        hits.append(
+            _DurationHit(
+                end=end,
+                length=len(matched),
+                priority=priority,
+                mode=mode,
+                minutes=minutes,
+                phrase=matched,
+                language=language,
+            )
+        )
+    return tuple(hits)
+
+
+def _last_phrase_span(text: str, phrase: str) -> tuple[int, int] | None:
+    folded = normalize_utterance(phrase)
+    if not folded:
+        return None
+    needle = f" {folded} "
+    padded = f" {text} "
+    at = padded.rfind(needle)
+    if at < 0:
+        return None
+    start = at
+    return start, start + len(folded)
