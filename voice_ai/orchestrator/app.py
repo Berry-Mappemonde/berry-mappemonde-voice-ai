@@ -38,6 +38,7 @@ from voice_ai.app.twiml import (
     build_captain_twiml,
     captain_twiml_problems,
     conversation_relay_websocket_url,
+    lang_from_request,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
@@ -142,17 +143,18 @@ def create_captain_app(
         finally:
             captain.bus.unsubscribe(queue)
 
-    @application.post("/twiml")
+    @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
         reason = call_block_reason()
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
             return Response(content=unavailable_twiml(), media_type="text/xml")
+        lang = await lang_from_request(request)
         token = application.state.tokens.issue()
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
-            xml = build_captain_twiml(websocket_url=websocket_url)
+            xml = build_captain_twiml(websocket_url=websocket_url, lang=lang)
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
             application.state.tokens.consume(token)
             logger.error(
