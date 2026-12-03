@@ -60,7 +60,7 @@ async def test_gemini_provider_streams_sse_tokens(monkeypatch: pytest.MonkeyPatc
     assert tokens == ["Hello ", "there"]
     assert seen["header"] == "test-gemini-key"
     url = str(seen["url"])
-    assert "gemini-2.5-flash:streamGenerateContent" in url
+    assert "gemini-3.5-flash-lite:streamGenerateContent" in url
     assert "alt=sse" in url
     assert "key=" not in url
     body = seen["body"]
