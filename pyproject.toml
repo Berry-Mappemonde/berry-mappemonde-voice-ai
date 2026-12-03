@@ -36,6 +36,7 @@ packages = [
     "voice_ai.eval",
     "voice_ai.harness",
     "voice_ai.integrator",
+    "voice_ai.llm",
     "voice_ai.load",
     "voice_ai.narration",
     "voice_ai.narrative",

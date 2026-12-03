@@ -1,0 +1,250 @@
+"""Streaming chat completions from an OpenAI-compatible endpoint (NVIDIA NIM).
+
+The key is read from ``NVIDIA_API_KEY`` on each call. Nothing in this module
+logs the key, the prompt, the reply, or a response body.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import AsyncIterator, Mapping, Sequence
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from voice_ai.app.llm import (
+    LLMConfigurationError,
+    LLMResponseError,
+    ProviderHTTPError,
+    retry_after_seconds,
+    system_instruction,
+    turn_text,
+)
+
+DEFAULT_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NIM_BASE_URL_ENV = "NIM_BASE_URL"
+NVIDIA_API_KEY_ENV = "NVIDIA_API_KEY"
+
+# The request shape this provider owns. Extra body keys cannot replace them.
+_RESERVED_BODY_KEYS = frozenset({"model", "messages", "stream"})
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_THINK_OPEN = "<think>"
+_THINK_CLOSE = "</think>"
+
+
+class OpenAICompatProvider:
+    """``LLMProvider`` over ``POST {base_url}/chat/completions`` with ``stream: true``."""
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        source: str = "nim",
+        base_url: str | None = None,
+        extra_body: Mapping[str, Any] | None = None,
+        api_key_env: str = NVIDIA_API_KEY_ENV,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        if not isinstance(model, str) or not model.strip():
+            raise LLMConfigurationError("model id is required")
+        self.model = model.strip()
+        self.source = source
+        configured = base_url
+        if configured is None:
+            configured = os.environ.get(NIM_BASE_URL_ENV, "").strip() or DEFAULT_NIM_BASE_URL
+        self.base_url = validate_base_url(configured)
+        self.extra_body = {
+            key: value
+            for key, value in dict(extra_body or {}).items()
+            if key not in _RESERVED_BODY_KEYS
+        }
+        self._api_key_env = api_key_env
+        self._http = http_client
+        self._owned: httpx.AsyncClient | None = None
+
+    async def aclose(self) -> None:
+        if self._owned is not None:
+            await self._owned.aclose()
+            self._owned = None
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http is not None:
+            return self._http
+        if self._owned is None:
+            self._owned = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=30.0))
+        return self._owned
+
+    def request_body(
+        self,
+        *,
+        system: str,
+        user: str,
+        history: Sequence[Mapping[str, str]] | None,
+        language: str | None,
+    ) -> dict[str, Any]:
+        """JSON body for one turn. Public so tests can check the mapping."""
+        return {
+            **self.extra_body,
+            "model": self.model,
+            "messages": chat_messages(system, user, history, language),
+            "stream": True,
+        }
+
+    async def stream(
+        self,
+        *,
+        system: str,
+        user: str,
+        history: Sequence[Mapping[str, str]] | None = None,
+        language: str | None = None,
+    ) -> AsyncIterator[str]:
+        api_key = os.environ.get(self._api_key_env, "").strip()
+        if not api_key:
+            raise LLMConfigurationError(f"{self._api_key_env} is unset")
+        body = self.request_body(system=system, user=user, history=history, language=language)
+        headers = {
+            "authorization": f"Bearer {api_key}",
+            "content-type": "application/json",
+            "accept": "text/event-stream",
+        }
+        url = f"{self.base_url}/chat/completions"
+        think = _ThinkFilter()
+        try:
+            async with self._client().stream(
+                "POST", url, headers=headers, json=body
+            ) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    raise ProviderHTTPError(
+                        f"{self.source} stream failed with HTTP {response.status_code}",
+                        status_code=response.status_code,
+                        retry_after_s=retry_after_seconds(response),
+                    )
+                async for line in response.aiter_lines():
+                    payload = _sse_payload(line)
+                    if payload is _DONE:
+                        break
+                    for text in texts_from_openai_payload(payload):
+                        spoken = think.feed(text)
+                        if spoken:
+                            yield spoken
+                tail = think.flush()
+                if tail:
+                    yield tail
+        except httpx.HTTPError as exc:
+            raise LLMResponseError(f"{self.source} stream failed") from exc
+
+
+def validate_base_url(value: str) -> str:
+    """Return ``value`` without a trailing slash. https only, http for localhost."""
+    parts = urlsplit(value.strip())
+    host = (parts.hostname or "").lower()
+    if not host or parts.query or parts.fragment or parts.username or parts.password:
+        raise LLMConfigurationError(f"{NIM_BASE_URL_ENV} is not a valid base URL")
+    if parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL_HOSTS):
+        return value.strip().rstrip("/")
+    raise LLMConfigurationError(f"{NIM_BASE_URL_ENV} must use https")
+
+
+def chat_messages(
+    system: str,
+    user: str,
+    history: Sequence[Mapping[str, str]] | None,
+    language: str | None,
+) -> list[dict[str, str]]:
+    """System, prior turns, then the current utterance, in OpenAI roles."""
+    messages = [{"role": "system", "content": system_instruction(system, language)}]
+    for turn in history or ():
+        role = turn.get("role")
+        if role in {"model", "assistant"}:
+            role = "assistant"
+        elif role != "user":
+            continue
+        text = turn_text(turn)
+        if text is not None:
+            messages.append({"role": role, "content": text})
+    messages.append({"role": "user", "content": user})
+    return messages
+
+
+_DONE = object()
+
+
+def _sse_payload(line: str) -> object:
+    stripped = line.strip()
+    if not stripped.startswith("data:"):
+        return None
+    data = stripped[5:].strip()
+    if data == "[DONE]":
+        return _DONE
+    if not data:
+        return None
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError:
+        return None
+
+
+def texts_from_openai_payload(payload: object) -> list[str]:
+    """``choices[].delta.content`` strings. Reasoning fields are never returned."""
+    if not isinstance(payload, dict):
+        return []
+    if "error" in payload:
+        raise LLMResponseError("stream returned an error payload")
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        return []
+    texts: list[str] = []
+    for choice in choices:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        content = delta.get("content") if isinstance(delta, dict) else None
+        if isinstance(content, str) and content:
+            texts.append(content)
+    return texts
+
+
+class _ThinkFilter:
+    """Drop ``<think>…</think>`` spans, including tags split across chunks.
+
+    Reasoning models can put their thinking in ``content``. It must never be
+    spoken to a caller.
+    """
+
+    def __init__(self) -> None:
+        self._inside = False
+        self._pending = ""
+
+    def feed(self, text: str) -> str:
+        buffer = self._pending + text
+        self._pending = ""
+        out: list[str] = []
+        while buffer:
+            tag = _THINK_CLOSE if self._inside else _THINK_OPEN
+            index = buffer.find(tag)
+            if index >= 0:
+                if not self._inside:
+                    out.append(buffer[:index])
+                buffer = buffer[index + len(tag):]
+                self._inside = not self._inside
+                continue
+            keep = _partial_suffix(buffer, tag)
+            if not self._inside:
+                out.append(buffer[: len(buffer) - keep])
+            self._pending = buffer[len(buffer) - keep:] if keep else ""
+            break
+        return "".join(out)
+
+    def flush(self) -> str:
+        """Text held back as a possible tag start, when the stream ends outside a span."""
+        pending, self._pending = self._pending, ""
+        return "" if self._inside else pending
+
+
+def _partial_suffix(text: str, tag: str) -> int:
+    """Length of the longest suffix of ``text`` that starts ``tag``."""
+    for size in range(min(len(text), len(tag) - 1), 0, -1):
+        if tag.startswith(text[-size:]):
+            return size
+    return 0

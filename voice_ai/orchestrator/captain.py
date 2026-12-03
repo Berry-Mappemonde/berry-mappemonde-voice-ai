@@ -38,8 +38,9 @@ from voice_ai.actions import (
 )
 from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
-from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
+from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
 from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
 from voice_ai.naviguide_ext import guard_spoken_reply as guard_tracked_reply
@@ -272,13 +273,15 @@ class CaptainOrchestrator:
         self._llm_closed = False
         self._gate = _PersonaGate()
         self._persona = Captain(self._gate, language=self.language)
-        self._llm = llm if llm is not None else GeminiLLMProvider()
+        self._llm = llm if llm is not None else build_llm_from_env()
         labels: dict[str, str] = {}
         if llm_source is not None:
             labels["primary_source"] = llm_source
         if llm_model is not None:
             labels["primary_model"] = llm_model
-        self.fallback = FallbackLLMProvider(self._llm, **labels)
+        self.fallback = FallbackLLMProvider(
+            self._llm, timeout_seconds=outer_timeout_seconds(self._llm), **labels
+        )
         self.registry = registry if registry is not None else captain_registry()
         self.sms = sms if sms is not None else MockSmsSender()
         self.handoff = handoff if handoff is not None else MockHandoffManager()
