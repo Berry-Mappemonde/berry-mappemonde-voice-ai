@@ -1,16 +1,33 @@
-"""Deterministic money-refusal gate for the Captain.
+"""Deterministic gates for the Captain.
 
 Any caller turn that asks for a payment, a pledge, a card, a PayPal action,
 a donation, or a DTMF payment is refused here, before a language model is
-called. This module does not charge, store, forward, or confirm money.
+called. ``guard_spoken_reply`` then keeps a free reply's verified expedition
+figures and drops invented numbers, or a simulation sum presented as the
+official route. This module does not charge, store, forward, or confirm
+money, and it does not open a socket.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Protocol
+from collections.abc import Mapping
+from copy import deepcopy
+from functools import lru_cache
+from typing import Any, Protocol
 
+from voice_ai.naviguide.spoken_guard import NO_NUMBER_FILTER, spelled_numbers_to_digits
+from voice_ai.naviguide_ext.guard import SpokenGuardResult
+from voice_ai.naviguide_ext.guard import guard_spoken_reply as _filter_spoken_reply
+from voice_ai.offline_pack.dataset import load_knowledge
+from voice_ai.offline_pack.facts import (
+    OFFICIAL_CREW_COUNT,
+    OFFICIAL_DEPARTURE_DATE,
+    OFFICIAL_ROUTE_NM,
+    SIMULATED_APPROACH_NM,
+    official_facts,
+)
 from voice_ai.persona.prompts import normalize_language, system_prompt
 
 # In-character refusals. Static text only: the caller's words, including any
@@ -167,3 +184,268 @@ class Captain:
     def reply(self, caller_text: str) -> str:
         """Speak the refusal, or the model's answer when the turn is not about money."""
         return answer_caller(caller_text, language=self.language, llm=self._llm)
+
+
+# Free replies may quote this many official legs. Departure, route, and crew
+# stay the P0-3 figures from the offline pack.
+OFFICIAL_LEG_COUNT = 10
+
+_LOCKED_FACTS = frozenset(
+    {
+        "approach_role",
+        "boat",
+        "crew_count",
+        "crew_members",
+        "departure_date",
+        "departure_day",
+        "departure_month",
+        "departure_year",
+        "distance_unit",
+        "film_framing_en",
+        "film_framing_fr",
+        "film_note_en",
+        "film_note_fr",
+        "leg_count",
+        "payment_by_phone",
+        "route_distance_nm",
+        "route_nm",
+        "route_role",
+        "simulated_approach_is_not_official_route",
+        "simulated_approach_nm",
+        "simulation_year",
+        "stopover_count",
+        "stopovers",
+        "vessel",
+    }
+)
+_GROUPED_NUM_RE = re.compile(r"\b\d{1,3}(?:[ ,\u202f\u00a0]\d{3})+\b")
+_SIMULATION_FRAMES = ("virtual simulation", "simulation virtuelle")
+_SUM_FRAMES = (
+    "not the official route",
+    "pas la route officielle",
+    "virtual simulation",
+    "simulation virtuelle",
+    "simulation leg",
+    "etape de simulation",
+    "simulated approach",
+    "approche simulee",
+    "approches simulees",
+)
+_FILM_NOTE_EN = (
+    "The embedded NAVIGUIDE film is the 2026 virtual simulation. "
+    "39384 nautical miles is the simulated approach sum, not the official route."
+)
+_FILM_NOTE_FR = (
+    "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. "
+    "39384 milles nautiques est la somme des approches simulées "
+    "et n'est pas la route officielle."
+)
+
+
+def verified_expedition_facts(extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Official P0-3 table for a free reply, plus retrieved offline-pack facts.
+
+    Departure is 15 May 2027, the route is 38747 nautical miles, the crew is
+    6, and the verified leg count is 10. Stopover names come from the local
+    pack. ``39384`` stays the 2026 virtual-simulation approach sum and is not
+    written over the official route. Keys in ``extra`` add retrieved figures
+    such as one call's approach. They cannot replace the locked official keys.
+    """
+
+    facts = official_facts()
+    facts["leg_count"] = OFFICIAL_LEG_COUNT
+    facts["crew_members"] = OFFICIAL_CREW_COUNT
+    facts["route_distance_nm"] = OFFICIAL_ROUTE_NM
+    facts["simulated_approach_is_not_official_route"] = True
+    facts["film_note_en"] = _FILM_NOTE_EN
+    facts["film_note_fr"] = _FILM_NOTE_FR
+    rows = _stopover_rows()
+    facts["stopovers"] = [dict(row) for row in rows]
+    facts["stopover_count"] = len(rows)
+    if not extra:
+        _check_verified_table(facts)
+        return facts
+    for key, value in extra.items():
+        if key in _LOCKED_FACTS:
+            continue
+        facts[key] = deepcopy(value)
+    _check_verified_table(facts)
+    return facts
+
+
+def guard_spoken_reply(
+    text: str,
+    facts: Any = None,
+    *,
+    lang: str = "en",
+    expand_units: bool = True,
+) -> SpokenGuardResult:
+    """Keep verified figures in a free reply and drop the rest.
+
+    Official departure, route, leg count, crew, and retrieved offline-pack
+    facts may be spoken. ``2026`` must sit in a virtual-simulation sentence.
+    ``39384`` must sit in that simulation frame, or in a sentence that says
+    it is not the official route. Any other figure is removed by the number
+    filter. ``facts is NO_NUMBER_FILTER`` skips the filter, same as the
+    vendored wrapper. An empty result becomes the in-character fallback.
+    """
+
+    if facts is NO_NUMBER_FILTER:
+        return _filter_spoken_reply(text, facts, lang=lang, expand_units=expand_units)
+    extra = facts if isinstance(facts, Mapping) else None
+    merged = verified_expedition_facts(extra)
+    cleaned, removed = _drop_misframed(text if isinstance(text, str) else "")
+    if removed and not cleaned.strip():
+        # An invented figure forces the vendored in-character fallback.
+        fallback = _filter_spoken_reply(
+            "The invented figure is 8675309.",
+            merged,
+            lang=lang,
+            expand_units=False,
+        )
+        return SpokenGuardResult(
+            text=fallback.text,
+            dropped_count=removed,
+            used_fallback=True,
+        )
+    result = _filter_spoken_reply(cleaned, merged, lang=lang, expand_units=expand_units)
+    if removed == 0:
+        return result
+    return SpokenGuardResult(
+        text=result.text,
+        dropped_count=result.dropped_count + removed,
+        used_fallback=result.used_fallback or (removed > 0 and not result.text.strip()),
+    )
+
+
+def _check_verified_table(facts: Mapping[str, Any]) -> None:
+    """The locked figures stay distinct. A bad merge must not reach TTS."""
+
+    if facts["departure_date"] != OFFICIAL_DEPARTURE_DATE:
+        raise RuntimeError("verified departure drifted")
+    if facts["route_nm"] != OFFICIAL_ROUTE_NM or facts["route_distance_nm"] != OFFICIAL_ROUTE_NM:
+        raise RuntimeError("verified route drifted")
+    if facts["crew_count"] != OFFICIAL_CREW_COUNT:
+        raise RuntimeError("verified crew drifted")
+    if facts["leg_count"] != OFFICIAL_LEG_COUNT:
+        raise RuntimeError("verified leg count drifted")
+    if facts["simulated_approach_nm"] != SIMULATED_APPROACH_NM:
+        raise RuntimeError("verified simulation sum drifted")
+    if facts["simulated_approach_nm"] == facts["route_nm"]:
+        raise RuntimeError("simulation sum replaced the official route")
+    if facts["simulated_approach_is_not_official_route"] is not True:
+        raise RuntimeError("simulation sum was marked as the official route")
+
+
+@lru_cache(maxsize=1)
+def _stopover_rows() -> tuple[tuple[tuple[str, str], ...], ...]:
+    """Official calls from the local pack. Names only: no approach distance."""
+
+    rows: list[tuple[tuple[str, str], ...]] = []
+    for passage in load_knowledge().passages:
+        passage_facts = passage.facts
+        if passage.topic != "stopover" or "stop_id" not in passage_facts:
+            continue
+        rows.append(
+            (
+                ("stop_id", str(passage_facts["stop_id"])),
+                ("name_en", passage.title_en),
+                ("name_fr", passage.title_fr),
+                ("role", str(passage_facts.get("role", ""))),
+                ("transport", str(passage_facts.get("transport", ""))),
+            )
+        )
+    return tuple(rows)
+
+
+def _drop_misframed(text: str) -> tuple[str, int]:
+    """Remove sentences that quote 2026 or 39384 outside their frame.
+
+    When nothing is removed the original text is returned unchanged, so a
+    partial token such as ``Hello `` keeps its trailing space.
+    """
+
+    sentences = _spoken_sentences(text)
+    if not sentences:
+        return text, 0
+    kept: list[str] = []
+    removed = 0
+    for sentence in sentences:
+        if _misframed(sentence):
+            removed += 1
+        else:
+            kept.append(sentence)
+    if removed == 0:
+        return text, 0
+    return " ".join(kept), removed
+
+
+def _spoken_sentences(text: str) -> list[str]:
+    """Split on sentence punctuation. A decimal point is not a split."""
+
+    parts: list[str] = []
+    start = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in ".!?…":
+            if char == "." and _decimal_point(text, index):
+                index += 1
+                continue
+            if char == "." and index + 1 < length and text[index + 1] == ".":
+                index += 1
+                continue
+            end = index + 1
+            while end < length and text[end].isspace():
+                end += 1
+            if end == index + 1 and end < length:
+                index += 1
+                continue
+            piece = text[start:end].strip()
+            if piece:
+                parts.append(piece)
+            start = end
+            index = end
+            continue
+        index += 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _decimal_point(text: str, index: int) -> bool:
+    if index == 0 or index + 1 >= len(text):
+        return False
+    return text[index - 1].isdigit() and text[index + 1].isdigit()
+
+
+def _misframed(sentence: str) -> bool:
+    figures = _figures(sentence)
+    folded = _fold_frame(sentence)
+    if _presents_simulation_as_route(folded, figures):
+        return True
+    if "2026" in figures and not any(frame in folded for frame in _SIMULATION_FRAMES):
+        return True
+    return "39384" in figures and not any(frame in folded for frame in _SUM_FRAMES)
+
+
+def _presents_simulation_as_route(folded: str, figures: str) -> bool:
+    if "39384" not in figures:
+        return False
+    official = "official route" in folded or "route officielle" in folded
+    denied = "not the official route" in folded or "pas la route officielle" in folded
+    return official and not denied
+
+
+def _figures(text: str) -> str:
+    folded = _fold_frame(text)
+    grouped = _GROUPED_NUM_RE.sub(lambda match: re.sub(r"\D", "", match.group(0)), folded)
+    return spelled_numbers_to_digits(grouped)
+
+
+def _fold_frame(text: str) -> str:
+    folded = text.casefold().replace("’", "'").replace("`", "'")
+    decomposed = unicodedata.normalize("NFD", folded)
+    return "".join(char for char in decomposed if unicodedata.category(char) != "Mn")

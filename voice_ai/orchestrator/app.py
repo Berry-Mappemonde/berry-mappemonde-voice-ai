@@ -43,6 +43,7 @@ from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
 from voice_ai.narration import encode_sse, encode_websocket
+from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
 
@@ -66,6 +67,7 @@ def create_captain_app(
     ``enable_demo_ui`` mounts ``/demo`` on a separate fake-model captain.
     ``None`` reads ``VOICE_AI_ENABLE_DEMO_UI`` (default off). The phone routes
     keep the captain built here, including its provider and caller salt.
+    Free questions on that captain are grounded with the local BM25 pack.
     """
 
     max_call_seconds = _max_call_seconds()
@@ -79,6 +81,8 @@ def create_captain_app(
             snapshot_dir=snapshot_dir,
             llm=provider,
             sms=sms_sender_from_env(),
+            retriever=OfflineKnowledgeRetriever(),
+            ground_prompts=True,
         )
     captain = orchestrator
 

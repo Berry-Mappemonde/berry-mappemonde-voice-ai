@@ -446,7 +446,11 @@ async def test_streamed_figures_are_cleaned_once_and_the_first_word_is_sent_earl
 
     def grounded_guard(text, facts, *, lang):
         # Permit the recorded wind and its in-progress prefix through the real guard.
-        return guard_spoken_reply(text, facts or {"fixture_wind": [1, 12]}, lang=lang)
+        # Free replies also pass the verified expedition table, so merge rather than replace.
+        allowed: dict[str, object] = {"fixture_wind": [1, 12]}
+        if isinstance(facts, dict):
+            allowed.update(facts)
+        return guard_spoken_reply(text, allowed, lang=lang)
 
     monkeypatch.setattr("voice_ai.orchestrator.captain.guard_spoken_reply", grounded_guard)
     captain = CaptainOrchestrator(llm=SplitLLM(), caller_salt=CALLER_SALT, load_narration=False)
