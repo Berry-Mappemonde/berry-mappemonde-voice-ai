@@ -64,17 +64,6 @@ def _split(text: str) -> list[str]:
     return parts or ([text.strip()] if text.strip() else [])
 
 
-def _pair(spoken: str, language: str, en: str, fr: str) -> list[tuple[str, str]]:
-    expected = en if language == "en" else fr
-    if " ".join(spoken.split()) != " ".join(expected.split()):
-        return [(spoken, spoken)]
-    en_parts = _split(en)
-    fr_parts = _split(fr)
-    if len(en_parts) != len(fr_parts):
-        return [(en, fr)]
-    return list(zip(en_parts, fr_parts, strict=True))
-
-
 def _spoken(sim: Simulation, beat: str) -> str:
     if beat == WELCOME:
         return sim.glossary[WELCOME][0]
@@ -89,20 +78,21 @@ def _spoken(sim: Simulation, beat: str) -> str:
 
 
 def build_cues(sim: Simulation) -> list[Cue]:
-    """Place one cue per spoken sentence inside the demo windows."""
+    """Align the scripted display sentences by turn and sentence index."""
 
     cues: list[Cue] = []
     for beat in SPEECH:
-        spoken = _spoken(sim, beat.beat)
-        if not spoken:
-            raise RuntimeError(f"{beat.beat} produced no caption")
+        if not _spoken(sim, beat.beat):
+            raise RuntimeError(f"{beat.beat} produced no speech")
         en_full, fr_full = sim.glossary[beat.beat]
-        pairs = _pair(spoken, beat.language, en_full, fr_full)
-        audible = [en if beat.language == "en" else fr for en, fr in pairs]
-        durations = fit_durations(audible, beat.end_ms - beat.start_ms)
+        en_parts, fr_parts = _split(en_full), _split(fr_full)
+        if not en_parts or len(en_parts) != len(fr_parts):
+            raise RuntimeError(f"{beat.beat} has unpaired display sentences")
+        display = en_parts if beat.language == "en" else fr_parts
+        durations = fit_durations(display, beat.end_ms - beat.start_ms)
         cursor = beat.start_ms
         source = "twiml" if beat.beat == WELCOME else "relay"
-        for (en, fr), duration in zip(pairs, durations, strict=True):
+        for en, fr, duration in zip(en_parts, fr_parts, durations, strict=True):
             if duration <= 0:
                 raise RuntimeError("subtitle duration must be positive")
             cues.append(Cue(beat.beat, cursor, cursor + duration, en, fr, source))

@@ -14,14 +14,18 @@ from tests.orchestrator.conftest import AUTH_TOKEN, CALLER_ID, CALLER_SALT, FRES
 from voice_ai.actions import ALLOWLISTED_URLS
 from voice_ai.app.llm import CAPTAIN_SYSTEM_PROMPT, FakeLLMProvider
 from voice_ai.app.signatures import compute_signature
+from voice_ai.naviguide_ext import guard_spoken_reply
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import MONEY_HISTORY_PLACEHOLDER, CaptainOrchestrator
 from voice_ai.orchestrator.relay import CaptainRelaySession
+from voice_ai.orchestrator.speech import SpeechBuffer
 from voice_ai.persona import MONEY_REFUSALS, system_prompt
 from voice_ai.resilience import JsonMemoryStore
+from voice_ai.speech_qa import SpeechQualityLinter
 
 FORM = {"CallSid": "CA999", "From": CALLER_ID, "To": "+15550002222"}
 SIGNATURE = compute_signature(AUTH_TOKEN, "https://voice.example.com/twiml", FORM)
+_SPOKEN_LATITUDE = "fourteen point six"
 
 
 def _ws_url(client: TestClient) -> str:
@@ -84,8 +88,8 @@ def test_websocket_answers_with_a_tool_then_refuses_payment(
         websocket.send_json(
             {"type": "prompt", "voicePrompt": "Where is the boat?", "lang": "en-US", "last": True}
         )
-        weather = _read_until_contains(websocket, "14.6")
-        assert "14.6" in _spoken(weather)
+        weather = _read_until_contains(websocket, _SPOKEN_LATITUDE)
+        assert SpeechQualityLinter().lint(_spoken(_last_utterance(weather)), "en").ok
         assert all("interruptible" not in item for item in weather if item.get("type") == "text")
         assert fake_llm.calls == []
 
@@ -188,8 +192,8 @@ def test_two_sockets_do_not_share_language_or_history(
                 "last": True,
             }
         )
-        weather = _read_until_contains(socket_b, "14.6")
-        assert "14.6" in _spoken(weather)
+        weather = _read_until_contains(socket_b, _SPOKEN_LATITUDE)
+        assert _SPOKEN_LATITUDE in _spoken(weather)
         assert "français" not in _spoken(weather)
         calls = client.app.state.calls
         assert len(calls) == 2
@@ -302,6 +306,7 @@ class _GhostLLM:
     def __init__(self) -> None:
         self.calls = 0
         self.histories: list[list[dict[str, str]]] = []
+        self.buffered = asyncio.Event()
 
     async def stream(self, *, system: str, user: str, history=None, language=None):
         del system, user, language
@@ -311,6 +316,8 @@ class _GhostLLM:
             yield "next"
             return
         yield "Hello "
+        yield "unfinished"
+        self.buffered.set()
         try:
             await asyncio.Future()
         except asyncio.CancelledError:
@@ -355,7 +362,7 @@ async def test_barge_in_resumes_the_same_narration_cursor(
         )
         await _wait_turn(session)
         spoken = _spoken(socket.sent)
-        assert "14.6" in spoken
+        assert _SPOKEN_LATITUDE in spoken
         assert "Marigot" in spoken
         assert saved == ("leg-4", 0)
     finally:
@@ -375,11 +382,9 @@ async def test_interrupt_trims_history_and_drops_ghost_tokens() -> None:
     socket = _ListSocket()
     try:
         await session.on_message(socket, json.dumps({"type": "prompt", "voicePrompt": "Start.", "last": True}))
-        for _ in range(50):
-            if any(item.get("token") == "Hello " for item in socket.sent):
-                break
-            await asyncio.sleep(0)
-        spoken = [dict(item) for item in socket.sent]
+        await asyncio.wait_for(llm.buffered.wait(), timeout=2)
+        spoken = [{"type": "text", "token": "Hello ", "last": False}]
+        assert socket.sent == spoken
         task = session._stream_task
         await session.on_message(
             socket, json.dumps({"type": "interrupt", "utteranceUntilInterrupt": "Hello"})
@@ -396,6 +401,126 @@ async def test_interrupt_trims_history_and_drops_ghost_tokens() -> None:
         await _wait_turn(session)
         assert llm.histories[-1] == session.history[:2]
         assert "GHOST" not in json.dumps(session.history)
+        assert _spoken(socket.sent[1:]) == "next"
+    finally:
+        await session.aclose()
+
+
+def test_stream_retains_multitoken_coordinates_and_link_labels() -> None:
+    text = 'At 48,125 ° 12 ′ 3 " N, read [the logbook](https://example.test/Berry-Mappemonde).'
+    speech = SpeechBuffer("en-US")
+    spoken = "".join(speech.feed(char) for char in text) + speech.finish()
+    assert spoken == (
+        "At forty-eight point one two five degrees twelve minutes three seconds north, "
+        "read the logbook."
+    )
+    assert SpeechQualityLinter().lint(spoken, "en").ok
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "opening", "ending", "expected"),
+    [
+        ("en-US", "Wind ", " near La Rochelle.", "Wind twelve knots near Lah Roh-shell."),
+        ("fr-FR", "Vent ", " près de La Rochelle.", "Vent douze nœuds près de La Ro-chelle."),
+    ],
+)
+async def test_streamed_figures_are_cleaned_once_and_the_first_word_is_sent_early(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    opening: str,
+    ending: str,
+    expected: str,
+) -> None:
+    mid_number = asyncio.Event()
+    continue_reply = asyncio.Event()
+
+    class SplitLLM:
+        async def stream(self, **_kwargs):
+            yield opening
+            yield "1"
+            mid_number.set()
+            await continue_reply.wait()
+            yield "2 kn"
+            yield ending
+
+    def grounded_guard(text, facts, *, lang):
+        # Permit the recorded wind and its in-progress prefix through the real guard.
+        return guard_spoken_reply(text, facts or {"fixture_wind": [1, 12]}, lang=lang)
+
+    monkeypatch.setattr("voice_ai.orchestrator.captain.guard_spoken_reply", grounded_guard)
+    captain = CaptainOrchestrator(llm=SplitLLM(), caller_salt=CALLER_SALT, load_narration=False)
+    session = CaptainRelaySession(captain)
+    socket = _ListSocket()
+    try:
+        await session.on_message(
+            socket,
+            json.dumps({"type": "prompt", "voicePrompt": "Tell me more.", "lang": language}),
+        )
+        await asyncio.wait_for(mid_number.wait(), timeout=2)
+        assert _spoken(socket.sent) == opening
+        assert not any(frame.get("last") for frame in socket.sent)
+
+        continue_reply.set()
+        await _wait_turn(session)
+        spoken = _spoken(socket.sent)
+        assert spoken == expected
+        assert SpeechQualityLinter().lint(spoken, language).ok
+        assert [frame for frame in socket.sent if frame.get("last")] == [
+            {"type": "text", "token": "", "last": True}
+        ]
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lang", "script", "expected"),
+    [
+        (
+            "en",
+            "Wind 12 kn. The mark is at 48,125° 12′ 3″ N and 1 nm away.",
+            [
+                "Wind twelve knots.",
+                (
+                    "The mark is at forty-eight point one two five degrees twelve minutes "
+                    "three seconds north "
+                    "and one nautical mile away."
+                ),
+            ],
+        ),
+        (
+            "fr",
+            "Vent 12 kn. La bouée est à 48° 12′ 3″ N et à 1 nm.",
+            [
+                "Vent douze nœuds.",
+                (
+                    "La bouée est à quarante-huit degrés douze minutes trois secondes nord "
+                    "et à un mille nautique."
+                ),
+            ],
+        ),
+    ],
+)
+async def test_narration_cleans_each_spoken_sentence(tmp_path, lang, script, expected) -> None:
+    chapter = {"id": "leg-0", "text": script}
+    (tmp_path / f"film_chapters.{lang}.json").write_text(
+        json.dumps({"chapters": [chapter]})
+    )
+    captain = CaptainOrchestrator(
+        caller_salt=CALLER_SALT,
+        snapshot_dir=tmp_path,
+        language=lang,
+    )
+    session = CaptainRelaySession(captain)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, json.dumps({"type": "setup"}))
+        await _wait_turn(session)
+        spoken = [item["token"] for item in socket.sent if not item["last"]]
+        assert spoken == expected
+        assert sum(item["last"] for item in socket.sent) == len(expected)
+        assert all(SpeechQualityLinter().lint(line, lang).ok for line in spoken)
     finally:
         await session.aclose()
 

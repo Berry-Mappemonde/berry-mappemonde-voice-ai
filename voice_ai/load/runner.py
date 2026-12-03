@@ -39,6 +39,7 @@ from voice_ai.load.report import (
 from voice_ai.load.snapshots import build_snapshot_dir
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import MONEY_HISTORY_PLACEHOLDER, CaptainOrchestrator
+from voice_ai.orchestrator.speech import clean_speech
 from voice_ai.persona import MONEY_REFUSALS, is_money_request
 from voice_ai.tools.snapshots import read_local_snapshot
 from voice_ai.tools.weather import get_boat_position_and_weather
@@ -236,7 +237,8 @@ def _concurrency_problems(
             problems.append(f"caller {plan.index} spoke the wrong language")
         if plan.marker not in blob or plan.marker not in outcome.model_reply:
             problems.append(f"caller {plan.index} lost its marker")
-        if plan.tool_expect not in outcome.tool_reply:
+        spoken_expectation = clean_speech(plan.tool_expect, plan.language, fragment=True)
+        if spoken_expectation not in outcome.tool_reply:
             problems.append(f"caller {plan.index} tool reply missed the expected phrase")
         if outcome.memory_summary is None or plan.marker not in outcome.memory_summary:
             problems.append(f"caller {plan.index} memory did not keep its marker")

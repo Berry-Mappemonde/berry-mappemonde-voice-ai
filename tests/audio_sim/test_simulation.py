@@ -125,13 +125,32 @@ def test_replay_matches_captain_tools(demo: Path) -> None:
     assert "2026" in spoken
 
 
+def test_replay_pairs_display_sentences_without_using_tts_text(demo: Path) -> None:
+    en = _parse_srt(_load(demo, "captain.en.srt"))
+    fr = _parse_srt(_load(demo, "captain.fr.srt"))
+    departure_en, departure_fr = next(
+        (en_cue, fr_cue)
+        for en_cue, fr_cue in zip(en, fr, strict=True)
+        if "15 May 2027" in en_cue[2]
+    )
+    assert departure_en[:2] == departure_fr[:2]
+    assert "15 mai 2027" in departure_fr[2]
+
+    tokens = "".join(
+        frame["payload"]["token"]
+        for frame in _trace(demo)["frames"]
+        if frame["direction"] == "outbound" and frame["beat"] == "next_stop"
+    )
+    assert "fifteen May twenty twenty-seven" in tokens
+
+
 def test_barge_in_truncates_film_and_tokens(demo: Path) -> None:
     trace = _trace(demo)
     barges = trace["barge_in"]
     assert isinstance(barges, list) and len(barges) == 2
     film, sea = barges
-    assert "5153" in film["withheld_token"]
-    assert "nautical miles" in film["withheld_token"]
+    withheld_distance = "five thousand one hundred fifty-three nautical miles"
+    assert withheld_distance in film["withheld_token"]
     assert sea["heard"] == "The sea"
     assert sea["utterance_until_interrupt"] == "The sea"
     assert "calm." in sea["ghost_tokens_dropped"]
@@ -145,10 +164,11 @@ def test_barge_in_truncates_film_and_tokens(demo: Path) -> None:
     assert film["withheld_token"] not in blob
     assert "calm." not in blob
     assert "99" not in blob
-    assert "5153" not in blob
+    assert withheld_distance not in blob
     for name in ("captain.en.srt", "captain.fr.srt", "captain.en.vtt", "captain.fr.vtt"):
         text = _load(demo, name)
         assert "5153" not in text
+        assert withheld_distance not in text
         assert "calm." not in text
         assert "99" not in text
         assert "The sea" in text

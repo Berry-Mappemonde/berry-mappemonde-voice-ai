@@ -31,6 +31,7 @@ from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.narration import NarrationState
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
+from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona.film import SpokenLine
 
 logger = logging.getLogger(__name__)
@@ -176,14 +177,12 @@ class CaptainRelaySession:
         generation: int,
         resume_film: bool,
     ) -> None:
-        streamed: list[str] = []
+        speech = SpeechBuffer(self.language)
 
         async def sink(delta: str) -> None:
             self._ensure_current(generation)
-            payload = {"type": "text", "token": delta, "last": False}
-            if not await self._send_text(websocket, payload, generation):
-                raise asyncio.CancelledError
-            streamed.append(delta)
+            if token := speech.feed(delta):
+                await self._send_text(websocket, generation, token)
 
         turn = await self.orchestrator.handle_utterance(
             voice,
@@ -196,19 +195,14 @@ class CaptainRelaySession:
         )
         self._ensure_current(generation)
         extra: dict[str, object] = {"interruptible": False} if turn.money_refused else {}
-        if not streamed and turn.text:
-            payload = {"type": "text", "token": turn.text, "last": False, **extra}
-            if not await self._send_text(websocket, payload, generation):
-                raise asyncio.CancelledError
-        closing = {"type": "text", "token": "", "last": True, **extra}
-        if not await self._send_text(websocket, closing, generation):
-            raise asyncio.CancelledError
-        spoken = "".join(streamed) if streamed else turn.text
-        if spoken.strip() and self._reply_unsettled:
-            self.orchestrator.history.append(
-                {"role": "assistant", "content": redact_stored_text(spoken)}
-            )
-        self.orchestrator.persist_caller(self.caller_id, redact_stored_text(spoken))
+        token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
+        if token:
+            await self._send_text(websocket, generation, token, **extra)
+        await self._send_text(websocket, generation, "", last=True, **extra)
+        stored = redact_stored_text(turn.text)
+        if stored.strip() and self._reply_unsettled:
+            self.orchestrator.history.append({"role": "assistant", "content": stored})
+        self.orchestrator.persist_caller(self.caller_id, stored)
         if generation != self._generation:
             return
         if self.orchestrator.narration is not None and (resume_film or turn.start_narration):
@@ -236,13 +230,9 @@ class CaptainRelaySession:
                 NO_NUMBER_FILTER,
                 lang=self.orchestrator.language,
             ).text
-            if guarded:
-                payload = {"type": "text", "token": guarded, "last": False}
-                if not await self._send_text(websocket, payload, generation):
-                    raise asyncio.CancelledError
-            closing = {"type": "text", "token": "", "last": True}
-            if not await self._send_text(websocket, closing, generation):
-                raise asyncio.CancelledError
+            if token := clean_speech(guarded, self.language):
+                await self._send_text(websocket, generation, token)
+            await self._send_text(websocket, generation, "", last=True)
 
         narration.after_sentence = _hook
         try:
@@ -288,14 +278,15 @@ class CaptainRelaySession:
     async def _send_text(
         self,
         websocket: WebSocket,
-        payload: Mapping[str, object],
         generation: int,
-    ) -> bool:
+        token: str,
+        *,
+        last: bool = False,
+        **options: object,
+    ) -> None:
         async with self._send_lock:
-            if generation != self._generation:
-                return False
-            await websocket.send_json(dict(payload))
-            return True
+            self._ensure_current(generation)
+            await websocket.send_json({"type": "text", "token": token, "last": last, **options})
 
     async def _send_json(self, websocket: WebSocket, payload: Mapping[str, object]) -> None:
         async with self._send_lock:
@@ -368,7 +359,10 @@ async def handle_captain_relay(
                 if session.language == "fr-FR"
                 else "We've reached the call time limit. Goodbye."
             )
-            await websocket.send_json({"type": "text", "token": goodbye, "last": True})
+            await session._send_json(
+                websocket,
+                {"type": "text", "token": clean_speech(goodbye, session.language), "last": True},
+            )
             await websocket.send_json({"type": "end"})
             await websocket.close()
     except WebSocketDisconnect:
