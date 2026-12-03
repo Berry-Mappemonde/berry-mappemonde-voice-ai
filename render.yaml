@@ -15,7 +15,6 @@ services:
     branch: dev/voice-ai
     numInstances: 1
     autoDeployTrigger: "off"
-    maxShutdownDelaySeconds: 30
     healthCheckPath: /healthz
     dockerfilePath: ./Dockerfile
     dockerContext: .

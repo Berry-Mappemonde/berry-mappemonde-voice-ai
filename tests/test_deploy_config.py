@@ -208,6 +208,18 @@ def test_render_blueprint_defines_web_with_persistent_disk():
     mount = web["disk"]["mountPath"]
     assert web_env["SNAPSHOT_DIR"]["value"].startswith(mount)
     assert web_env["VOICE_AI_COST_GUARD_STATE_PATH"]["value"].startswith(mount)
+    assert "maxShutdownDelaySeconds" not in web
+
+
+def test_render_disked_services_have_no_max_shutdown_delay():
+    """Render rejects maxShutdownDelaySeconds on services with a persistent disk."""
+    document = load_simple_yaml(RENDER_YAML.read_text(encoding="utf-8"))
+    services = document.get("services")
+    assert isinstance(services, list)
+    for service in services:
+        if "disk" not in service:
+            continue
+        assert "maxShutdownDelaySeconds" not in service
 
 
 def test_runbook_covers_console_gates_rollback_and_zero_money():
