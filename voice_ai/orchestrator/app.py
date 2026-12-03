@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from voice_ai.actions.sms import sms_sender_from_env
-from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
+from voice_ai.app.llm import LLMProvider
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import (
     install_secret_redaction,
@@ -38,11 +38,14 @@ from voice_ai.app.twiml import (
     build_captain_twiml,
     captain_twiml_problems,
     conversation_relay_websocket_url,
+    lang_from_request,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
+from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
+from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
 
@@ -66,6 +69,7 @@ def create_captain_app(
     ``enable_demo_ui`` mounts ``/demo`` on a separate fake-model captain.
     ``None`` reads ``VOICE_AI_ENABLE_DEMO_UI`` (default off). The phone routes
     keep the captain built here, including its provider and caller salt.
+    Free questions on that captain are grounded with the local BM25 pack.
     """
 
     max_call_seconds = _max_call_seconds()
@@ -74,11 +78,13 @@ def create_captain_app(
     _log_twiml_problems()
 
     if orchestrator is None:
-        provider = llm if llm is not None else GeminiLLMProvider()
+        provider = llm if llm is not None else build_llm_from_env()
         orchestrator = CaptainOrchestrator(
             snapshot_dir=snapshot_dir,
             llm=provider,
             sms=sms_sender_from_env(),
+            retriever=OfflineKnowledgeRetriever(),
+            ground_prompts=True,
         )
     captain = orchestrator
 
@@ -142,17 +148,18 @@ def create_captain_app(
         finally:
             captain.bus.unsubscribe(queue)
 
-    @application.post("/twiml")
+    @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
         reason = call_block_reason()
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
             return Response(content=unavailable_twiml(), media_type="text/xml")
+        lang = await lang_from_request(request)
         token = application.state.tokens.issue()
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
-            xml = build_captain_twiml(websocket_url=websocket_url)
+            xml = build_captain_twiml(websocket_url=websocket_url, lang=lang)
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
             application.state.tokens.consume(token)
             logger.error(

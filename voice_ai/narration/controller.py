@@ -105,6 +105,18 @@ class _Catalog:
                 f"chapter {chapter_id} has no sentence {sentence_index}"
             ) from exc
 
+    def cursors(self) -> tuple[NarrationCursor, ...]:
+        """Every sentence cursor in playback order. Does not move the iterator."""
+
+        indexes: dict[str, list[int]] = {}
+        for chapter_id, sentence_index in self._metadata:
+            indexes.setdefault(chapter_id, []).append(sentence_index)
+        ordered: list[NarrationCursor] = []
+        for chapter_id in self.chapter_ids:
+            for sentence_index in sorted(indexes.get(chapter_id, ())):
+                ordered.append(NarrationCursor(chapter_id, sentence_index))
+        return tuple(ordered)
+
 
 def _language_from_filename(path: Path) -> str:
     match = _FILM_FILENAME.match(path.name)
@@ -145,10 +157,12 @@ class LiveNarration:
     ``play`` speaks through ``FilmNarration.next_sentence``. ``pause`` is the
     barge-in: it freezes the next sentence and emits ``chapter_paused`` plus
     ``narration_interrupted``. ``detour`` records a question and an answer the
-    caller already produced, without moving that cursor. ``resume`` speaks
-    again at that exact sentence. ``next_chapter`` and ``previous_chapter``
-    jump to sentence 0 of another chapter. ``switch_language`` keeps the same
-    cursor in the other local film file.
+    caller already produced, without moving that cursor.     ``resume`` speaks
+    again at that exact sentence. ``rewind`` and ``complete_after_interrupt``
+    put that cursor back on a sentence the caller actually heard.
+    ``next_chapter`` and ``previous_chapter`` jump to sentence 0 of another
+    chapter. ``switch_language`` keeps the same cursor in the other local film
+    file.
     """
 
     def __init__(
@@ -376,6 +390,67 @@ class LiveNarration:
         if self._state not in (NarrationState.PAUSED, NarrationState.DETOUR):
             raise RuntimeError("narration is not paused")
         return await self.play()
+
+    def rewind(self, chapter_id: str, sentence_index: int) -> NarrationCursor:
+        """Park playback on a sentence that was already part of this film.
+
+        Playback must be stopped first. The next ``resume`` speaks this
+        sentence. A finished film becomes paused so that sentence can be
+        heard again. No map event is emitted.
+        """
+
+        if self._state is NarrationState.PLAYING:
+            raise RuntimeError("stop playback before rewinding")
+        cursor = self._film.resume(chapter_id, sentence_index)
+        self._resume_at = cursor
+        self._pause_requested = False
+        if self._state in (NarrationState.COMPLETED, NarrationState.IDLE):
+            self._state = NarrationState.PAUSED
+        return cursor
+
+    def complete_after_interrupt(self) -> None:
+        """Mark the film finished when the caller heard its last sentence."""
+
+        if self._state is NarrationState.PLAYING:
+            raise RuntimeError("stop playback before rewinding")
+        _move_to_end(self._film)
+        self._resume_at = None
+        self._pause_requested = False
+        self._state = NarrationState.COMPLETED
+
+    def following_cursor(self, chapter_id: str, sentence_index: int) -> NarrationCursor | None:
+        """Return the sentence after ``(chapter_id, sentence_index)``.
+
+        ``None`` when that sentence is the last one loaded. The playback
+        cursor stays where it is.
+        """
+
+        if not isinstance(chapter_id, str) or not chapter_id:
+            raise ValueError("chapter_id must be a non-empty string")
+        if isinstance(sentence_index, bool) or not isinstance(sentence_index, int):
+            raise TypeError("sentence_index must be an int")
+        if sentence_index < 0:
+            raise ValueError("sentence_index must be >= 0")
+        ordered = self._catalogs[self._language].cursors()
+        target = NarrationCursor(chapter_id, sentence_index)
+        try:
+            index = ordered.index(target)
+        except ValueError as exc:
+            raise ValueError(
+                f"chapter {chapter_id} has no sentence {sentence_index}"
+            ) from exc
+        if index + 1 >= len(ordered):
+            return None
+        return ordered[index + 1]
+
+    def cursor_metadata(self) -> Mapping[str, Any] | None:
+        """A copy of the metadata for the sentence playback will speak next."""
+
+        cursor = self.cursor
+        if cursor is None:
+            return None
+        metadata = self._catalogs[self._language].metadata(cursor.chapter_id, cursor.sentence_index)
+        return dict(metadata)
 
     def next_chapter(self) -> NarrationCursor | None:
         """Jump to sentence 0 of the next chapter. ``None`` on the last chapter."""

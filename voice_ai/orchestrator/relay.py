@@ -6,6 +6,12 @@ reply or the film is generating. A generation counter is checked before
 every ``send_json``. An ``interrupt`` cancels that generation, drops any
 later token, and trims history to ``utteranceUntilInterrupt``.
 
+Film sentences are not dumped at once. A lookahead window (10–15 seconds of
+estimated speech by default) holds them until playback has room. The
+interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
+sentence that was actually heard, and any chunk still queued is discarded.
+A resume then starts with a short English or French cue.
+
 DTMF is ignored. No payment is taken.
 """
 
@@ -29,6 +35,19 @@ from voice_ai.app.language import (
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.narration import NarrationState
+from voice_ai.narration.controller import LiveNarration
+from voice_ai.narration.pacing import (
+    DEFAULT_WORDS_PER_MINUTE,
+    Clock,
+    LookaheadWindow,
+    NarrationChunk,
+    PacedNarrationStreamer,
+    Sleeper,
+    estimate_spoken_seconds,
+    match_utterance,
+    place_names,
+    resume_announcement,
+)
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
@@ -44,7 +63,19 @@ _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
 class CaptainRelaySession:
     """One authorised WebSocket call. History and language live on its orchestrator."""
 
-    def __init__(self, orchestrator: CaptainOrchestrator) -> None:
+    def __init__(
+        self,
+        orchestrator: CaptainOrchestrator,
+        *,
+        clock: Clock | None = None,
+        sleeper: Sleeper | None = None,
+        lookahead: LookaheadWindow | None = None,
+        words_per_minute: float = DEFAULT_WORDS_PER_MINUTE,
+    ) -> None:
+        if isinstance(words_per_minute, bool) or not isinstance(words_per_minute, (int, float)):
+            raise TypeError("words_per_minute must be a number")
+        if words_per_minute <= 0:
+            raise ValueError("words_per_minute must be positive")
         self.orchestrator = orchestrator
         self.call_id = "call"
         self.caller_id = "anonymous-caller"
@@ -53,6 +84,9 @@ class CaptainRelaySession:
         self._reply_unsettled = False
         self._narrating = False
         self._resume_after_answer = False
+        self._resume_cue = False
+        self._words_per_minute = float(words_per_minute)
+        self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
 
     @property
@@ -123,6 +157,8 @@ class CaptainRelaySession:
             restored = await self.orchestrator.restore_session(self.call_id)
             if restored and self.orchestrator.bcp47 != "en-US":
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
+        self._resume_after_answer = False
+        self._resume_cue = False
         await self._cancel_stream()
         generation = self._generation
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
@@ -165,9 +201,12 @@ class CaptainRelaySession:
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
         await self._cancel_stream()
-        self._trim_interrupted_reply(_spoken_until_interrupt(message))
+        heard = _spoken_until_interrupt(message)
+        self._trim_interrupted_reply(heard)
         if was_narrating:
+            self._rewind_narration(heard)
             self._resume_after_answer = True
+            self._resume_cue = True
 
     async def _run_turn(
         self,
@@ -219,9 +258,15 @@ class CaptainRelaySession:
     async def _narrate_body(self, websocket: WebSocket, generation: int) -> None:
         narration = self.orchestrator.narration
         if narration is None or narration.state is NarrationState.COMPLETED:
+            self._resume_cue = False
             return
         self._narrating = True
+        self._pacer.reset()
         previous = narration.after_sentence
+        if self._resume_cue and narration.state in (NarrationState.PAUSED, NarrationState.DETOUR):
+            await self._send_resume_cue(websocket, generation, narration)
+            if generation == self._generation:
+                self._resume_cue = False
 
         async def _hook(_live: object, line: SpokenLine) -> None:
             self._ensure_current(generation)
@@ -230,9 +275,29 @@ class CaptainRelaySession:
                 NO_NUMBER_FILTER,
                 lang=self.orchestrator.language,
             ).text
-            if token := clean_speech(guarded, self.language):
-                await self._send_text(websocket, generation, token)
-            await self._send_text(websocket, generation, "", last=True)
+            spoken = clean_speech(guarded, self.language) if guarded else ""
+            if not spoken:
+                await self._send_text(websocket, generation, "", last=True)
+                return
+            chunk = _chunk_for_line(
+                line,
+                text=spoken,
+                sequence_index=len(self._pacer.sent),
+                words_per_minute=self._words_per_minute,
+            )
+            committed = False
+            try:
+                if not await self._pacer.begin_send(chunk):
+                    self._pacer.drop(chunk)
+                    raise asyncio.CancelledError
+                await self._send_text(websocket, generation, spoken)
+                self._pacer.commit(chunk)
+                committed = True
+                await self._send_text(websocket, generation, "", last=True)
+            except asyncio.CancelledError:
+                if not committed:
+                    self._pacer.drop(chunk)
+                raise
 
         narration.after_sentence = _hook
         try:
@@ -258,22 +323,123 @@ class CaptainRelaySession:
             history.append({"role": "assistant", "content": redact_stored_text(spoken)})
         self._reply_unsettled = False
 
+    def _rewind_narration(self, utterance: str) -> None:
+        """Move the film cursor to the sentence ``utterance`` actually reached.
+
+        An empty or unmatched utterance keeps the cursor ``stop`` already
+        parked, including a sentence that was taken from the iterator and
+        never written. A partial prefix replays the cut-off sentence. A full
+        match continues at the next sentence that was not a dropped ghost.
+        A ghost is a chunk cancelled before ``commit``: replaying it would
+        leak the token the socket never delivered.
+        """
+
+        narration = self.orchestrator.narration
+        if narration is None or narration.state is NarrationState.PLAYING:
+            return
+        match = match_utterance(utterance, self._pacer.sent)
+        if match is None:
+            return
+        if match.partial:
+            narration.rewind(match.chunk.chapter_id, match.chunk.sentence_index)
+            return
+        following = narration.following_cursor(
+            match.chunk.chapter_id,
+            match.chunk.sentence_index,
+        )
+        if following is None:
+            narration.complete_after_interrupt()
+            return
+        landed = self._past_dropped_ghosts(
+            narration,
+            following.chapter_id,
+            following.sentence_index,
+        )
+        if landed is None:
+            narration.complete_after_interrupt()
+            return
+        narration.rewind(landed[0], landed[1])
+
+    def _past_dropped_ghosts(
+        self,
+        narration: LiveNarration,
+        chapter_id: str,
+        sentence_index: int,
+    ) -> tuple[str, int] | None:
+        """Skip chunks cancelled before they were written to the socket."""
+
+        ghosts = {
+            (chunk.chapter_id, chunk.sentence_index) for chunk in self._pacer.held_back
+        }
+        chapter = chapter_id
+        index = sentence_index
+        while (chapter, index) in ghosts:
+            nxt = narration.following_cursor(chapter, index)
+            if nxt is None:
+                return None
+            chapter = nxt.chapter_id
+            index = nxt.sentence_index
+        return (chapter, index)
+
+    def _restore_unsent(self, narration: LiveNarration | None) -> None:
+        """Put an unsent sentence back so a cancel does not skip it."""
+
+        if narration is None or narration.state is NarrationState.PLAYING:
+            return
+        held = self._pacer.held_back
+        if not held:
+            return
+        target = held[0]
+        cursor = narration.cursor
+        if cursor == (target.chapter_id, target.sentence_index):
+            return
+        narration.rewind(target.chapter_id, target.sentence_index)
+
+    async def _send_resume_cue(
+        self,
+        websocket: WebSocket,
+        generation: int,
+        narration: LiveNarration,
+    ) -> None:
+        metadata = narration.cursor_metadata()
+        cursor = narration.cursor
+        if metadata is None or cursor is None:
+            return
+        origin, destination, place = place_names(metadata, cursor.chapter_id)
+        cue = resume_announcement(
+            self.orchestrator.language,
+            origin=origin,
+            destination=destination,
+            place=place,
+        )
+        guarded = guard_spoken_reply(
+            cue,
+            NO_NUMBER_FILTER,
+            lang=self.orchestrator.language,
+        ).text
+        spoken = clean_speech(guarded, self.language) if guarded else ""
+        if not spoken:
+            return
+        await self._send_text(websocket, generation, spoken)
+        await self._send_text(websocket, generation, "", last=True)
+
     async def _cancel_stream(self) -> None:
         """Invalidate this turn, cancel the stream task, and wait until it stops."""
 
         self._generation += 1
         task = self._stream_task
         self._stream_task = None
+        self._pacer.stop()
         narration = self.orchestrator.narration
         if narration is not None and narration.state is NarrationState.PLAYING:
             narration.pause()
-        if task is None or task.done():
-            return
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            return
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self._restore_unsent(narration)
 
     async def _send_text(
         self,
@@ -313,6 +479,27 @@ def _spoken_until_interrupt(message: Mapping[str, object]) -> str:
     if not isinstance(utterance, str):
         return ""
     return utterance.strip()
+
+
+def _chunk_for_line(
+    line: SpokenLine,
+    *,
+    text: str,
+    sequence_index: int,
+    words_per_minute: float,
+) -> NarrationChunk:
+    metadata = line.metadata if isinstance(line.metadata, Mapping) else {}
+    origin, destination, place = place_names(metadata, line.chapter_id)
+    return NarrationChunk(
+        chapter_id=line.chapter_id,
+        sentence_index=line.sentence_index,
+        text=text,
+        duration_seconds=estimate_spoken_seconds(text, words_per_minute=words_per_minute),
+        sequence_index=sequence_index,
+        origin=origin,
+        destination=destination,
+        place=place,
+    )
 
 
 async def handle_captain_relay(

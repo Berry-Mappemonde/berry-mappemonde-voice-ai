@@ -122,7 +122,8 @@ class FallbackLLMProvider:
             )
             if opened is None:
                 continue
-            task, queue, first = opened
+            task, queue, first, agen = opened
+            source, model = _answered_by(agen) or (source, model)
             self._remember(generated=True, source=source, model=model)
             try:
                 yield first
@@ -166,7 +167,11 @@ def describe_provider(
         resolved_model = model or source or "llm"
         return resolved_source, resolved_model
     if isinstance(provider, GeminiLLMProvider):
-        configured = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        configured = (
+            provider.model
+            or os.environ.get("GEMINI_MODEL", "").strip()
+            or DEFAULT_GEMINI_MODEL
+        )
         return "gemini", configured
     if isinstance(provider, FakeLLMProvider):
         return "fake", "fake"
@@ -188,7 +193,7 @@ async def _open_provider(
     history: _History,
     language: str | None,
     timeout_seconds: float,
-) -> tuple[asyncio.Task[None], asyncio.Queue[object], str] | None:
+) -> tuple[asyncio.Task[None], asyncio.Queue[object], str, object] | None:
     stream = getattr(provider, "stream", None)
     if stream is None:
         logger.warning("llm provider failed (%s)", _safe_type(provider))
@@ -219,7 +224,19 @@ async def _open_provider(
     if not isinstance(item, str):
         await _cancel_pump(task)
         return None
-    return task, queue, item
+    return task, queue, item, agen
+
+
+def _answered_by(stream: object) -> tuple[str, str] | None:
+    """Labels a routing stream sets at its first token, e.g. ``TieredRouter``."""
+    answered = getattr(stream, "answered_by", None)
+    if (
+        isinstance(answered, tuple)
+        and len(answered) == 2
+        and all(isinstance(label, str) and label for label in answered)
+    ):
+        return answered
+    return None
 
 
 async def _pump(agen: AsyncIterator[str], queue: asyncio.Queue[object]) -> None:

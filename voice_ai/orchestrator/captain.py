@@ -3,14 +3,18 @@
 Money requests are refused by the persona gate before any language model
 runs. A request for the crew opens a warm ticket the same way, with no model
 call. Other questions use a Track 1 tool when the utterance names one, and
-otherwise the fallback model. Email addresses and phone numbers are removed
+otherwise the fallback model. A free question is grounded on the local
+offline pack: BM25 picks the top passages, and the spoken guard keeps only
+verified expedition figures. Email addresses and phone numbers are removed
 before the model sees the turn and before history is stored. Every spoken
-answer goes through the number guard. Caller memory is keyed by a salted
-SHA-256 digest.
+answer goes through the number guard. The live relay is the one speech
+buffer: it holds those tokens in ``SpeechBuffer`` until a word or a clause
+is safe to speak. Caller memory is keyed by a salted SHA-256 digest.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import secrets
@@ -18,6 +22,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -33,10 +38,13 @@ from voice_ai.actions import (
 )
 from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
-from voice_ai.app.llm import GeminiLLMProvider, LLMProvider
+from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
-from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency, guard_spoken_reply
+from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
+from voice_ai.naviguide_ext import guard_spoken_reply as guard_tracked_reply
+from voice_ai.offline_pack import OfflineKnowledgeRetriever, RetrievalResult
 from voice_ai.orchestrator.films import open_narration_directory
 from voice_ai.orchestrator.health import health_report
 from voice_ai.orchestrator.routing import (
@@ -48,6 +56,7 @@ from voice_ai.orchestrator.routing import (
     wants_public_link,
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
+from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
 from voice_ai.persona.prompts import normalize_language
 from voice_ai.resilience import (
     AntiFraudGuard,
@@ -98,8 +107,23 @@ _HANDOFF_ACK = {
     "fr": "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage.",
 }
 _SALT_WARNING = "VOICE_AI_CALLER_SALT is unset; caller memory will stay in the call only"
-
-
+_GROUNDING_K = 3
+_GROUNDING_LEAD = {
+    "en": (
+        "Offline logbook passages follow. Speak a figure only when it appears "
+        "there or in the official record: departure 15 May 2027, route 38747 "
+        "nautical miles, 10 legs, crew of 6. The embedded NAVIGUIDE film is the "
+        "2026 virtual simulation. 39384 nautical miles is the simulated approach "
+        "sum and is not the official route."
+    ),
+    "fr": (
+        "Des passages du journal hors ligne suivent. Ne cite un chiffre que s'il "
+        "y figure ou dans le dossier officiel : départ le 15 mai 2027, route de "
+        "38747 milles nautiques, 10 étapes, équipage de 6. Le film NAVIGUIDE "
+        "intégré est la simulation virtuelle de 2026. 39384 milles nautiques est "
+        "la somme des approches simulées et n'est pas la route officielle."
+    ),
+}
 def redact_stored_text(text: str) -> str:
     """Mask card-like runs and redact email addresses and phone numbers."""
 
@@ -120,6 +144,10 @@ def _redact_model_history(history: list[dict[str, str]]) -> list[dict[str, str]]
                 copy[key] = redact_stored_text(value)
         redacted.append(copy)
     return redacted
+
+
+def _same_speech(left: str, right: str) -> bool:
+    return left.strip() == right.strip()
 
 
 class _PersonaGate:
@@ -153,6 +181,7 @@ class CaptainTurn:
     fraud_reasons: tuple[str, ...]
     detour: DetourTurn | None
     start_narration: bool = False
+    grounding: RetrievalResult | None = None
 
 
 @dataclass
@@ -168,6 +197,7 @@ class _Draft:
     handoff: HandoffTicket | None = None
     filler: str | None = None
     start_narration: bool = False
+    grounding: RetrievalResult | None = None
 
 
 def _mark(
@@ -221,6 +251,8 @@ class CaptainOrchestrator:
         owns_memory: bool = True,
         persist_memory: bool | None = None,
         load_narration: bool = True,
+        retriever: OfflineKnowledgeRetriever | None = None,
+        ground_prompts: bool = False,
     ) -> None:
         self.language = normalize_language(language)
         resolved_salt, persist = _resolve_salt(caller_salt)
@@ -233,19 +265,23 @@ class CaptainOrchestrator:
         self._memory_ttl_seconds = memory_ttl_seconds
         self._reconnect_window_seconds = reconnect_window_seconds
         self.filler_elapsed_s = filler_elapsed_s
+        self.retriever = retriever if retriever is not None else shared_offline_retriever()
+        self.ground_prompts = ground_prompts
         self.llm_calls = 0
         self.history: list[dict[str, str]] = []
         self._closed = False
         self._llm_closed = False
         self._gate = _PersonaGate()
         self._persona = Captain(self._gate, language=self.language)
-        self._llm = llm if llm is not None else GeminiLLMProvider()
+        self._llm = llm if llm is not None else build_llm_from_env()
         labels: dict[str, str] = {}
         if llm_source is not None:
             labels["primary_source"] = llm_source
         if llm_model is not None:
             labels["primary_model"] = llm_model
-        self.fallback = FallbackLLMProvider(self._llm, **labels)
+        self.fallback = FallbackLLMProvider(
+            self._llm, timeout_seconds=outer_timeout_seconds(self._llm), **labels
+        )
         self.registry = registry if registry is not None else captain_registry()
         self.sms = sms if sms is not None else MockSmsSender()
         self.handoff = handoff if handoff is not None else MockHandoffManager()
@@ -321,6 +357,8 @@ class CaptainOrchestrator:
             owns_llm=False,
             owns_memory=False,
             persist_memory=self._persist_memory,
+            retriever=self.retriever,
+            ground_prompts=self.ground_prompts,
         )
 
     def stored_user_text(self, text: str) -> str:
@@ -481,7 +519,7 @@ class CaptainOrchestrator:
         ticket = self._open_handoff(text, call_id, sms_to)
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="money-refusal", model=None, engine="persona")
         logger.info("money refusal language=%s", self.language)
         return _Draft(
@@ -499,7 +537,7 @@ class CaptainOrchestrator:
 
         ticket = self._open_handoff(text, call_id, sms_to)
         spoken = _HANDOFF_ACK[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="handoff", model=None, engine="handoff")
         logger.info("crew handoff language=%s", self.language)
         return _Draft(
@@ -512,7 +550,7 @@ class CaptainOrchestrator:
 
     def _blocked(self) -> _Draft:
         spoken = _BLOCKED[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="anti-fraud", model=None, engine="anti-fraud")
         logger.info("caller turn blocked before the model")
         return _Draft(
@@ -524,7 +562,7 @@ class CaptainOrchestrator:
 
     def _narration_ack(self) -> _Draft:
         spoken = _NARRATION_ACK[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="narration", model=None, engine="narration")
         return _Draft(
             text=guard.text,
@@ -536,7 +574,7 @@ class CaptainOrchestrator:
 
     def _unavailable(self) -> _Draft:
         spoken = _UNAVAILABLE_REPLY[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="logbook", model=None, engine="logbook")
         logger.info("caller asked for data that is not in the logbook")
         return _Draft(
@@ -559,7 +597,7 @@ class CaptainOrchestrator:
             except (SmsLinkError, ValueError):
                 logger.info("sms link was not recorded")
         spoken = _SMS_NOTE[self.language] if delivery is not None else _NO_SMS[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="sms-link", model=None, engine="sms")
         return _Draft(
             text=guard.text,
@@ -574,7 +612,7 @@ class CaptainOrchestrator:
         if requested is not None:
             self.switch_language(requested)
         spoken = _LANGUAGE_ACK[self.language]
-        guard = guard_spoken_reply(spoken, {}, lang=self.language)
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="language-switch", model=None, engine="persona")
         return _Draft(
             text=guard.text,
@@ -593,7 +631,11 @@ class CaptainOrchestrator:
             language=self.language,
             elapsed_s=self._elapsed(started),
         )
-        guard = guard_spoken_reply(result.spoken[self.language], dict(result.facts), lang=self.language)
+        guard = guard_tracked_reply(
+            result.spoken[self.language],
+            dict(result.facts),
+            lang=self.language,
+        )
         spoken = _with_filler(filler, guard.text)
         transparency = _mark(spoken, source="track1-tool", model=None, engine=name)
         return _Draft(
@@ -616,14 +658,18 @@ class CaptainOrchestrator:
         self.llm_calls += 1
         safe_user = redact_stored_text(text)
         safe_history = _redact_model_history(history)
+        grounding = self._retrieve(safe_user)
+        facts = verified_expedition_facts(grounding.facts)
         raw, spoken_live = await self._stream(
             safe_user,
             history=safe_history,
             token_sink=token_sink,
+            facts=facts,
+            system=self._grounded_system(grounding),
         )
         source, model = self._model_labels()
         model_transparency = _mark(raw, source=source, model=model, engine=source)
-        guard = guard_spoken_reply(raw, {}, lang=self.language)
+        guard = guard_spoken_reply(raw, facts, lang=self.language)
         if token_sink is not None and spoken_live:
             spoken = spoken_live
             filler = None
@@ -649,6 +695,7 @@ class CaptainOrchestrator:
             transparency=transparency,
             model_transparency=model_transparency,
             filler=filler,
+            grounding=grounding,
         )
 
     async def _stream(
@@ -657,41 +704,120 @@ class CaptainOrchestrator:
         *,
         history: list[dict[str, str]],
         token_sink: Callable[[str], Awaitable[None]] | None = None,
+        facts: Mapping[str, Any] | None = None,
+        system: str | None = None,
     ) -> tuple[str, str]:
         parts: list[str] = []
         sent = ""
+        accepted = ""
+        spoken_facts = facts if facts is not None else verified_expedition_facts()
         stream = self.fallback.stream(
-            system=system_prompt(self.language),
+            system=system if system is not None else system_prompt(self.language),
             user=text,
             history=history,
             language=self.bcp47,
         )
         try:
             async for token in stream:
+                if _task_cancelling():
+                    break
                 if not isinstance(token, str) or token == "":
                     continue
                 parts.append(token)
                 if token_sink is None:
                     continue
                 raw_so_far = "".join(parts)
-                guarded_now = guard_spoken_reply(raw_so_far, {}, lang=self.language).text
-                # A kept reply may lose only trailing whitespace. Speak the
-                # provider token so a space between tokens is not dropped.
+                guarded_now = guard_spoken_reply(
+                    raw_so_far, spoken_facts, lang=self.language
+                ).text
+                # Hold a partial the guard rewrote. ``38,`` is not yet
+                # ``38,747``; speaking the fallback there would glue the rest
+                # of the number onto the refusal. Accepted provider text goes
+                # straight to the sink. ``SpeechBuffer`` in the relay is the
+                # only place that holds a word or a figure for TTS.
                 if guarded_now == raw_so_far or guarded_now == raw_so_far.strip():
-                    await token_sink(token)
+                    delta = raw_so_far[len(accepted) :]
+                    if delta and not _task_cancelling():
+                        await token_sink(delta)
+                    accepted = raw_so_far
                     sent = raw_so_far
-                elif guarded_now.startswith(sent) and len(guarded_now) > len(sent):
-                    await token_sink(guarded_now[len(sent) :])
-                    sent = guarded_now
         finally:
             aclose = getattr(stream, "aclose", None)
             if aclose is not None:
                 await aclose()
+        if token_sink is not None and not _task_cancelling():
+            sent = await self._emit_guarded_tail(
+                parts,
+                accepted=accepted,
+                sent=sent,
+                facts=spoken_facts,
+                token_sink=token_sink,
+            )
         raw = "".join(parts).strip()
         if raw:
             return raw, sent
         canned = canned_captain_reply(self.bcp47)
         return canned, sent
+
+    async def _emit_guarded_tail(
+        self,
+        parts: list[str],
+        *,
+        accepted: str,
+        sent: str,
+        facts: Mapping[str, Any],
+        token_sink: Callable[[str], Awaitable[None]],
+    ) -> str:
+        """Speak a guarded ending that was withheld while the number was incomplete."""
+
+        raw_full = "".join(parts)
+        if not raw_full or _same_speech(raw_full, accepted):
+            return sent
+        final = guard_spoken_reply(raw_full, facts, lang=self.language).text
+        if _same_speech(final, accepted):
+            return sent
+        if accepted and final.startswith(accepted):
+            extra = final[len(accepted) :]
+        elif not accepted:
+            extra = final
+        elif final.startswith(accepted.rstrip()):
+            extra = final[len(accepted.rstrip()) :]
+        else:
+            return sent
+        if extra and not _task_cancelling():
+            await token_sink(extra)
+            return final
+        return sent
+
+    def _retrieve(self, text: str) -> RetrievalResult:
+        """Top-k local passages for a free question. No socket is opened."""
+
+        result = self.retriever.retrieve(text, k=_GROUNDING_K, language=self.language)
+        logger.info(
+            "offline grounding language=%s hits=%s",
+            self.language,
+            ",".join(passage.id for passage in result.passages),
+        )
+        return result
+
+    def _grounded_system(self, result: RetrievalResult) -> str:
+        """Persona prompt, plus retrieved passages when the phone app asks for them.
+
+        Callers that compare the system string to ``system_prompt`` keep that
+        exact text unless ``ground_prompts`` is set. The spoken guard still
+        receives the retrieved facts either way.
+        """
+
+        base = system_prompt(self.language)
+        if not self.ground_prompts or not result.passages:
+            return base
+        lines = [base, "", _GROUNDING_LEAD[self.language]]
+        for passage in result.passages:
+            if self.language == "fr":
+                lines.append(f"{passage.title_fr}. {passage.text_fr}")
+            else:
+                lines.append(f"{passage.title_en}. {passage.text_en}")
+        return "\n".join(lines)
 
     def _model_labels(self) -> tuple[str, str | None]:
         report: Mapping[str, object] = self.fallback.ai_transparency
@@ -802,7 +928,11 @@ class CaptainOrchestrator:
     def _finish(self, draft: _Draft, decision: FraudDecision, detour: DetourTurn | None) -> CaptainTurn:
         guard = draft.guard
         if guard is None:
-            guard = guard_spoken_reply(draft.text, {}, lang=self.language)
+            guard = guard_spoken_reply(
+                draft.text,
+                verified_expedition_facts(),
+                lang=self.language,
+            )
         transparency = draft.transparency or _mark(
             guard.text,
             source="captain",
@@ -825,6 +955,7 @@ class CaptainOrchestrator:
             fraud_reasons=decision.reasons,
             detour=detour,
             start_narration=draft.start_narration,
+            grounding=draft.grounding,
         )
 
     def _elapsed(self, started: float) -> float:
@@ -897,6 +1028,18 @@ def _configured_memory_path() -> Path | None:
         )
         return None
     return directory / "callers.json"
+
+
+def _task_cancelling() -> bool:
+    current = asyncio.current_task()
+    return current is not None and current.cancelling() > 0
+
+
+@lru_cache(maxsize=1)
+def shared_offline_retriever() -> OfflineKnowledgeRetriever:
+    """One in-memory BM25 index for the process. Loading it reads the local pack."""
+
+    return OfflineKnowledgeRetriever()
 
 
 def _resolve_salt(caller_salt: str | None) -> tuple[str, bool]:
