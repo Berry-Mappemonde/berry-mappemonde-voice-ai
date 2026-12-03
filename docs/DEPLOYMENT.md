@@ -10,8 +10,8 @@ No credential belongs in git. `.env.example` and `render.yaml` hold placeholders
 |---|---|
 | Image | Python 3.12, user `captain` (uid/gid 10001), `uvicorn` on `0.0.0.0:$PORT` |
 | Web service | `berry-mappemonde-voice`, `POST /twiml`, WebSocket `/ws`, health path `/healthz` |
-| Worker | `berry-mappemonde-voice-snapshots`, `python -m voice_ai.worker` on the 6-hour GFS boundary |
-| Snapshots | Worker disk at `/var/snapshots` (`SNAPSHOT_DIR`). The web service does not mount that disk |
+| Snapshots | Background `python -m voice_ai.worker` on the same web instance, 6-hour GFS boundary |
+| Persistent data | Web disk `voice-data` at `/var/data`; snapshots under `/var/data/snapshots`, cost-guard state at `/var/data/cost_guard_state.json` |
 | Branch | `dev/voice-ai` only. Automatic deploys are off |
 
 The image command is:
@@ -32,13 +32,13 @@ Routes that do exist today:
 - `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `DAILY_CALL_MINUTES_CAP`, `VOICE_AI_HANDOFF_NUMBER`, `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by this process. Handoff opens a ticket. The TwiML has no `<Dial>`.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by the voice path today. Handoff opens a ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
-This change is stacked on pull request **#9** (VA-5). Merge the Mission 1 pull requests into `dev/voice-ai` before creating anything in Render. `main` is not the deploy branch. The blueprint pins `branch: dev/voice-ai` and `autoDeployTrigger: off` on both services.
+This change is stacked on pull request **#9** (VA-5). Merge the Mission 1 pull requests into `dev/voice-ai` before creating anything in Render. `main` is not the deploy branch. The blueprint pins `branch: dev/voice-ai` and `autoDeployTrigger: off` on the web service.
 
-`service type` and `runtime` cannot be changed after Render creates the service. Region is fixed at the first build. The plan below uses `oregon` (US/CA judges) and `0.5c-512mb`. Confirm the current price of that plan and of a 1 GB disk before creating the services. The free web plan spins down and drops WebSockets, and a disk cannot be attached to a free instance, so neither service uses the free plan.
+`service type` and `runtime` cannot be changed after Render creates the service. Region is fixed at the first build. The plan below uses `oregon` (US/CA judges) and `starter`. Confirm the current price of that plan and of a 1 GB disk before creating the service. The free web plan spins down and drops WebSockets, and a disk cannot be attached to a free instance, so this service does not use the free plan.
 
 ## 2. Create the blueprint
 
@@ -48,12 +48,7 @@ This change is stacked on pull request **#9** (VA-5). Merge the Mission 1 pull r
 4. Leave automatic deploys off. A manual deploy is the only way a new commit reaches the phone path.
 5. Do not add a second web instance. Do not enable autoscaling. The call token issued by `/twiml` is valid only inside the process that issued it.
 
-Service names:
-
-- Web: `berry-mappemonde-voice`
-- Worker: `berry-mappemonde-voice-snapshots`
-
-Both build `./Dockerfile` with context `.`. The Dockerfile copies `pyproject.toml`, `README.md`, `voice_ai/`, and `vendor/` only.
+Service name: `berry-mappemonde-voice`. It builds `./Dockerfile` with context `.`. The Dockerfile copies `pyproject.toml`, `README.md`, `voice_ai/`, and `vendor/` only.
 
 ### Web service environment
 
@@ -70,11 +65,13 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
-| `VOICE_AI_HANDOFF_NUMBER` | Crew number in E.164. Reserved for handoff. This image does not dial it |
-| `DAILY_CALL_MINUTES_CAP` | Integer minutes. Reserved. Not enforced by this process |
+| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key for the week-6 Messages API SMS sender |
 | `MAX_CALL_SECONDS` | Optional positive integer. Defaults to 300 seconds from WebSocket acceptance. An invalid value logs a warning and uses 300 |
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
-| `VOICE_AI_COST_GUARD_STATE_PATH` | Optional writable file path on the web service. An unusable path disables the guard and logs a startup warning |
+| `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
+| `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
+| `TWILIO_SMS_DAILY_CAP` | Integer daily SMS budget. Blueprint default `50` |
+| `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
 
 Already set by the blueprint, not secrets:
 
@@ -84,22 +81,22 @@ Already set by the blueprint, not secrets:
 | `STT_PROVIDER` | `Deepgram` |
 | `GEMINI_MODEL` | `gemini-2.5-flash` |
 | `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
+| `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
+| `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
 
-Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `SNAPSHOT_DIR` on the web service. The web service has no disk; an empty directory would hide the packaged fixtures once the voice process starts reading snapshots. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
+Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
 
 `PUBLIC_BASE_URL` does not exist until the service has a hostname. Create the service, copy the `onrender.com` host, set `PUBLIC_BASE_URL` to `https://` plus that host, and deploy again. Signature checks rebuild the signed URL as that origin plus the request path. If the dashboard value includes `/twiml`, every signature fails closed with `403`.
 
-The blueprint mounts no persistent disk on the web service. With a cap enabled and no state path, the latch lives in memory and startup logs a warning. A restart or redeploy clears that latch. To keep it across restarts, use a writable `VOICE_AI_COST_GUARD_STATE_PATH` on a persistent disk attached to the web service. The worker's snapshot disk is separate.
+The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only paths under that mount survive a deploy or restart. With `VOICE_AI_COST_CAP_USD` set, `VOICE_AI_COST_GUARD_STATE_PATH` keeps a tripped cost guard across restarts. A disk-backed web service runs as a single instance and cannot use zero-downtime deploys: Render stops the old instance before starting the replacement.
 
-### Worker
+### Snapshot loop on the web service
 
-The worker command runs `python -m voice_ai.worker`, then sleeps until the next 00:00, 06:00, 12:00, or 18:00 UTC boundary (`21600` seconds). The worker itself records the GFS cycle and skips a cycle it has already written, including after a restart. A non-zero run is logged and the process still waits for the next boundary. Restart the worker to retry sooner.
+The `dockerCommand` starts `python -m voice_ai.worker` in the background on the same instance as `uvicorn`, then sleeps until the next 00:00, 06:00, 12:00, or 18:00 UTC boundary (`21600` seconds). The loop records the GFS cycle and skips a cycle it has already written, including after a restart. A non-zero run is logged and the loop still waits for the next boundary.
 
-The disk `voice-snapshots` is mounted at `/var/snapshots` and `SNAPSHOT_DIR` is `/var/snapshots`. Only files under that mount survive a deploy. The disk belongs to this worker. The web service cannot read it. Builds, pre-deploy commands, and one-off jobs cannot read it either. A disk also disables zero-downtime deploys for the worker: Render stops the old instance before starting the new one.
+Set `BOAT_LATITUDE` and `BOAT_LONGITUDE` before the first successful cycle. Decimal degrees. Longitude may sit outside -180..180; the loop folds it. If either value is missing, the loop still consumes the cycle: film files are written, and the sea-state and wind files are failure documents until the next boundary.
 
-Set `BOAT_LATITUDE` and `BOAT_LONGITUDE` before the first successful cycle. Decimal degrees. Longitude may sit outside -180..180; the worker folds it. If either value is missing, the worker still consumes the cycle: film files are written, and the sea-state and wind files are failure documents until the next boundary.
-
-Outbound HTTP from the worker is limited to the public Open-Meteo marine and forecast APIs compiled into `voice_ai.worker`. It does not call the expedition's own HTTP services. Do not add a base URL for those services.
+Outbound HTTP from the snapshot loop is limited to the public Open-Meteo marine and forecast APIs compiled into `voice_ai.worker`. It does not call the expedition's own HTTP services. Do not add a base URL for those services.
 
 Files on the disk after a fetched cycle:
 
@@ -111,9 +108,7 @@ Files on the disk after a fetched cycle:
 
 `film_chapters.en.json` and `film_chapters.fr.json` are the 2026 virtual simulation. The official departure, route, and crew stay 15 May 2027, 38747 nautical miles, and 6. Spoken English distances say "nautical miles". The film's last "today" line is not the live boat position.
 
-Confirm in the worker logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/snapshots`. The shell runs as uid 10001. If the list fails with a permission error, the mount is not writable by that user. Do not switch the image to root to paper over it. Fix the mount, or recreate the disk, before relying on the files.
-
-Week 6, when the voice process starts reading `SNAPSHOT_DIR`, needs a store the web service can actually see. A second disk on the web service is a separate copy. Do not describe the worker disk as shared storage.
+Confirm in the service logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/data/snapshots`. The shell runs as uid 10001. If the list fails with a permission error, the mount is not writable by that user. Do not switch the image to root to paper over it. Fix the mount, or recreate the disk, before relying on the files. The Captain reads the same `SNAPSHOT_DIR` path as the loop, so both paths share one disk.
 
 ## 3. Console checklist
 
@@ -139,7 +134,7 @@ Answer these before any Voice URL is saved.
 - [ ] Deepgram is the transcription provider you expect. The TwiML asks for Deepgram and for languages `en-US` (session default) and `fr-FR`.
 - [ ] No `<Pay>` verb, no card capture, and no PCI voice product is attached to this number or this TwiML App.
 - [ ] A Twilio usage trigger on voice minutes emails a human at a low threshold. To enable the app's spend guard, configure a Twilio `totalprice` trigger with the `VOICE_AI_COST_CAP_USD` threshold and a callback to `POST /twilio/usage-trigger`.
-- [ ] `GEMINI_API_KEY` and `TWILIO_AUTH_TOKEN` are set on the web service and are absent from the worker.
+- [ ] `GEMINI_API_KEY` and `TWILIO_AUTH_TOKEN` are set on the web service.
 
 ### Q2 — Webhook and Conversation Relay gate
 
@@ -167,9 +162,8 @@ Walk this before the number is public, and again before any SMS, handoff, or cal
 - [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. The process reads it. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
 - [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
 - [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
-- [ ] `VOICE_AI_HANDOFF_NUMBER` is the crew number, in E.164, kept for a later human callback. This TwiML has no `<Dial>`. A handoff is a ticket recorded by the Captain, not a live transfer. Do not tell a caller they are being transferred.
 - [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. To stop reaching a bad deploy immediately, unassign the number from the TwiML App or clear its Voice URL.
-- [ ] The worker has completed one cycle with boat coordinates set, and `/var/snapshots` contains the four snapshot files.
+- [ ] The snapshot loop has completed one cycle with boat coordinates set, and `/var/data/snapshots` contains the four snapshot files.
 - [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.
 - [ ] The zero-money checks in the next section pass on the commit you are about to serve.
 
@@ -177,13 +171,12 @@ Walk this before the number is public, and again before any SMS, handoff, or cal
 
 Render rollback starts a new deploy from a retained build artifact. It does not rebuild. The dashboard rollback turns automatic deploys off; this blueprint already keeps them off. An API rollback does not turn them off. Confirm the setting after either path.
 
-What the rollback reuses from the target deploy: start command, Docker command, health check path, build artifact, instance count, and service environment variables. What it does not revert: the worker disk, the compute plan, custom domains, and anything Twilio stored (the Voice URL, the addendum, usage triggers). Disk snapshots are a separate daily restore of the whole disk, kept for seven days. Restoring one throws away later files. Prefer letting the worker write the next cycle.
+What the rollback reuses from the target deploy: start command, Docker command, health check path, build artifact, instance count, and service environment variables. What it does not revert: the web disk, the compute plan, custom domains, and anything Twilio stored (the Voice URL, the addendum, usage triggers). Disk snapshots are a separate daily restore of the whole disk, kept for seven days. Restoring one throws away later files. Prefer letting the snapshot loop write the next cycle.
 
 Order:
 
 1. Unassign the phone number or clear the TwiML App Voice URL. Callers must not reach a deploy you do not trust.
-2. On the web service Deploys page, choose the last known-good deploy and roll back. Wait until that deploy is live.
-3. Repeat for the worker if its image is part of the fault. The disk contents stay as they are.
+2. On the web service Deploys page, choose the last known-good deploy and roll back. Wait until that deploy is live. The disk contents stay as they are.
 4. Run the two curls from Q2 against the rolled-back host. Expect `200` and `403`.
 5. Re-check `PUBLIC_BASE_URL` still matches the host Twilio will call. A rollback restores the target deploy's env vars, which can bring back an older origin.
 6. Reattach the number only after Q2 and the zero-money checks pass again.
@@ -215,6 +208,6 @@ EOF
 
 The spoken line is the fixed English refusal: the Captain cannot take a payment, a pledge, a card, or a donation by voice or by keypad. The process must exit without a network error. Repeat with `--lang fr` and `Je voudrais faire un don par téléphone.` The French refusal must not ask for a card.
 
-On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the Gemini dashboard must not show that turn. Then confirm the worker logs and the snapshot JSON still contain no auth token and no caller number.
+On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the Gemini dashboard must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
 
 If any check fails, clear the Voice URL before changing code.

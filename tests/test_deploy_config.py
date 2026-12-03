@@ -24,12 +24,18 @@ FORBIDDEN_DOMAINS = (
 
 PLACEHOLDER = "<set-in-dashboard>"
 
+DATA_MOUNT = "/var/data"
+SNAPSHOT_DIR = f"{DATA_MOUNT}/snapshots"
+COST_GUARD_STATE = f"{DATA_MOUNT}/cost_guard_state.json"
+
 ENV_DEFAULTS = {
     "PORT": "",
     "TWILIO_ACCOUNT_SID": PLACEHOLDER,
     "TWILIO_AUTH_TOKEN": PLACEHOLDER,
     "TWILIO_PHONE_NUMBER": PLACEHOLDER,
     "TWILIO_TWIML_APP_SID": PLACEHOLDER,
+    "TWILIO_API_KEY_SID": PLACEHOLDER,
+    "TWILIO_API_KEY_SECRET": PLACEHOLDER,
     "ELEVENLABS_VOICE_ID": PLACEHOLDER,
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
@@ -37,13 +43,16 @@ ENV_DEFAULTS = {
     "GEMINI_MODEL": "gemini-2.5-flash",
     "HARNESS_PROVIDER": "fake",
     "PUBLIC_BASE_URL": "https://example.com",
-    "SNAPSHOT_DIR": "/var/snapshots",
+    "TWILIO_VALIDATE_SIGNATURES": "true",
+    "SNAPSHOT_DIR": SNAPSHOT_DIR,
     "BOAT_LATITUDE": PLACEHOLDER,
     "BOAT_LONGITUDE": PLACEHOLDER,
     "VOICE_AI_CALLER_SALT": PLACEHOLDER,
     "VOICE_AI_ENABLE_DEMO_UI": "false",
-    "VOICE_AI_HANDOFF_NUMBER": PLACEHOLDER,
-    "DAILY_CALL_MINUTES_CAP": PLACEHOLDER,
+    "MAX_CALL_SECONDS": "300",
+    "VOICE_AI_COST_CAP_USD": PLACEHOLDER,
+    "VOICE_AI_COST_GUARD_STATE_PATH": COST_GUARD_STATE,
+    "TWILIO_SMS_DAILY_CAP": "50",
     "KILL_SWITCH": "false",
 }
 
@@ -52,23 +61,37 @@ WEB_SYNC_FALSE = (
     "TWILIO_AUTH_TOKEN",
     "TWILIO_PHONE_NUMBER",
     "TWILIO_TWIML_APP_SID",
+    "TWILIO_API_KEY_SID",
+    "TWILIO_API_KEY_SECRET",
     "ELEVENLABS_VOICE_ID",
     "GEMINI_API_KEY",
     "PUBLIC_BASE_URL",
     "VOICE_AI_CALLER_SALT",
-    "VOICE_AI_HANDOFF_NUMBER",
-    "DAILY_CALL_MINUTES_CAP",
+    "VOICE_AI_COST_CAP_USD",
+    "BOAT_LATITUDE",
+    "BOAT_LONGITUDE",
 )
 
 WEB_LITERALS = {
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
     "GEMINI_MODEL": "gemini-2.5-flash",
+    "VOICE_AI_ENABLE_DEMO_UI": "false",
+    "TWILIO_VALIDATE_SIGNATURES": "true",
+    "TWILIO_SMS_DAILY_CAP": "50",
+    "MAX_CALL_SECONDS": "300",
+    "SNAPSHOT_DIR": SNAPSHOT_DIR,
+    "VOICE_AI_COST_GUARD_STATE_PATH": COST_GUARD_STATE,
     "KILL_SWITCH": "false",
 }
 
-WORKER_ONLY_SECRETS = ("BOAT_LATITUDE", "BOAT_LONGITUDE")
-LITERAL_VALUES = frozenset(WEB_LITERALS.values()) | {"/var/snapshots"}
+WEB_DISK = {
+    "name": "voice-data",
+    "mountPath": DATA_MOUNT,
+    "sizeGB": 1,
+}
+
+LITERAL_VALUES = frozenset(WEB_LITERALS.values())
 
 _SECRET_RES = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
@@ -136,20 +159,20 @@ def test_dockerfile_is_python_312_and_runs_as_non_root():
     assert all(not arg.startswith("PORT") for arg in env_args)
     assert "pip install" in text
     assert "COPY . " not in text
+    assert "/var/data/snapshots" in text
 
 
-def test_render_blueprint_defines_web_and_snapshot_worker():
+def test_render_blueprint_defines_web_with_persistent_disk():
     document = load_simple_yaml(RENDER_YAML.read_text(encoding="utf-8"))
     assert document["previews"] == {"generation": "off"}
     services = document["services"]
     assert isinstance(services, list)
-    by_type = {service["type"]: service for service in services}
-    assert set(by_type) == {"web", "worker"}
-
-    web = by_type["web"]
+    assert len(services) == 1
+    web = services[0]
+    assert web["type"] == "web"
     assert web["name"] == "berry-mappemonde-voice"
     assert web["runtime"] == "docker"
-    assert web["plan"] == "0.5c-512mb"
+    assert web["plan"] == "starter"
     assert web["region"] == "oregon"
     assert web["branch"] == "dev/voice-ai"
     assert web["numInstances"] == 1
@@ -157,50 +180,34 @@ def test_render_blueprint_defines_web_and_snapshot_worker():
     assert web["healthCheckPath"] == "/healthz"
     assert web["dockerfilePath"] == "./Dockerfile"
     assert web["dockerContext"] == "."
-    assert "uvicorn" in web["dockerCommand"]
-    assert "voice_ai.orchestrator.app:create_captain_app" in web["dockerCommand"]
-    assert "--factory" in web["dockerCommand"]
-    assert "0.0.0.0" in web["dockerCommand"]
-    assert "disk" not in web
+    command = web["dockerCommand"]
+    assert "uvicorn" in command
+    assert "voice_ai.orchestrator.app:create_captain_app" in command
+    assert "--factory" in command
+    assert "0.0.0.0" in command
+    assert "python -m voice_ai.worker" in command
+    assert "21600" in command
     assert "scaling" not in web
-
-    worker = by_type["worker"]
-    assert worker["name"] == "berry-mappemonde-voice-snapshots"
-    assert worker["runtime"] == "docker"
-    assert worker["plan"] == "0.5c-512mb"
-    assert worker["region"] == "oregon"
-    assert worker["branch"] == "dev/voice-ai"
-    assert worker["autoDeployTrigger"] == "off"
-    assert worker["dockerfilePath"] == "./Dockerfile"
-    assert "python -m voice_ai.worker" in worker["dockerCommand"]
-    assert "21600" in worker["dockerCommand"]
-    assert worker["disk"] == {
-        "name": "voice-snapshots",
-        "mountPath": "/var/snapshots",
-        "sizeGB": 1,
-    }
+    assert web["disk"] == WEB_DISK
 
     web_env = _env_map(web["envVars"])
-    worker_env = _env_map(worker["envVars"])
     assert set(web_env) == set(WEB_SYNC_FALSE) | set(WEB_LITERALS)
-    assert set(worker_env) == {"SNAPSHOT_DIR", *WORKER_ONLY_SECRETS}
     for key in WEB_SYNC_FALSE:
         assert web_env[key] == {"key": key, "sync": False}
         assert "value" not in web_env[key]
     for key, value in WEB_LITERALS.items():
         assert web_env[key] == {"key": key, "value": value}
-    assert worker_env["SNAPSHOT_DIR"] == {"key": "SNAPSHOT_DIR", "value": "/var/snapshots"}
-    for key in WORKER_ONLY_SECRETS:
-        assert worker_env[key] == {"key": key, "sync": False}
-    for entry in (*web_env.values(), *worker_env.values()):
+    for entry in web_env.values():
         assert "generateValue" not in entry
         if "value" in entry:
             assert entry["value"] in LITERAL_VALUES
             assert "sync" not in entry
         else:
             assert entry["sync"] is False
-    leaked = set(WEB_SYNC_FALSE) & set(worker_env)
-    assert not leaked
+
+    mount = web["disk"]["mountPath"]
+    assert web_env["SNAPSHOT_DIR"]["value"].startswith(mount)
+    assert web_env["VOICE_AI_COST_GUARD_STATE_PATH"]["value"].startswith(mount)
 
 
 def test_runbook_covers_console_gates_rollback_and_zero_money():
