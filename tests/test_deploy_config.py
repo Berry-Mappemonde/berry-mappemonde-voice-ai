@@ -27,6 +27,7 @@ PLACEHOLDER = "<set-in-dashboard>"
 DATA_MOUNT = "/var/data"
 SNAPSHOT_DIR = f"{DATA_MOUNT}/snapshots"
 COST_GUARD_STATE = f"{DATA_MOUNT}/cost_guard_state.json"
+MEMORY_DIR = f"{DATA_MOUNT}/memory"
 
 ENV_DEFAULTS = {
     "PORT": "",
@@ -66,6 +67,8 @@ WEB_SYNC_FALSE = (
     "TWILIO_TWIML_APP_SID",
     "TWILIO_API_KEY_SID",
     "TWILIO_API_KEY_SECRET",
+    "ELEVENLABS_VOICE_ID_EN",
+    "ELEVENLABS_VOICE_ID_FR",
     "GEMINI_API_KEY",
 )
 
@@ -86,6 +89,7 @@ WEB_LITERALS = {
     "VOICE_AI_COST_GUARD_STATE_PATH": COST_GUARD_STATE,
     "BOAT_LATITUDE": "43.5528",
     "BOAT_LONGITUDE": "7.0174",
+    "VOICE_AI_MEMORY_DIR": MEMORY_DIR,
     "KILL_SWITCH": "false",
 }
 

@@ -34,7 +34,11 @@ from voice_ai.app.signatures import (
     signature_is_valid,
     signed_url_for_request,
 )
-from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_relay_websocket_url
+from voice_ai.app.twiml import (
+    build_captain_twiml,
+    captain_twiml_problems,
+    conversation_relay_websocket_url,
+)
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
@@ -67,6 +71,7 @@ def create_captain_app(
     max_call_seconds = _max_call_seconds()
     cost_guard = _configured_cost_guard()
     call_block_reason = partial(_call_block_reason, cost_guard)
+    _log_twiml_problems()
 
     if orchestrator is None:
         provider = llm if llm is not None else GeminiLLMProvider()
@@ -145,9 +150,17 @@ def create_captain_app(
             logger.warning("inbound call refused: %s", reason)
             return Response(content=unavailable_twiml(), media_type="text/xml")
         token = application.state.tokens.issue()
-        websocket_url = conversation_relay_websocket_url(request, token)
-        voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or None
-        xml = build_conversation_relay_twiml(websocket_url=websocket_url, voice_id=voice_id)
+        try:
+            websocket_url = conversation_relay_websocket_url(request, token)
+            xml = build_captain_twiml(websocket_url=websocket_url)
+        except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
+            application.state.tokens.consume(token)
+            logger.error(
+                "inbound call refused: captain twiml could not be built (%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
+            return Response(content=unavailable_twiml(), media_type="text/xml")
         return Response(content=xml, media_type="text/xml")
 
     @application.websocket("/ws")
@@ -214,6 +227,17 @@ def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
         return bool(enable_demo_ui)
     raw = os.environ.get("VOICE_AI_ENABLE_DEMO_UI", "")
     return raw.strip().casefold() in _TRUTHY_ENV_VALUES
+
+
+def _log_twiml_problems() -> None:
+    """Log one error naming every bad voice or ``PUBLIC_BASE_URL`` setting."""
+
+    problems = captain_twiml_problems()
+    if problems:
+        logger.error(
+            "captain twiml is misconfigured; fix before taking calls: %s",
+            "; ".join(problems),
+        )
 
 
 def _mount_isolated_demo(application: FastAPI) -> None:

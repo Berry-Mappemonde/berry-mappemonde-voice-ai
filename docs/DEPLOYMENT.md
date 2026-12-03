@@ -32,7 +32,7 @@ Routes that do exist today:
 - `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by the voice path today. Handoff opens a ticket. The TwiML has no `<Dial>`.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings and `PUBLIC_BASE_URL` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by the voice path today. Handoff opens a ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
@@ -60,7 +60,9 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `TWILIO_ACCOUNT_SID` | Same account. Reserved for the week-6 Messages API call. Unused today |
 | `TWILIO_PHONE_NUMBER` | E.164 voice number. Reserved as the week-6 SMS sender. Unused today |
 | `TWILIO_TWIML_APP_SID` | TwiML App SID, for your own record. The process does not read it |
-| `ELEVENLABS_VOICE_ID` | ElevenLabs **voice id**, not the display name. Empty uses the provider default |
+| `ELEVENLABS_VOICE_ID_EN` | ElevenLabs **voice id** (not the display name) for the English Captain. 8 to 40 letters or digits |
+| `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
+| `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
@@ -83,12 +85,15 @@ Already set by the blueprint, not secrets:
 | `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
+| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
+
+`ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` are new `sync: false` keys. A service that already exists does not get a prompt for them: add both on the service by hand, then deploy.
 
 Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
 
 `PUBLIC_BASE_URL` does not exist until the service has a hostname. Create the service, copy the `onrender.com` host, set `PUBLIC_BASE_URL` to `https://` plus that host, and deploy again. Signature checks rebuild the signed URL as that origin plus the request path. If the dashboard value includes `/twiml`, every signature fails closed with `403`.
 
-The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only paths under that mount survive a deploy or restart. With `VOICE_AI_COST_CAP_USD` set, `VOICE_AI_COST_GUARD_STATE_PATH` keeps a tripped cost guard across restarts. A disk-backed web service runs as a single instance and cannot use zero-downtime deploys: Render stops the old instance before starting the replacement.
+The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only paths under that mount survive a deploy or restart. With `VOICE_AI_COST_CAP_USD` set, `VOICE_AI_COST_GUARD_STATE_PATH` keeps a tripped cost guard across restarts. With `VOICE_AI_CALLER_SALT` set, `VOICE_AI_MEMORY_DIR` keeps returning callers across restarts. Changing the salt orphans the stored records. A disk-backed web service runs as a single instance and cannot use zero-downtime deploys: Render stops the old instance before starting the replacement.
 
 ### Snapshot loop on the web service
 

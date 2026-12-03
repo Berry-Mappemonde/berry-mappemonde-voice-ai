@@ -67,6 +67,7 @@ logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
 _RECENT_LIMIT = 200
+MEMORY_DIR_ENV = "VOICE_AI_MEMORY_DIR"
 MONEY_HISTORY_PLACEHOLDER = "[redacted money request]"
 _LANGUAGE_ACK = {
     "en": "Captain speaking. I will continue in English.",
@@ -257,11 +258,11 @@ class CaptainOrchestrator:
         )
         self._memory_owner: tempfile.TemporaryDirectory[str] | None = None
         if memory is None:
-            self._memory_owner = tempfile.TemporaryDirectory(prefix="captain-memory-")
-            memory = JsonMemoryStore(
-                Path(self._memory_owner.name) / "callers.json",
-                ttl_seconds=memory_ttl_seconds,
-            )
+            memory_path = _configured_memory_path()
+            if memory_path is None:
+                self._memory_owner = tempfile.TemporaryDirectory(prefix="captain-memory-")
+                memory_path = Path(self._memory_owner.name) / "callers.json"
+            memory = JsonMemoryStore(memory_path, ttl_seconds=memory_ttl_seconds)
         self.memory = memory
         self.bus = bus if bus is not None else EventBus()
         self._recent: list[NarrationEvent] = []
@@ -870,6 +871,32 @@ class CaptainOrchestrator:
             narration.after_sentence = previous
         if narration.cursor != cursor:
             raise RuntimeError("narration cursor was not restored")
+
+
+def _configured_memory_path() -> Path | None:
+    """``<VOICE_AI_MEMORY_DIR>/callers.json``, or ``None`` when unset or unusable.
+
+    The directory is created when missing. When it cannot be created or
+    written, one error is logged and the caller falls back to a temporary
+    directory that does not survive a restart.
+    """
+
+    configured = os.environ.get(MEMORY_DIR_ENV, "").strip()
+    if not configured:
+        return None
+    directory = Path(configured)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".probe-"):
+            pass
+    except OSError as exc:
+        logger.error(
+            "%s is not writable (%s); caller memory falls back to a temporary directory",
+            MEMORY_DIR_ENV,
+            type(exc).__name__,
+        )
+        return None
+    return directory / "callers.json"
 
 
 def _resolve_salt(caller_salt: str | None) -> tuple[str, bool]:

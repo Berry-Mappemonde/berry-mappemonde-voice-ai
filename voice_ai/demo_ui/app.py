@@ -7,6 +7,9 @@ language model and the snapshots packaged next to this module.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
+import weakref
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -15,7 +18,7 @@ from voice_ai.app.llm import FakeLLMProvider, LLMProvider
 from voice_ai.demo_ui.router import create_demo_router
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import CaptainOrchestrator
-from voice_ai.resilience import AntiFraudGuard
+from voice_ai.resilience import AntiFraudGuard, JsonMemoryStore
 
 # Not a credential. It only separates demo caller hashes inside this process.
 _DEMO_SALT = "judge-demo-local"
@@ -36,14 +39,18 @@ def isolated_demo_captain(
 
     The language model is the fake provider unless a test passes another one.
     The caller salt is the demo constant, not ``VOICE_AI_CALLER_SALT``.
+    Caller memory lives in a private temporary folder, never in
+    ``VOICE_AI_MEMORY_DIR``; the folder is removed with the captain.
     """
 
     provider = llm if llm is not None else FakeLLMProvider()
     directory = Path(snapshot_dir) if snapshot_dir else packaged_snapshot_dir()
-    return CaptainOrchestrator(
+    memory_dir = tempfile.mkdtemp(prefix="captain-demo-memory-")
+    captain = CaptainOrchestrator(
         snapshot_dir=directory,
         llm=provider,
         caller_salt=_DEMO_SALT,
+        memory=JsonMemoryStore(Path(memory_dir) / "callers.json", ttl_seconds=86_400),
         anti_fraud=AntiFraudGuard(
             salt=_DEMO_SALT,
             max_requests=48,
@@ -51,6 +58,8 @@ def isolated_demo_captain(
         ),
         filler_elapsed_s=0.0,
     )
+    weakref.finalize(captain, shutil.rmtree, memory_dir, True)
+    return captain
 
 
 def create_demo_app(
