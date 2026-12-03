@@ -209,9 +209,9 @@ def test_templates_are_english_and_french_and_have_no_digits():
         assert not any(char.isdigit() for char in template)
 
 
-def test_actions_package_does_not_perform_network_io():
+def test_actions_package_network_is_only_the_twilio_sender():
+    """SMS may post to Twilio with httpx. The rest of the package stays offline."""
     banned = (
-        "import httpx",
         "import requests",
         "import twilio",
         "import socket",
@@ -226,6 +226,10 @@ def test_actions_package_does_not_perform_network_io():
         text = path.read_text(encoding="utf-8")
         for token in banned:
             assert token not in text, f"{token} appears in {path.name}"
+        if path.name != "sms.py":
+            assert "import httpx" not in text, path.name
         hosts.update(re.findall(r"https://([A-Za-z0-9.-]+)", text))
     assert seen
-    assert hosts == {"www.berrymappemonde.org"}
+    sms = (_ACTIONS / "sms.py").read_text(encoding="utf-8")
+    assert "import httpx" in sms
+    assert hosts == {"www.berrymappemonde.org", "api.twilio.com"}

@@ -1,9 +1,14 @@
 """Public SMS links for the Captain.
 
-``MockSmsSender`` records an SMS in memory. It does not call Twilio and it
-does not open a network connection. The only URLs that can be sent are the
-public Berry-Mappemonde pages listed below: information, membership, and the
-expedition project, always on ``https://www.berrymappemonde.org``.
+``MockSmsSender`` records an SMS in memory and does not open a connection.
+``TwilioSmsSender`` posts the same allowlisted page to the Twilio Messages
+API on a background thread, then returns without waiting for that post.
+``sms_sender_from_env`` uses the Twilio sender when its credentials are set,
+and the mock otherwise.
+
+The only URLs that can be sent are the public Berry-Mappemonde pages listed
+below: information, membership, and the expedition project, always on
+``https://www.berrymappemonde.org``.
 
 The membership link is the public association page, where joining is
 explained. A checkout URL is not on the allowlist. Card numbers, keypad
@@ -12,10 +17,18 @@ codes, and other payment credentials are not parameters of this sender.
 
 from __future__ import annotations
 
+import os
+import queue
 import re
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from functools import partial
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
+
+import httpx
 
 from voice_ai.actions.common import require_call_id, require_language
 from voice_ai.actions.redact import get_logger
@@ -53,9 +66,17 @@ SMS_TEMPLATES: dict[str, str] = {
 }
 
 DEFAULT_SMS_PER_CALL = 3
+DEFAULT_SMS_DAILY_CAP = 50
 
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
 _SEGMENT = re.compile(r"\A[a-z0-9-]+\Z")
+# Account SID is interpolated into the Twilio path. Anything else is rejected
+# so the request cannot leave /2010-04-01/Accounts/{AccountSid}/Messages.json.
+_ACCOUNT_SID = re.compile(r"\A[A-Za-z0-9]{2,64}\Z")
+_TWILIO_MESSAGES_URL = (
+    "https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
+)
+_HTTP_TIMEOUT_S = 10.0
 
 
 class SmsLinkError(Exception):
@@ -210,6 +231,123 @@ class SmsLinkSender(Protocol):
         """Record an SMS whose body is the public-page template."""
 
 
+def _require_limit(per_call_limit: int) -> int:
+    if isinstance(per_call_limit, bool) or not isinstance(per_call_limit, int):
+        raise TypeError("per_call_limit must be a positive integer")
+    if per_call_limit < 1:
+        raise ValueError("per_call_limit must be a positive integer")
+    return per_call_limit
+
+
+def _prepare_link(
+    *,
+    call_id: str,
+    to: str,
+    url: str,
+    language: str,
+    counts: dict[str, int],
+    limit: int,
+) -> tuple[SmsDelivery, int]:
+    """Run the shared checks and return the delivery plus the current count.
+
+    A rejected call id, language, destination, URL, or per-call budget leaves
+    ``counts`` unchanged.
+    """
+    checked_call = require_call_id(call_id)
+    lang = require_language(language)
+    destination = _require_destination(to)
+    canonical = canonical_public_url(url)
+    count = counts.get(checked_call, 0)
+    if count >= limit:
+        raise SmsRateLimitError(checked_call, limit)
+    page = page_for_url(canonical)
+    delivery = SmsDelivery(
+        call_id=checked_call,
+        to=destination,
+        url=canonical,
+        language=lang,
+        page=page,
+        body=SMS_TEMPLATES[lang].replace("{url}", canonical),
+    )
+    return delivery, count
+
+
+def _accept_link(
+    *,
+    call_id: str,
+    to: str,
+    url: str,
+    language: str,
+    counts: dict[str, int],
+    limit: int,
+) -> SmsDelivery:
+    """Run the shared checks and reserve one slot in the per-call budget."""
+    delivery, count = _prepare_link(
+        call_id=call_id,
+        to=to,
+        url=url,
+        language=language,
+        counts=counts,
+        limit=limit,
+    )
+    counts[delivery.call_id] = count + 1
+    return delivery
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _utc_day(moment: datetime) -> date:
+    if not isinstance(moment, datetime):
+        raise TypeError("clock must return a datetime")
+    if moment.tzinfo is None or moment.tzinfo.utcoffset(moment) is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).date()
+
+
+def _daily_cap_from_env() -> int:
+    """Return ``TWILIO_SMS_DAILY_CAP``, or 50 when it is unset or unusable."""
+    raw = os.environ.get("TWILIO_SMS_DAILY_CAP", "").strip()
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return DEFAULT_SMS_DAILY_CAP
+    value = int(raw)
+    if value < 1:
+        return DEFAULT_SMS_DAILY_CAP
+    return value
+
+
+def _messages_url(account_sid: str) -> str:
+    if _ACCOUNT_SID.fullmatch(account_sid) is None:
+        raise ValueError("account_sid is not a Twilio account SID")
+    return _TWILIO_MESSAGES_URL.format(account_sid=account_sid)
+
+
+def _setting(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def _twilio_error_code(response: httpx.Response) -> str:
+    """Return Twilio's numeric ``code``, never the error message.
+
+    The message often repeats the destination number. It is not logged.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        return "unavailable"
+    if not isinstance(payload, dict):
+        return "unavailable"
+    code = payload.get("code")
+    if isinstance(code, bool) or not isinstance(code, int | str):
+        return "unavailable"
+    if isinstance(code, int):
+        return str(code)
+    if code.isascii() and code.isdigit() and 1 <= len(code) <= 8:
+        return code
+    return "unavailable"
+
+
 class MockSmsSender:
     """In-memory ``SmsLinkSender`` with a per-call budget.
 
@@ -219,11 +357,7 @@ class MockSmsSender:
     """
 
     def __init__(self, *, per_call_limit: int = DEFAULT_SMS_PER_CALL) -> None:
-        if isinstance(per_call_limit, bool) or not isinstance(per_call_limit, int):
-            raise TypeError("per_call_limit must be a positive integer")
-        if per_call_limit < 1:
-            raise ValueError("per_call_limit must be a positive integer")
-        self.per_call_limit = per_call_limit
+        self.per_call_limit = _require_limit(per_call_limit)
         self.sent: list[SmsDelivery] = []
         self._counts: dict[str, int] = {}
 
@@ -236,23 +370,14 @@ class MockSmsSender:
         language: str,
     ) -> SmsDelivery:
         """Record one allowlisted link, or reject the URL, the number, or the budget."""
-        checked_call = require_call_id(call_id)
-        lang = require_language(language)
-        destination = _require_destination(to)
-        canonical = canonical_public_url(url)
-        count = self._counts.get(checked_call, 0)
-        if count >= self.per_call_limit:
-            raise SmsRateLimitError(checked_call, self.per_call_limit)
-        page = page_for_url(canonical)
-        delivery = SmsDelivery(
-            call_id=checked_call,
-            to=destination,
-            url=canonical,
-            language=lang,
-            page=page,
-            body=SMS_TEMPLATES[lang].replace("{url}", canonical),
+        delivery = _accept_link(
+            call_id=call_id,
+            to=to,
+            url=url,
+            language=language,
+            counts=self._counts,
+            limit=self.per_call_limit,
         )
-        self._counts[checked_call] = count + 1
         self.sent.append(delivery)
         logger.info(
             "sms_link_recorded call_id=%s language=%s page=%s",
@@ -261,3 +386,212 @@ class MockSmsSender:
             delivery.page,
         )
         return delivery
+
+
+class TwilioSmsSender:
+    """``SmsLinkSender`` that posts to Twilio off the call thread.
+
+    ``send_link`` uses the same allowlist, E.164, and per-call checks as
+    ``MockSmsSender`` and returns the delivery before the HTTP call. The POST
+    runs on a daemon thread with a 10-second timeout. A failed post is logged
+    with the Twilio error code and is not raised. Logs omit the destination
+    number, the auth secret, and the message body.
+
+    A daily cap (``TWILIO_SMS_DAILY_CAP``, default 50) counts every call this
+    sender accepts. It resets at UTC midnight. Past the cap, ``send_link``
+    raises ``SmsRateLimitError`` and queues nothing.
+    """
+
+    def __init__(
+        self,
+        *,
+        account_sid: str,
+        from_number: str,
+        username: str,
+        password: str,
+        per_call_limit: int = DEFAULT_SMS_PER_CALL,
+        daily_cap: int | None = None,
+        now: Callable[[], datetime] | None = None,
+        client: httpx.Client | None = None,
+    ) -> None:
+        if not isinstance(from_number, str) or not from_number:
+            raise ValueError("from_number is empty")
+        if not isinstance(username, str) or not username:
+            raise ValueError("username is empty")
+        if not isinstance(password, str) or not password:
+            raise ValueError("password is empty")
+        self.per_call_limit = _require_limit(per_call_limit)
+        self.daily_cap = (
+            _require_limit(daily_cap) if daily_cap is not None else _daily_cap_from_env()
+        )
+        self._now = _utc_now if now is None else now
+        self._daily_day: date | None = None
+        self._daily_count = 0
+        self._daily_warned = False
+        self._url = _messages_url(account_sid)
+        self._from_number = from_number
+        self._username = username
+        self._password = password
+        self._client = client
+        self._owns_client = client is None
+        self._counts: dict[str, int] = {}
+        self._lock = threading.Lock()
+        self._queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
+        self._thread: threading.Thread | None = None
+
+    def send_link(
+        self,
+        *,
+        call_id: str,
+        to: str,
+        url: str,
+        language: str,
+    ) -> SmsDelivery:
+        """Accept one allowlisted link and queue the Twilio post."""
+        with self._lock:
+            delivery, count = _prepare_link(
+                call_id=call_id,
+                to=to,
+                url=url,
+                language=language,
+                counts=self._counts,
+                limit=self.per_call_limit,
+            )
+            if not self._take_daily_locked():
+                if not self._daily_warned:
+                    self._daily_warned = True
+                    logger.warning("sms_daily_cap limit=%s", self.daily_cap)
+                raise SmsRateLimitError(delivery.call_id, self.daily_cap)
+            self._counts[delivery.call_id] = count + 1
+            self._start_worker_locked()
+        self._queue.put(partial(self._post, delivery))
+        logger.info(
+            "sms_link_accepted call_id=%s language=%s page=%s",
+            delivery.call_id,
+            delivery.language,
+            delivery.page,
+        )
+        return delivery
+
+    def flush(self, timeout: float = 5.0) -> None:
+        """Wait until queued posts have finished. The call path does not call this."""
+        if self._thread is None:
+            return
+        finished = threading.Event()
+        self._queue.put(finished.set)
+        if not finished.wait(timeout):
+            raise TimeoutError("timed out waiting for the SMS send")
+
+    def close(self) -> None:
+        """Stop the worker after the queued posts and close an owned HTTP client."""
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            self._queue.put(None)
+            thread.join(timeout=5)
+        if self._owns_client and self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def _take_daily_locked(self) -> bool:
+        today = _utc_day(self._now())
+        if self._daily_day != today:
+            self._daily_day = today
+            self._daily_count = 0
+            self._daily_warned = False
+        if self._daily_count >= self.daily_cap:
+            return False
+        self._daily_count += 1
+        return True
+
+    def _start_worker_locked(self) -> None:
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            return
+        thread = threading.Thread(target=self._loop, name="sms-twilio", daemon=True)
+        thread.start()
+        self._thread = thread
+
+    def _loop(self) -> None:
+        while True:
+            job = self._queue.get()
+            if job is None:
+                return
+            try:
+                job()
+            except Exception:  # noqa: BLE001 - the traceback can contain the number and the body
+                logger.warning("sms_send_failed twilio_code=internal")
+
+    def _http(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(
+                timeout=_HTTP_TIMEOUT_S,
+                follow_redirects=False,
+                trust_env=False,
+            )
+            self._owns_client = True
+        return self._client
+
+    def _post(self, delivery: SmsDelivery) -> None:
+        try:
+            response = self._http().post(
+                self._url,
+                data={
+                    "To": delivery.to,
+                    "From": self._from_number,
+                    "Body": delivery.body,
+                },
+                auth=(self._username, self._password),
+                timeout=_HTTP_TIMEOUT_S,
+            )
+            status = response.status_code
+            if 200 <= status < 300:
+                logger.info(
+                    "sms_send_completed call_id=%s http_status=%s",
+                    delivery.call_id,
+                    status,
+                )
+                return
+            code = _twilio_error_code(response)
+        except Exception:  # noqa: BLE001 - the error text can contain the number and the body
+            logger.warning(
+                "sms_send_failed call_id=%s http_status=none twilio_code=transport",
+                delivery.call_id,
+            )
+            return
+        logger.warning(
+            "sms_send_failed call_id=%s http_status=%s twilio_code=%s",
+            delivery.call_id,
+            status,
+            code,
+        )
+
+
+def sms_sender_from_env() -> SmsLinkSender:
+    """Return a Twilio sender when the required settings are set, else the mock.
+
+    ``TWILIO_API_KEY_SID`` and ``TWILIO_API_KEY_SECRET`` authenticate the
+    request when both are set. Otherwise ``TWILIO_ACCOUNT_SID`` and
+    ``TWILIO_AUTH_TOKEN`` do. Both paths also need ``TWILIO_PHONE_NUMBER``
+    and a usable ``TWILIO_ACCOUNT_SID`` for the Messages URL.
+    """
+    account_sid = _setting("TWILIO_ACCOUNT_SID")
+    from_number = _setting("TWILIO_PHONE_NUMBER")
+    api_key_sid = _setting("TWILIO_API_KEY_SID")
+    api_key_secret = _setting("TWILIO_API_KEY_SECRET")
+    auth_token = _setting("TWILIO_AUTH_TOKEN")
+    if api_key_sid and api_key_secret:
+        username, password = api_key_sid, api_key_secret
+    elif auth_token:
+        username, password = account_sid, auth_token
+    else:
+        return MockSmsSender()
+    if not account_sid or not from_number or not username or not password:
+        return MockSmsSender()
+    if _ACCOUNT_SID.fullmatch(account_sid) is None:
+        return MockSmsSender()
+    return TwilioSmsSender(
+        account_sid=account_sid,
+        from_number=from_number,
+        username=username,
+        password=password,
+    )
