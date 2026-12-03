@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from voice_ai.narration.anchors import resolve_t_for_char_idx, sentence_starts, sentences
+
 EVENT_TYPES: tuple[str, ...] = (
     "chapter_started",
     "chapter_paused",
@@ -24,6 +26,7 @@ EVENT_TYPES: tuple[str, ...] = (
 )
 _EVENT_TYPE_SET = frozenset(EVENT_TYPES)
 _WAYPOINT_KEYS = ("fromName", "toName", "anchors")
+_SYNC_KEYS = ("tA", "tB", "sentenceCharIdx")
 _LATITUDE_KEYS = ("latitude", "lat")
 _LONGITUDE_KEYS = ("longitude", "lon", "lng")
 
@@ -34,7 +37,9 @@ def location_fields(
     """Pull optional map fields out of one chapter's stored metadata.
 
     Place names and anchors become ``waypoint``. Latitude and longitude become
-    ``coordinates``. Missing fields stay absent rather than null.
+    ``coordinates``. ``tA``, ``tB``, and ``sentenceCharIdx`` travel with the
+    waypoint so a sentence can resolve ``charIdx`` to ``t``. Missing fields stay
+    absent rather than null.
     """
     if not isinstance(metadata, Mapping):
         raise TypeError("metadata must be a mapping")
@@ -44,7 +49,7 @@ def location_fields(
         waypoint.update(deepcopy(explicit))
     elif isinstance(explicit, str) and explicit.strip():
         waypoint["name"] = explicit
-    for key in _WAYPOINT_KEYS:
+    for key in _WAYPOINT_KEYS + _SYNC_KEYS:
         if key in metadata and key not in waypoint:
             waypoint[key] = deepcopy(metadata[key])
     coordinates = _coordinates(metadata)
@@ -115,6 +120,8 @@ class NarrationEvent:
     lang: str
     waypoint: Mapping[str, Any] | None = None
     coordinates: Mapping[str, Any] | None = None
+    char_idx: int | None = None
+    t: str | None = None
 
     def __post_init__(self) -> None:
         if self.type not in _EVENT_TYPE_SET:
@@ -133,6 +140,12 @@ class NarrationEvent:
             "coordinates",
             _freeze_mapping(self.coordinates, "coordinates"),
         )
+        char_idx, instant = self.char_idx, self.t
+        if char_idx is None and instant is None:
+            char_idx, instant = derive_char_sync(self.waypoint, self.sentence_index)
+        _validate_sync(char_idx, instant)
+        object.__setattr__(self, "char_idx", char_idx)
+        object.__setattr__(self, "t", instant)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON object for a WebSocket text frame or an SSE ``data`` line."""
@@ -142,6 +155,10 @@ class NarrationEvent:
             "sentence_index": self.sentence_index,
             "lang": self.lang,
         }
+        if self.char_idx is not None:
+            payload["charIdx"] = self.char_idx
+        if self.t is not None:
+            payload["t"] = self.t
         if self.waypoint is not None:
             payload["waypoint"] = _plain(self.waypoint)
         if self.coordinates is not None:
@@ -165,7 +182,86 @@ def event_from_payload(payload: Mapping[str, Any]) -> NarrationEvent:
         lang=payload["lang"],
         waypoint=payload.get("waypoint"),
         coordinates=payload.get("coordinates"),
+        char_idx=payload.get("charIdx"),
+        t=payload["t"] if isinstance(payload.get("t"), str) else None,
     )
+
+
+def derive_char_sync(
+    waypoint: Mapping[str, Any] | None,
+    sentence_index: int,
+) -> tuple[int | None, str | None]:
+    """Resolve one sentence to ``(charIdx, t)`` from waypoint anchors.
+
+    Chapters without ``sentenceCharIdx`` stay unset, so older snapshots keep
+    the event shape they already published.
+    """
+
+    if not isinstance(waypoint, Mapping) or isinstance(sentence_index, bool):
+        return None, None
+    if not isinstance(sentence_index, int) or sentence_index < 0:
+        return None, None
+    starts = waypoint.get("sentenceCharIdx")
+    if not isinstance(starts, list | tuple) or sentence_index >= len(starts):
+        return None, None
+    raw = starts[sentence_index]
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None, None
+    anchors = waypoint.get("anchors")
+    if not isinstance(anchors, list | tuple):
+        return raw, None
+    instant = resolve_t_for_char_idx(
+        anchors,
+        raw,
+        t_a=waypoint.get("tA"),
+        t_b=waypoint.get("tB"),
+    )
+    return raw, instant
+
+
+def sync_event(event: NarrationEvent, chapter: Mapping[str, Any] | None) -> NarrationEvent:
+    """Stamp ``charIdx`` and ``t`` from one prepared chapter. No chapter leaves the event as it is."""
+
+    if not isinstance(event, NarrationEvent):
+        raise TypeError("event must be a NarrationEvent")
+    if not isinstance(chapter, Mapping):
+        return event
+    text = chapter.get("text") or ""
+    if not isinstance(text, str):
+        text = ""
+    starts = sentence_starts(text, sentences(text))
+    if event.sentence_index >= len(starts):
+        return event
+    char_idx = starts[event.sentence_index]
+    anchors = chapter.get("anchors") if isinstance(chapter.get("anchors"), list | tuple) else []
+    instant = resolve_t_for_char_idx(
+        anchors,
+        char_idx,
+        t_a=chapter.get("tA"),
+        t_b=chapter.get("tB"),
+    )
+    if event.char_idx == char_idx and event.t == instant:
+        return event
+    return NarrationEvent(
+        type=event.type,
+        chapter_id=event.chapter_id,
+        sentence_index=event.sentence_index,
+        lang=event.lang,
+        waypoint=None if event.waypoint is None else _plain(event.waypoint),
+        coordinates=None if event.coordinates is None else _plain(event.coordinates),
+        char_idx=char_idx,
+        t=instant,
+    )
+
+
+def _validate_sync(char_idx: int | None, instant: str | None) -> None:
+    if char_idx is not None:
+        if isinstance(char_idx, bool) or not isinstance(char_idx, int):
+            raise TypeError("char_idx must be an int")
+        if char_idx < 0:
+            raise ValueError("char_idx must be >= 0")
+    if instant is not None and (not isinstance(instant, str) or not instant):
+        raise ValueError("t must be a non-empty string")
 
 
 def _dumps(event: NarrationEvent) -> str:

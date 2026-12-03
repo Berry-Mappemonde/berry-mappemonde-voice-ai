@@ -8,15 +8,21 @@ A WebSocket frame is one JSON object. An SSE frame is::
 Sinks are in-process callables. This module does not bind a port, open a
 socket, or speak HTTP. A browser adapter can pass the encoded strings to its
 own transport.
+
+``bind_chapters`` prepares the full narration or a condensed 2, 3, 5, or 10
+minute window. Outbound frames then carry the ``charIdx`` and ``t`` of that
+script, so the map stays on the same forward clock after the text is shortened.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from typing import Any
 
+from voice_ai.narration.anchors import condense_chapters
 from voice_ai.narration.bus import EventBus
-from voice_ai.narration.events import NarrationEvent, encode_sse, encode_websocket
+from voice_ai.narration.events import NarrationEvent, encode_sse, encode_websocket, sync_event
 
 Send = Callable[[str], Awaitable[None] | None]
 
@@ -30,15 +36,40 @@ async def _maybe_await(result: Awaitable[None] | None) -> None:
 class MapSyncProtocol:
     """Fan one bus out to WebSocket and SSE sinks as JSON text."""
 
-    def __init__(self, bus: EventBus) -> None:
+    def __init__(self, bus: EventBus, *, window: str | int | None = None) -> None:
         if not isinstance(bus, EventBus):
             raise TypeError("bus must be an EventBus")
         self._bus = bus
+        self._window = window
+        self._chapters: dict[str, dict[str, Any]] = {}
         self._websockets: list[Send] = []
         self._sse: list[Send] = []
         self._ready = asyncio.Event()
         self._queue: asyncio.Queue[NarrationEvent | None] | None = None
         self._stopped = False
+
+    def bind_chapters(
+        self,
+        chapters: Sequence[Mapping[str, Any]],
+        *,
+        window: str | int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Remember a full or condensed script and return the prepared chapters.
+
+        ``window`` selects 2, 3, 5, or 10 minutes, or the full narration.
+        Omitted, the window passed to the constructor is used. The caller's
+        chapter list is left unchanged.
+        """
+
+        selected = self._window if window is None else window
+        prepared = condense_chapters(chapters, selected)
+        stored: dict[str, dict[str, Any]] = {}
+        for chapter in prepared:
+            chapter_id = chapter.get("id")
+            if isinstance(chapter_id, str) and chapter_id:
+                stored[chapter_id] = chapter
+        self._chapters = stored
+        return prepared
 
     def add_websocket(self, send: Send) -> None:
         """Register a sink that receives one JSON text frame per event."""
@@ -83,8 +114,9 @@ class MapSyncProtocol:
             self._ready.clear()
 
     async def _dispatch(self, event: NarrationEvent) -> None:
-        websocket_frame = encode_websocket(event)
-        sse_frame = encode_sse(event)
+        synced = sync_event(event, self._chapters.get(event.chapter_id))
+        websocket_frame = encode_websocket(synced)
+        sse_frame = encode_sse(synced)
         for send in tuple(self._websockets):
             await _maybe_await(send(websocket_frame))
         for send in tuple(self._sse):

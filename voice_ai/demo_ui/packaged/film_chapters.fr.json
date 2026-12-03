@@ -1,27 +1,292 @@
 {
   "source": "embedded:voice_ai.demo_ui.snapshots",
-  "fetched_at": "2026-12-02T06:00:00Z",
-  "cycle": "2026-12-02T06:00:00Z",
+  "fetched_at": "2026-12-03T06:00:00Z",
+  "cycle": "2026-12-03T06:00:00Z",
   "stale": false,
   "payload": {
     "lang": "fr",
     "style": "spoken",
+    "departure_date": "2027-05-15",
+    "route_nm": 38747,
+    "official_legs": 10,
+    "crew_count": 6,
+    "simulation_year": 2026,
+    "simulation_label": "simulation virtuelle de 2026",
+    "simulated_approach_nm": 39384,
+    "simulated_approach_is_official_route": false,
     "chapters": [
       {
         "id": "leg-0",
+        "tA": "2027-05-15T08:00:00Z",
+        "tB": "2027-06-01T22:13:28Z",
         "fromName": "La Rochelle",
-        "toName": "Ajaccio",
+        "toName": "Ajaccio (Corse)",
         "latitude": 46.159,
         "longitude": -1.152,
-        "text": "Le film montre le 15 mai 2026. Aujourd'hui, le bateau est à La Rochelle. L'étape fait 1819 milles."
+        "sentenceCharIdx": [
+          0,
+          67,
+          166,
+          265
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-05-15T08:00:00Z",
+            "place": "La Rochelle",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 265,
+            "t": "2027-06-01T22:13:28Z",
+            "place": "Ajaccio (Corse)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'expédition officielle part le 15 mai 2027, à la date 2027-05-15. La route officielle fait 38 747 milles nautiques sur 10 étapes officielles, avec un équipage de 6. La simulation virtuelle de 2026 totalise 39 384 milles nautiques et n'est pas la route officielle. Cette étape officielle quitte La Rochelle pour Ajaccio (Corse)."
       },
       {
         "id": "leg-1",
-        "fromName": "Ajaccio",
-        "toName": "Fort-de-France",
+        "tA": "2027-06-01T22:13:28Z",
+        "tB": "2027-07-14T17:57:14Z",
+        "fromName": "Ajaccio (Corse)",
+        "toName": "Fort-de-France (Martinique)",
         "latitude": 41.919,
         "longitude": 8.739,
-        "text": "Le chapitre suivant quitte Ajaccio pour Fort-de-France."
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-06-01T22:13:28Z",
+            "place": "Ajaccio (Corse)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 84,
+            "t": "2027-07-14T17:57:14Z",
+            "place": "Fort-de-France (Martinique)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Ajaccio (Corse) pour Fort-de-France (Martinique)."
+      },
+      {
+        "id": "leg-2",
+        "tA": "2027-07-14T17:57:14Z",
+        "tB": "2027-07-18T19:40:22Z",
+        "fromName": "Fort-de-France (Martinique)",
+        "toName": "Pointe-à-Pitre (Guadeloupe)",
+        "latitude": 14.604,
+        "longitude": -61.074,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-07-14T17:57:14Z",
+            "place": "Fort-de-France (Martinique)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 96,
+            "t": "2027-07-18T19:40:22Z",
+            "place": "Pointe-à-Pitre (Guadeloupe)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Fort-de-France (Martinique) pour Pointe-à-Pitre (Guadeloupe)."
+      },
+      {
+        "id": "leg-3",
+        "tA": "2027-07-18T19:40:22Z",
+        "tB": "2027-07-27T08:58:13Z",
+        "fromName": "Pointe-à-Pitre (Guadeloupe)",
+        "toName": "Marigot (Saint-Martin)",
+        "latitude": 16.241,
+        "longitude": -61.533,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-07-18T19:40:22Z",
+            "place": "Pointe-à-Pitre (Guadeloupe)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 91,
+            "t": "2027-07-27T08:58:13Z",
+            "place": "Marigot (Saint-Martin)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Pointe-à-Pitre (Guadeloupe) pour Marigot (Saint-Martin)."
+      },
+      {
+        "id": "leg-4",
+        "tA": "2027-07-27T08:58:13Z",
+        "tB": "2027-08-15T20:20:47Z",
+        "fromName": "Marigot (Saint-Martin)",
+        "toName": "Cayenne (Guyane)",
+        "latitude": 18.07,
+        "longitude": -63.085,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-07-27T08:58:13Z",
+            "place": "Marigot (Saint-Martin)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 80,
+            "t": "2027-08-15T20:20:47Z",
+            "place": "Cayenne (Guyane)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Marigot (Saint-Martin) pour Cayenne (Guyane)."
+      },
+      {
+        "id": "leg-5",
+        "tA": "2027-08-15T20:20:47Z",
+        "tB": "2027-08-28T20:31:05Z",
+        "fromName": "Cayenne (Guyane)",
+        "toName": "Halifax (Nouvelle-Écosse)",
+        "latitude": 4.922,
+        "longitude": -52.313,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-08-15T20:20:47Z",
+            "place": "Cayenne (Guyane)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 83,
+            "t": "2027-08-28T20:31:05Z",
+            "place": "Halifax (Nouvelle-Écosse)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Cayenne (Guyane) pour Halifax (Nouvelle-Écosse)."
+      },
+      {
+        "id": "leg-6",
+        "tA": "2027-08-29T04:31:05Z",
+        "tB": "2027-10-14T03:34:42Z",
+        "fromName": "Cayenne (Guyane)",
+        "toName": "Papeete (Polynésie française)",
+        "latitude": 4.922,
+        "longitude": -52.313,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-08-29T04:31:05Z",
+            "place": "Cayenne (Guyane)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 87,
+            "t": "2027-10-14T03:34:42Z",
+            "place": "Papeete (Polynésie française)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Cayenne (Guyane) pour Papeete (Polynésie française)."
+      },
+      {
+        "id": "leg-7",
+        "tA": "2027-10-14T03:34:42Z",
+        "tB": "2027-11-07T15:57:44Z",
+        "fromName": "Papeete (Polynésie française)",
+        "toName": "Nouméa (Nouvelle-Calédonie)",
+        "latitude": -17.552,
+        "longitude": -149.558,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-10-14T03:34:42Z",
+            "place": "Papeete (Polynésie française)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 98,
+            "t": "2027-11-07T15:57:44Z",
+            "place": "Nouméa (Nouvelle-Calédonie)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Papeete (Polynésie française) pour Nouméa (Nouvelle-Calédonie)."
+      },
+      {
+        "id": "leg-8",
+        "tA": "2027-11-07T15:57:44Z",
+        "tB": "2028-02-21T14:02:26Z",
+        "fromName": "Nouméa (Nouvelle-Calédonie)",
+        "toName": "Europa",
+        "latitude": -22.276,
+        "longitude": 166.458,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-11-07T15:57:44Z",
+            "place": "Nouméa (Nouvelle-Calédonie)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 75,
+            "t": "2028-02-21T14:02:26Z",
+            "place": "Europa",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'étape officielle suivante quitte Nouméa (Nouvelle-Calédonie) pour Europa."
+      },
+      {
+        "id": "leg-9",
+        "tA": "2028-02-21T14:02:26Z",
+        "tB": "2028-05-31T22:50:43Z",
+        "fromName": "Europa",
+        "toName": "La Rochelle",
+        "latitude": -22.367,
+        "longitude": 40.367,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2028-02-21T14:02:26Z",
+            "place": "Europa",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 68,
+            "t": "2028-05-31T22:50:43Z",
+            "place": "La Rochelle",
+            "kind": "arrive"
+          }
+        ],
+        "text": "La dernière étape officielle quitte Europa et revient à La Rochelle."
       }
     ]
   }
