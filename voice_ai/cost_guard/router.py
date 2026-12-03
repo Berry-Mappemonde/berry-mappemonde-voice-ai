@@ -41,13 +41,15 @@ _MAX_FIELD_CHARS = 256
 _NO_STORE = {"Cache-Control": "no-store"}
 
 
-def build_router(store: KillSwitchStore) -> APIRouter:
-    """Return the usage-trigger and cost-guard health routes."""
+def build_router(store: KillSwitchStore | None) -> APIRouter:
+    """Return the usage-trigger and health routes, with 503 if the cap is unset."""
     router = APIRouter()
 
     @router.post(USAGE_TRIGGER_PATH)
     async def usage_trigger(request: Request) -> Response:
         params = await _authorized_form(request)
+        if store is None:
+            raise HTTPException(status_code=503, detail="Unavailable")
         try:
             state = apply_usage_trigger(store, params)
         except UsagePayloadError:
@@ -67,6 +69,8 @@ def build_router(store: KillSwitchStore) -> APIRouter:
 
     @router.get(HEALTH_PATH)
     def health_cost_guard() -> JSONResponse:
+        if store is None:
+            raise HTTPException(status_code=503, detail="Unavailable")
         try:
             payload = store.status().as_dict()
         except CostGuardStateError:

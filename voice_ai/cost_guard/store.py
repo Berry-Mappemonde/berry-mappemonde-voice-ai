@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -92,8 +93,6 @@ class KillSwitchStore:
         self._clock = clock or _utc_now
         self._lock = threading.Lock()
         self._memory: KillSwitchState | None = self._fresh() if self._path is None else None
-        if self._path is not None and self._path.exists() and not self._path.is_file():
-            raise CostGuardConfigError("state path is not a file")
 
     @classmethod
     def from_env(cls) -> KillSwitchStore:
@@ -165,10 +164,12 @@ class KillSwitchStore:
             if self._memory is None:
                 raise CostGuardStateError("state file cannot be read")
             return self._memory
-        if not self._path.exists():
-            return self._fresh()
         try:
-            if self._path.stat().st_size > _MAX_STATE_BYTES:
+            try:
+                info = self._path.stat()
+            except FileNotFoundError:
+                return self._fresh()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_STATE_BYTES:
                 raise CostGuardStateError("state file cannot be read")
             text = self._path.read_text(encoding="utf-8")
             data = json.loads(text)
@@ -222,7 +223,26 @@ def _state_path(path: str | Path | None) -> Path | None:
     text = str(path).strip()
     if not text:
         return None
-    return Path(text)
+    state_path = Path(text)
+    try:
+        try:
+            mode = state_path.stat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(mode):
+                raise CostGuardConfigError("state path is not a regular file")
+        for parent in state_path.absolute().parents:
+            try:
+                mode = parent.stat().st_mode
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(mode) and os.access(parent, os.W_OK | os.X_OK):
+                return state_path
+            break
+    except (OSError, ValueError) as exc:
+        raise CostGuardConfigError("state path is unusable") from exc
+    raise CostGuardConfigError("state path needs a writable directory")
 
 
 def _utc_now() -> datetime:

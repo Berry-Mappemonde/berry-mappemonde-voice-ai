@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -329,10 +329,17 @@ async def handle_captain_relay(
     *,
     orchestrator: CaptainOrchestrator,
     tokens: CallTokenStore,
+    max_call_seconds: float,
+    call_block_reason: Callable[[], str | None],
 ) -> None:
-    """Accept ``/ws`` only for a token ``/twiml`` just issued, on a fresh call."""
+    """Run a fresh, time-limited call for an authorised relay socket."""
 
     if not tokens.consume(websocket.query_params.get("token")):
+        await websocket.close(code=_UNAUTHORIZED_CLOSE)
+        return
+    reason = call_block_reason()
+    if reason is not None:
+        logger.warning("inbound relay refused: %s", reason)
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
     call = orchestrator.fork_call()
@@ -343,9 +350,27 @@ async def handle_captain_relay(
     await websocket.accept()
     session = CaptainRelaySession(call)
     try:
-        while True:
-            raw = await websocket.receive_text()
-            await session.on_message(websocket, raw)
+        deadline = asyncio.timeout(max_call_seconds)
+        try:
+            async with deadline:
+                # Stream cleanup can consume the timeout's cancellation.
+                while not deadline.expired():
+                    raw = await websocket.receive_text()
+                    await session.on_message(websocket, raw)
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+        if deadline.expired():
+            logger.info("conversation relay reached its call time limit")
+            await session._cancel_stream()
+            goodbye = (
+                "Nous avons atteint la durée maximale de l'appel. Au revoir."
+                if session.language == "fr-FR"
+                else "We've reached the call time limit. Goodbye."
+            )
+            await websocket.send_json({"type": "text", "token": goodbye, "last": True})
+            await websocket.send_json({"type": "end"})
+            await websocket.close()
     except WebSocketDisconnect:
         logger.info("conversation relay socket closed")
     finally:
