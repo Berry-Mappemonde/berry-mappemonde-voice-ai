@@ -37,7 +37,7 @@ services:
       - key: TWILIO_API_KEY_SECRET
         sync: false
       - key: ELEVENLABS_VOICE_ID
-        sync: false
+        value: JBFqnCBsd6RMkjVDRZzb
       - key: TTS_PROVIDER
         value: ElevenLabs
       - key: STT_PROVIDER
@@ -47,11 +47,11 @@ services:
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: PUBLIC_BASE_URL
-        sync: false
+        value: https://berry-mappemonde-voice-9xwe.onrender.com
       - key: VOICE_AI_CALLER_SALT
-        sync: false
+        generateValue: true
       - key: VOICE_AI_COST_CAP_USD
-        sync: false
+        value: "20"
       - key: VOICE_AI_ENABLE_DEMO_UI
         value: "false"
       - key: TWILIO_VALIDATE_SIGNATURES
@@ -65,8 +65,8 @@ services:
       - key: VOICE_AI_COST_GUARD_STATE_PATH
         value: /var/data/cost_guard_state.json
       - key: BOAT_LATITUDE
-        sync: false
+        value: "43.5528"
       - key: BOAT_LONGITUDE
-        sync: false
+        value: "7.0174"
       - key: KILL_SWITCH
         value: "false"

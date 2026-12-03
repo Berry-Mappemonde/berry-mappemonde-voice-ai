@@ -56,6 +56,9 @@ ENV_DEFAULTS = {
     "KILL_SWITCH": "false",
 }
 
+RENDER_PUBLIC_BASE_URL = "https://berry-mappemonde-voice-9xwe.onrender.com"
+RENDER_ELEVENLABS_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
+
 WEB_SYNC_FALSE = (
     "TWILIO_ACCOUNT_SID",
     "TWILIO_AUTH_TOKEN",
@@ -63,25 +66,26 @@ WEB_SYNC_FALSE = (
     "TWILIO_TWIML_APP_SID",
     "TWILIO_API_KEY_SID",
     "TWILIO_API_KEY_SECRET",
-    "ELEVENLABS_VOICE_ID",
     "GEMINI_API_KEY",
-    "PUBLIC_BASE_URL",
-    "VOICE_AI_CALLER_SALT",
-    "VOICE_AI_COST_CAP_USD",
-    "BOAT_LATITUDE",
-    "BOAT_LONGITUDE",
 )
+
+WEB_GENERATE_VALUE = ("VOICE_AI_CALLER_SALT",)
 
 WEB_LITERALS = {
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
     "GEMINI_MODEL": "gemini-2.5-flash",
+    "ELEVENLABS_VOICE_ID": RENDER_ELEVENLABS_VOICE_ID,
+    "PUBLIC_BASE_URL": RENDER_PUBLIC_BASE_URL,
+    "VOICE_AI_COST_CAP_USD": "20",
     "VOICE_AI_ENABLE_DEMO_UI": "false",
     "TWILIO_VALIDATE_SIGNATURES": "true",
     "TWILIO_SMS_DAILY_CAP": "50",
     "MAX_CALL_SECONDS": "300",
     "SNAPSHOT_DIR": SNAPSHOT_DIR,
     "VOICE_AI_COST_GUARD_STATE_PATH": COST_GUARD_STATE,
+    "BOAT_LATITUDE": "43.5528",
+    "BOAT_LONGITUDE": "7.0174",
     "KILL_SWITCH": "false",
 }
 
@@ -191,14 +195,18 @@ def test_render_blueprint_defines_web_with_persistent_disk():
     assert web["disk"] == WEB_DISK
 
     web_env = _env_map(web["envVars"])
-    assert set(web_env) == set(WEB_SYNC_FALSE) | set(WEB_LITERALS)
+    assert set(web_env) == set(WEB_SYNC_FALSE) | set(WEB_LITERALS) | set(WEB_GENERATE_VALUE)
     for key in WEB_SYNC_FALSE:
         assert web_env[key] == {"key": key, "sync": False}
         assert "value" not in web_env[key]
+    for key in WEB_GENERATE_VALUE:
+        assert web_env[key] == {"key": key, "generateValue": True}
     for key, value in WEB_LITERALS.items():
         assert web_env[key] == {"key": key, "value": value}
     for entry in web_env.values():
-        assert "generateValue" not in entry
+        if entry.get("generateValue"):
+            assert entry == {"key": entry["key"], "generateValue": True}
+            continue
         if "value" in entry:
             assert entry["value"] in LITERAL_VALUES
             assert "sync" not in entry
