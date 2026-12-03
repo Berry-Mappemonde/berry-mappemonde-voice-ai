@@ -24,7 +24,11 @@ from voice_ai.app.signatures import (
     signature_is_valid,
     signed_url_for_request,
 )
-from voice_ai.app.twiml import build_conversation_relay_twiml, conversation_relay_websocket_url
+from voice_ai.app.twiml import (
+    build_conversation_relay_twiml,
+    conversation_relay_websocket_url,
+    lang_from_request,
+)
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -40,13 +44,18 @@ def create_app(
     application.state.llm = llm if llm is not None else GeminiLLMProvider()
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
 
-    @application.post("/twiml")
+    @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
         token = application.state.tokens.issue()
         websocket_url = conversation_relay_websocket_url(request, token)
         voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip() or None
-        xml = build_conversation_relay_twiml(websocket_url=websocket_url, voice_id=voice_id)
+        lang = await lang_from_request(request)
+        xml = build_conversation_relay_twiml(
+            websocket_url=websocket_url,
+            voice_id=voice_id,
+            lang=lang,
+        )
         return Response(content=xml, media_type="text/xml")
 
     @application.websocket("/ws")
