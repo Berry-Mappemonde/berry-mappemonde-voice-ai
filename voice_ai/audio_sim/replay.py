@@ -56,6 +56,7 @@ from voice_ai.audio_sim.scenario import (
     speech_by_id,
 )
 from voice_ai.harness.snapshots import default_snapshot_dir
+from voice_ai.narration.pacing import place_names, resume_announcement
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.app import create_captain_app
 from voice_ai.orchestrator.captain import MONEY_HISTORY_PLACEHOLDER, CaptainOrchestrator
@@ -80,6 +81,10 @@ _SNAPSHOT_FILES = (
 _HIDDEN = {"from", "to", "From", "To", "caller", "ticket"}
 _COMPLETED = (WEATHER, NEXT_STOP, FACTS, DOLPHIN, LANGUAGE, PAYMENT, SMS, THANKS)
 _STALL_S = 5.0
+# A withheld film sentence may only be spoken again after the film resumes.
+_RESUME_CUES = ("Resuming from", "Reprise depuis")
+# The driver holds the second film token, so the film resumes at this line.
+_FILM_WITHHELD = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +223,36 @@ def _film_lines(directory: Path, language: str) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def _glossary(snapshot: Path, film_en: tuple[str, ...], film_fr: tuple[str, ...]) -> dict[str, tuple[str, str]]:
+def _film_resume(directory: Path, language: str) -> str:
+    """Display text for the resume cue and the withheld film line after the answer."""
+
+    film = FilmNarration.load(directory / f"film_chapters.{language}.json", language=language)
+    index = 0
+    while True:
+        line = film.next_sentence()
+        if line is None:
+            raise RuntimeError("film snapshot has no withheld sentence to resume")
+        spoken = guard_spoken_reply(line.text, NO_NUMBER_FILTER, lang=language).text
+        if not spoken:
+            continue
+        if index == _FILM_WITHHELD:
+            origin, destination, place = place_names(line.metadata, line.chapter_id)
+            cue = resume_announcement(
+                language,
+                origin=origin,
+                destination=destination,
+                place=place,
+            )
+            return f"{cue} {spoken}"
+        index += 1
+
+
+def _glossary(
+    snapshot: Path,
+    film_en: tuple[str, ...],
+    film_fr: tuple[str, ...],
+    resume: tuple[str, str],
+) -> dict[str, tuple[str, str]]:
     if EN_WELCOME_CAPTION != WELCOME_GREETING:
         raise RuntimeError("welcome caption drifted from TwiML")
     weather = get_boat_position_and_weather(snapshot_dir=snapshot)
@@ -229,7 +263,10 @@ def _glossary(snapshot: Path, film_en: tuple[str, ...], film_fr: tuple[str, ...]
     return {
         WELCOME: (EN_WELCOME_CAPTION, FR_WELCOME_CAPTION),
         FILM: (film_en[0], film_fr[0]),
-        WEATHER: (weather.spoken["en"], weather.spoken["fr"]),
+        WEATHER: (
+            f"{weather.spoken['en']} {resume[0]}",
+            f"{weather.spoken['fr']} {resume[1]}",
+        ),
         NEXT_STOP: (stops.spoken["en"], stops.spoken["fr"]),
         FACTS: (facts.spoken["en"], facts.spoken["fr"]),
         DOLPHIN: (dolphin_en, dolphin_fr),
@@ -658,7 +695,16 @@ def validate(sim: Simulation) -> None:
         raise RuntimeError("a blocked token was delivered")
     film = next(item for item in sim.barges if item.beat == FILM)
     sea = next(item for item in sim.barges if item.beat == SEA_STORY)
-    if not film.withheld_token.strip() or film.withheld_token in joined:
+    spoken = [
+        str(payload.get("token", ""))
+        for payload in outbound
+        if payload.get("type") == "text" and payload.get("token")
+    ]
+    cue_at = next(
+        (index for index, token in enumerate(spoken) if token.startswith(_RESUME_CUES)),
+        len(spoken),
+    )
+    if not film.withheld_token.strip() or film.withheld_token in " ".join(spoken[:cue_at]):
         raise RuntimeError("film barge-in did not withhold the next sentence")
     if sea.heard != SEA_STORY_HEARD or sea.withheld_token not in sea.ghost_tokens:
         raise RuntimeError("sea-story barge-in did not truncate the token stream")
@@ -719,13 +765,14 @@ async def simulate(
     try:
         film_en = _film_lines(narration_dir, "en")
         film_fr = _film_lines(narration_dir, "fr")
+        resume = (_film_resume(narration_dir, "en"), _film_resume(narration_dir, "fr"))
     finally:
         if narration_owner is not None:
             narration_owner.cleanup()
     if len(film_en) < 2 or not film_fr:
         raise RuntimeError("film snapshot needs two English sentences and a French line")
     with _freeze_route_clock(virtual_now):
-        glossary = _glossary(snapshot, film_en, film_fr)
+        glossary = _glossary(snapshot, film_en, film_fr, resume)
         simulation = await _drive(
             snapshot=snapshot,
             call_sid=call_sid,

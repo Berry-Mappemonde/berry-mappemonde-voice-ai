@@ -161,13 +161,24 @@ def test_barge_in_truncates_film_and_tokens(demo: Path) -> None:
             continue
         delivered.append(frame["payload"].get("token", ""))
     blob = "".join(delivered)
-    assert film["withheld_token"] not in blob
+    spoken = [token for token in delivered if token]
+    cue = next(index for index, token in enumerate(spoken) if token.startswith("Resuming from"))
+    before_resume = "".join(spoken[:cue])
+    assert film["withheld_token"] not in before_resume
+    assert withheld_distance not in before_resume
+    assert spoken[cue + 1] == film["withheld_token"]
+    assert blob.count(withheld_distance) == 1
     assert "calm." not in blob
     assert "99" not in blob
-    assert withheld_distance not in blob
-    for name in ("captain.en.srt", "captain.fr.srt", "captain.en.vtt", "captain.fr.vtt"):
+    for name, resumed in (
+        ("captain.en.srt", "Resuming from"),
+        ("captain.fr.srt", "Reprise depuis"),
+        ("captain.en.vtt", "Resuming from"),
+        ("captain.fr.vtt", "Reprise depuis"),
+    ):
         text = _load(demo, name)
-        assert "5153" not in text
+        assert text.count("5153") == 1
+        assert text.index(resumed) < text.index("5153")
         assert withheld_distance not in text
         assert "calm." not in text
         assert "99" not in text

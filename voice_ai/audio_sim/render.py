@@ -143,13 +143,57 @@ def _outbound_ms(frame: Frame, grouped: dict[str, list[Cue]]) -> int:
     return group[-1].end_ms
 
 
+def _reply_ms(sim: Simulation, grouped: dict[str, list[Cue]]) -> dict[int, int]:
+    """Place text frames of a beat that sends several replies on their own captions.
+
+    A film resumed after an answer sends the answer, the resume cue, and the
+    withheld sentence in one beat. Each reply starts at its first caption and
+    its ``last`` frame lands at its last caption's end. Beats with one reply
+    keep the beat-wide timing in ``_outbound_ms``.
+    """
+
+    replies: dict[str, list[list[int]]] = {}
+    for index, frame in enumerate(sim.frames):
+        if frame.direction != "outbound" or frame.payload.get("type") != "text":
+            continue
+        beat = replies.setdefault(frame.beat, [[]])
+        beat[-1].append(index)
+        if frame.payload.get("last") is True:
+            beat.append([])
+    placed: dict[int, int] = {}
+    for beat, groups in replies.items():
+        spoken = [group for group in groups if _reply_text(sim, group)]
+        if len(spoken) < 2:
+            continue
+        cues = grouped.get(beat, [])
+        counts = [len(_split(_reply_text(sim, group))) for group in spoken]
+        if sum(counts) != len(cues):
+            raise RuntimeError(f"{beat} replies do not match its captions")
+        offset = 0
+        for group, count in zip(spoken, counts, strict=True):
+            first, last = cues[offset], cues[offset + count - 1]
+            for index in group:
+                ends = sim.frames[index].payload.get("last") is True
+                placed[index] = last.end_ms if ends else first.start_ms
+            offset += count
+    return placed
+
+
+def _reply_text(sim: Simulation, group: list[int]) -> str:
+    parts = [sim.frames[index].payload.get("token") for index in group]
+    return "".join(part for part in parts if isinstance(part, str)).strip()
+
+
 def _frame_records(sim: Simulation, cues: list[Cue]) -> list[dict[str, object]]:
     grouped = _cues_by_beat(cues)
+    replies = _reply_ms(sim, grouped)
     records: list[dict[str, object]] = []
     previous = -1
     for index, frame in enumerate(sim.frames):
         if frame.direction == "inbound":
             virtual = _inbound_ms(frame.beat, grouped)
+        elif index in replies:
+            virtual = replies[index]
         else:
             virtual = _outbound_ms(frame, grouped)
         if virtual < previous:
@@ -512,8 +556,8 @@ def render_storyboard(sim: Simulation, cues: list[Cue], trace: dict[str, object]
             ),
             (
                 "Setup starts the frozen film. The fixture's second sentence is withheld "
-                "by the interrupt, so that sentence is not spoken and the film completes "
-                "instead of resuming later."
+                "by the interrupt, so nothing is spoken after the barge-in. After the "
+                "weather answer the film resumes with a cue and that sentence."
             ),
             (
                 "Weather and the next stop are two prompts. "
