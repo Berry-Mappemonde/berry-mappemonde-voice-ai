@@ -94,6 +94,25 @@ def test_token_signature_expiry_scope_and_random_identity(client: TestClient, mo
     assert next_payload["jti"] != payload["jti"]
 
 
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [(None, 300), ("120", 120), ("soon", 300)],
+)
+def test_token_response_carries_the_call_time_limit(
+    orchestrator, monkeypatch, configured, expected
+):
+    if configured is None:
+        monkeypatch.delenv("MAX_CALL_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("MAX_CALL_SECONDS", configured)
+    with TestClient(
+        create_captain_app(orchestrator=orchestrator), client=(FORWARDED_IP, 12345)
+    ) as client:
+        body = client.get(TOKEN_PATH, headers=ORIGIN_HEADER).json()
+    assert body["max_call_seconds"] == expected
+    assert set(body) == {"token", "max_call_seconds"}
+
+
 def test_browser_routes_are_off_by_default(orchestrator, monkeypatch):
     monkeypatch.delenv("WEBRTC_ENABLED")
     with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
