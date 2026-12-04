@@ -48,6 +48,7 @@ from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import handle_captain_relay
+from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -104,6 +105,7 @@ def create_captain_app(
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
     application.include_router(build_router(cost_guard))
+    application.include_router(create_webrtc_router(call_block_reason))
     if demo_ui_requested(enable_demo_ui):
         _mount_isolated_demo(application)
 

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Call the Captain</title>
+</head>
+<body>
+  <main>
+    <h1>Call the Captain</h1>
+    <p>
+      <label for="language">Language</label>
+      <select id="language">
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+      </select>
+    </p>
+    <div id="turnstile" data-site-key="__TURNSTILE_SITE_KEY__"></div>
+    <button type="button" id="call" disabled>Call</button>
+    <button type="button" id="hang-up" disabled>Hang up</button>
+    <button type="button" id="mute" aria-pressed="false" disabled>Mute</button>
+    <p id="status" role="status">Loading calling controls…</p>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js"
+          integrity="sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8"
+          crossorigin="anonymous"></script>
+  <script>
+    const callButton = document.querySelector('#call');
+    const hangUpButton = document.querySelector('#hang-up');
+    const muteButton = document.querySelector('#mute');
+    const language = document.querySelector('#language');
+    const status = document.querySelector('#status');
+    const challenge = document.querySelector('#turnstile');
+    const siteKey = challenge.dataset.siteKey;
+    let challengeToken = '';
+    let widget;
+    let requestingToken = false;
+    let device = null;
+    let call = null;
+
+    function updateControls() {
+      const busy = requestingToken || device !== null;
+      callButton.disabled = !window.Twilio?.Device || busy || Boolean(siteKey && !challengeToken);
+      language.disabled = busy;
+      hangUpButton.disabled = !device;
+      muteButton.disabled = !call || call.status() !== 'open';
+      muteButton.setAttribute('aria-pressed', String(call?.isMuted() ?? false));
+    }
+
+    function finish(message) {
+      const previousDevice = device;
+      device = null;
+      call = null;
+      previousDevice?.destroy();
+      status.textContent = message;
+      updateControls();
+    }
+
+    async function getToken() {
+      const headers = challengeToken ? { 'X-Turnstile-Token': challengeToken } : {};
+      try {
+        const response = await fetch('/webrtc/token', {
+          headers, mode: 'same-origin', referrerPolicy: 'same-origin', cache: 'no-store',
+        });
+        const body = await response.json();
+        if (!response.ok) {
+          status.textContent = typeof body.detail === 'string' ? body.detail : 'Call unavailable.';
+          return null;
+        }
+        return body.token;
+      } finally {
+        if (siteKey) {
+          challengeToken = '';
+          window.turnstile.reset(widget);
+        }
+      }
+    }
+
+    callButton.addEventListener('click', async () => {
+      requestingToken = true;
+      updateControls();
+      status.textContent = 'Connecting…';
+      let nextDevice = null;
+      try {
+        const token = await getToken();
+        if (!token) return;
+        nextDevice = new window.Twilio.Device(token);
+        device = nextDevice;
+        updateControls();
+        nextDevice.on('error', () => {
+          if (device === nextDevice) finish('Call unavailable.');
+        });
+        // Twilio forwards lang to /twiml, which selects the greeting and initial voice.
+        const nextCall = await nextDevice.connect({ params: { lang: language.value } });
+        if (device !== nextDevice) {
+          nextCall.disconnect();
+          return;
+        }
+        call = nextCall;
+        const connected = () => {
+          if (call !== nextCall) return;
+          status.textContent = 'Connected.';
+          updateControls();
+        };
+        nextCall.on('accept', connected);
+        nextCall.on('mute', updateControls);
+        for (const event of ['disconnect', 'cancel', 'reject']) {
+          nextCall.on(event, () => {
+            if (call === nextCall) finish('Call ended.');
+          });
+        }
+        nextCall.on('error', () => {
+          if (call === nextCall) finish('Call unavailable. Check microphone permissions.');
+        });
+        if (nextCall.status() === 'open') connected();
+        if (nextCall.status() === 'closed') finish('Call ended.');
+      } catch {
+        if (device === nextDevice) finish('Call unavailable. Check microphone permissions.');
+      } finally {
+        requestingToken = false;
+        updateControls();
+      }
+    });
+
+    hangUpButton.addEventListener('click', () => finish('Call ended.'));
+    muteButton.addEventListener('click', () => call?.mute(!call.isMuted()));
+
+    if (!window.Twilio?.Device) {
+      status.textContent = 'The calling service failed to load.';
+    } else if (siteKey) {
+      status.textContent = 'Waiting for verification…';
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.addEventListener('load', () => {
+        widget = window.turnstile.render(challenge, {
+          sitekey: siteKey,
+          action: 'webrtc-call',
+          callback: (token) => {
+            challengeToken = token;
+            if (!device && !requestingToken) status.textContent = 'Ready.';
+            updateControls();
+          },
+          'expired-callback': () => {
+            challengeToken = '';
+            updateControls();
+          },
+          'error-callback': () => {
+            challengeToken = '';
+            if (!device && !requestingToken) status.textContent = 'Verification failed.';
+            updateControls();
+          },
+        });
+      });
+      script.addEventListener('error', () => {
+        status.textContent = 'Verification failed to load.';
+      });
+      document.head.append(script);
+    } else {
+      status.textContent = 'Ready.';
+    }
+    updateControls();
+  </script>
+</body>
+</html>
