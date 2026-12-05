@@ -55,6 +55,8 @@ from voice_ai.audio_sim.scenario import (
     WELCOME,
     speech_by_id,
 )
+from voice_ai.cost_guard import KillSwitchStore
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.harness.snapshots import default_snapshot_dir
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.app import create_captain_app
@@ -587,7 +589,12 @@ async def _drive(
         # The script has one more caller turn than the default per-minute cap.
         anti_fraud=AntiFraudGuard(salt=LOCAL_SALT, max_requests=16),
     )
-    application = create_captain_app(orchestrator=captain, tokens=_Tickets(LOCAL_TICKET))
+    application = create_captain_app(
+        orchestrator=captain,
+        tokens=_Tickets(LOCAL_TICKET),
+        cost_guard=KillSwitchStore("20"),
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=1),
+    )
     driver = _Driver(application, call_sid)
     original_run, original_utterance, turns = _install(driver)
     try:
@@ -716,6 +723,8 @@ async def simulate(
     require_snapshots(snapshot)
     virtual_now = normalize_now(now)
     narration_dir, narration_owner = open_narration_directory(snapshot)
+    if narration_dir is None:
+        raise RuntimeError("film snapshots are unavailable")
     try:
         film_en = _film_lines(narration_dir, "en")
         film_fr = _film_lines(narration_dir, "fr")

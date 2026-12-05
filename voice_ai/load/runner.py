@@ -14,6 +14,8 @@ from collections.abc import Awaitable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from voice_ai.cost_guard import KillSwitchStore
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.load.asgi import EventStream, request_json, serve
 from voice_ai.load.drive import (
     BargeOutcome,
@@ -29,7 +31,7 @@ from voice_ai.load.drive import (
 from voice_ai.load.guard import install_net_guard
 from voice_ai.load.latency import summarize
 from voice_ai.load.llm import GHOST_TOKEN, GhostLLM, MarkedLLM
-from voice_ai.load.plan import CALLER_SALT, SCENARIOS, CallerPlan, build_plans
+from voice_ai.load.plan import CALLER_SALT, MAX_CALLERS, SCENARIOS, CallerPlan, build_plans
 from voice_ai.load.report import (
     FIRST_TOKEN_BUDGET_MS,
     SNAPSHOT_BUDGET_MS,
@@ -98,7 +100,11 @@ def _make_app(directory: Path, llm: Any, *, load_narration: bool) -> Any:
         llm_model="fake-local",
         load_narration=load_narration,
     )
-    return create_captain_app(orchestrator=captain)
+    return create_captain_app(
+        orchestrator=captain,
+        cost_guard=KillSwitchStore("20"),
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=MAX_CALLERS),
+    )
 
 
 async def run_load(

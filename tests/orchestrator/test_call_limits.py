@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from tests.orchestrator.conftest import AUTH_TOKEN, CALLER_ID, PUBLIC_BASE_URL
+from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import compute_signature
 from voice_ai.narration.controller import LiveNarration
@@ -39,6 +40,8 @@ def call_limit_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "10.00")
     monkeypatch.delenv("VOICE_AI_COST_GUARD_STATE_PATH", raising=False)
     monkeypatch.delenv("MAX_CALL_SECONDS", raising=False)
+    monkeypatch.delenv("DAILY_CALL_MINUTES_CAP", raising=False)
+    monkeypatch.delenv("MAX_CONCURRENT_CALLS", raising=False)
     monkeypatch.delenv("KILL_SWITCH", raising=False)
 
 
@@ -137,14 +140,14 @@ def test_unusable_cost_guard_config_keeps_routes_mounted(
         reply = client.post("/twiml", data=_INBOUND, headers=_signed("/twiml", _INBOUND))
 
     assert reply.status_code == 200
-    assert ElementTree.fromstring(reply.text).find("./Connect/ConversationRelay") is not None
+    assert [verb.tag for verb in ElementTree.fromstring(reply.text)] == ["Say", "Say", "Hangup"]
     warnings = [
         message
         for name, level, message in caplog.record_tuples
         if name == "voice_ai.orchestrator.app" and level == logging.WARNING
     ]
-    assert len(warnings) == 1
-    assert warnings[0].startswith("cost guard is off")
+    assert warnings[0].startswith("cost guard configuration is unusable")
+    assert "inbound call refused: cost guard is unconfigured" in warnings
 
 
 def test_in_memory_cost_guard_warns_once(
@@ -185,6 +188,99 @@ def test_websocket_refuses_an_issued_token_when_switch_trips(
             pytest.fail("blocked call was accepted")
         assert closed.value.code == 1008
         assert app.state.calls == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("VOICE_AI_COST_CAP_USD", "0"),
+        ("DAILY_CALL_MINUTES_CAP", ""),
+        ("DAILY_CALL_MINUTES_CAP", "nan"),
+        ("MAX_CONCURRENT_CALLS", "0"),
+        ("MAX_CONCURRENT_CALLS", "1.5"),
+    ],
+)
+def test_invalid_limits_block_both_admission_paths(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client:
+        response = client.post("/twiml", data=_INBOUND, headers=_signed("/twiml", _INBOUND))
+        assert ElementTree.fromstring(response.text).find("Hangup") is not None
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            client.websocket_connect(f"/ws?token={tokens.issue()}"),
+        ):
+            pytest.fail("relay with invalid limits was accepted")
+        assert closed.value.code == 1008
+
+
+def test_concurrency_cap_is_rechecked_on_the_socket_and_releases_on_disconnect(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAX_CONCURRENT_CALLS", "1")
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client:
+        preissued = tokens.issue()
+        with client.websocket_connect(f"/ws?token={tokens.issue()}"):
+            response = client.post("/twiml", data=_INBOUND, headers=_signed("/twiml", _INBOUND))
+            assert ElementTree.fromstring(response.text).find("Hangup") is not None
+            with (
+                pytest.raises(WebSocketDisconnect) as closed,
+                client.websocket_connect(f"/ws?token={preissued}"),
+            ):
+                pytest.fail("relay admitted more than one call")
+            assert closed.value.code == 1008
+        with client.websocket_connect(f"/ws?token={tokens.issue()}"):
+            assert len(app.state.calls) == 2
+
+
+def test_web_session_minutes_accumulate_and_end_the_active_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DAILY_CALL_MINUTES_CAP", "1")
+    tick = 1_000.0
+    monkeypatch.setattr("voice_ai.cost_guard.usage.monotonic", lambda: tick)
+    tokens = CallTokenStore()
+    app = create_captain_app(snapshot_dir=tmp_path, llm=FakeLLMProvider(), tokens=tokens)
+    with TestClient(app) as client:
+        with client.websocket_connect(f"/ws?token={tokens.issue()}") as socket:
+            socket.send_json({"type": "setup", "callSid": "CA-first", "from": "client:web_first"})
+            tick += 40
+        with client.websocket_connect(f"/ws?token={tokens.issue()}") as socket:
+            socket.send_json({"type": "setup", "callSid": "CA-second", "from": "client:web_second"})
+            tick += 21
+            assert socket.receive_json() == {"type": "end"}
+            assert socket.receive()["type"] == "websocket.close"
+        response = client.post("/twiml", data=_INBOUND, headers=_signed("/twiml", _INBOUND))
+        assert ElementTree.fromstring(response.text).find("Hangup") is not None
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            client.websocket_connect(f"/ws?token={tokens.issue()}"),
+        ):
+            pytest.fail("relay admitted a call after the minute cap")
+        assert closed.value.code == 1008
+
+
+@pytest.mark.parametrize("stop_with", ["kill-switch", "usd-cap"])
+def test_cost_guard_terminates_an_idle_active_socket(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, stop_with: str
+) -> None:
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client, client.websocket_connect(f"/ws?token={tokens.issue()}") as socket:
+        if stop_with == "kill-switch":
+            monkeypatch.setenv("KILL_SWITCH", "true")
+        else:
+            response = client.post(
+                _USAGE_TRIGGER, data=_USAGE, headers=_signed(_USAGE_TRIGGER, _USAGE)
+            )
+            assert response.status_code == 200
+        assert socket.receive_json() == {"type": "end"}
+        assert socket.receive()["type"] == "websocket.close"
 
 
 @pytest.mark.asyncio

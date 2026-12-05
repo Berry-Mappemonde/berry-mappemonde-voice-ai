@@ -7,6 +7,10 @@ hard ceiling. ``KILL_SWITCH`` is not renamed or cleared here.
 
 from __future__ import annotations
 
+import os
+
+from voice_ai.cost_guard.errors import CostGuardConfigError
+
 AUTH_TOKEN_ENV = "TWILIO_AUTH_TOKEN"
 CAP_ENV = "VOICE_AI_COST_CAP_USD"
 STATE_PATH_ENV = "VOICE_AI_COST_GUARD_STATE_PATH"
@@ -38,6 +42,17 @@ ABSOLUTE_CALL_CEILING_SECONDS = FULL_NARRATION_SECONDS + DEFAULT_QA_MARGIN_SECON
 DEFAULT_CALL_CEILING_SECONDS = ABSOLUTE_CALL_CEILING_SECONDS
 CALL_CEILING_SECONDS_ENV = "VOICE_AI_CALL_CEILING_SECONDS"
 
-# Optional daily cap, in minutes. Unset means this package adds no daily
-# clamp. A set value can only shorten a call. It is not a spoken figure.
 DAILY_CALL_MINUTES_CAP_ENV = "DAILY_CALL_MINUTES_CAP"
+MAX_CONCURRENT_CALLS_ENV = "MAX_CONCURRENT_CALLS"
+DEFAULT_DAILY_CALL_MINUTES_CAP = 60
+DEFAULT_MAX_CONCURRENT_CALLS = 2
+
+
+def positive_limit_from_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    raw = raw.strip()
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 9 or int(raw) < 1:
+        raise CostGuardConfigError(f"{name} must be a positive integer")
+    return int(raw)

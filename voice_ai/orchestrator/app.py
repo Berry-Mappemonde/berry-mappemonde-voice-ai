@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, HTTPException, WebSocket
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
@@ -41,8 +41,9 @@ from voice_ai.app.twiml import (
     lang_from_request,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
-from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
+from voice_ai.cost_guard.config import STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.offline_pack import OfflineKnowledgeRetriever
@@ -63,6 +64,8 @@ def create_captain_app(
     snapshot_dir: str | Path | None = None,
     tokens: CallTokenStore | None = None,
     enable_demo_ui: bool | None = None,
+    cost_guard: KillSwitchStore | None = None,
+    call_usage: CallUsage | None = None,
 ) -> FastAPI:
     """Build the Captain app. Tests pass an orchestrator and never open the network.
 
@@ -73,7 +76,13 @@ def create_captain_app(
     """
 
     max_call_seconds = _max_call_seconds()
-    cost_guard = _configured_cost_guard()
+    if cost_guard is None:
+        cost_guard = _configured_cost_guard()
+    if call_usage is None:
+        try:
+            call_usage = CallUsage.from_env()
+        except CostGuardConfigError as exc:
+            logger.warning("call usage configuration is unusable (%s)", exc)
     call_block_reason = partial(_call_block_reason, cost_guard)
     _log_twiml_problems()
 
@@ -108,8 +117,9 @@ def create_captain_app(
         _mount_isolated_demo(application)
 
     @application.get("/healthz")
-    def healthz() -> dict[str, object]:
-        return captain.health()
+    def healthz() -> JSONResponse:
+        report = captain.health()
+        return JSONResponse(report, status_code=200 if report["status"] == "ok" else 503)
 
     @application.get("/events")
     async def events(once: bool = False) -> StreamingResponse:
@@ -152,6 +162,12 @@ def create_captain_app(
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
         reason = call_block_reason()
+        if reason is None:
+            reason = (
+                call_usage.admission_block_reason()
+                if call_usage is not None
+                else "call usage is unconfigured"
+            )
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
             return Response(content=unavailable_twiml(), media_type="text/xml")
@@ -178,6 +194,7 @@ def create_captain_app(
             tokens=application.state.tokens,
             max_call_seconds=max_call_seconds,
             call_block_reason=call_block_reason,
+            call_usage=call_usage,
         )
 
     return application
@@ -198,13 +215,10 @@ def _max_call_seconds() -> float:
 
 
 def _configured_cost_guard() -> KillSwitchStore | None:
-    if not os.environ.get(CAP_ENV, "").strip():
-        logger.warning("cost guard is off because %s is unset", CAP_ENV)
-        return None
     try:
         store = KillSwitchStore.from_env()
     except CostGuardConfigError as exc:
-        logger.warning("cost guard is off because its configuration is unusable (%s)", exc)
+        logger.warning("cost guard configuration is unusable (%s)", exc)
         return None
     if not os.environ.get(STATE_PATH_ENV, "").strip():
         logger.warning("cost guard is in memory and a tripped switch will not survive a restart")
@@ -214,12 +228,16 @@ def _configured_cost_guard() -> KillSwitchStore | None:
 def _call_block_reason(cost_guard: KillSwitchStore | None) -> str | None:
     if os.environ.get("KILL_SWITCH", "").strip().casefold() in _TRUTHY_ENV_VALUES:
         return "KILL_SWITCH is enabled"
-    if cost_guard is not None:
-        try:
-            if cost_guard.status().active:
-                return "cost guard is latched"
-        except CostGuardStateError:
-            return "cost guard state is unreadable"
+    if cost_guard is None:
+        return "cost guard is unconfigured"
+    try:
+        state = cost_guard.status()
+        if state.active:
+            return "cost guard is latched"
+        if state.cap_usd == 0:
+            return "cost guard cap is zero"
+    except CostGuardStateError:
+        return "cost guard state is unreadable"
     return None
 
 

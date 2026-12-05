@@ -73,6 +73,7 @@ def _last_utterance(messages: list[dict]) -> list[dict]:
 def client(monkeypatch: pytest.MonkeyPatch, orchestrator: CaptainOrchestrator):
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
     application = create_captain_app(orchestrator=orchestrator)
     with TestClient(application) as test_client:
         yield test_client
@@ -211,14 +212,16 @@ def test_two_sockets_do_not_share_language_or_history(
         assert orchestrator.language == "en"
 
 
-def test_create_captain_app_healthz_returns_200(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_create_captain_app_healthz_is_degraded_without_a_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("SNAPSHOT_DIR", raising=False)
     monkeypatch.delenv("VOICE_AI_CALLER_SALT", raising=False)
     application = create_captain_app()
     with TestClient(application) as client:
         response = client.get("/healthz")
-    assert response.status_code == 200
+    assert response.status_code == 503
     body = response.json()
     assert body["status"] == "degraded"
     assert body["secrets"] == []

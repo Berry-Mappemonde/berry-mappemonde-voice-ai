@@ -22,6 +22,27 @@ EN_ACK = "Captain speaking. I will leave a callback note for the crew."
 FR_ACK = "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage."
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "language", "fact"),
+    [
+        ("How many crew members are on board?", "en", "The crew is 6."),
+        ("Combien de membres d’équipage sont à bord ?", "fr", "L'équipage compte 6 personnes."),
+        ("Call me back and tell me the crew size.", "en", "The crew is 6."),
+    ],
+)
+async def test_crew_facts_take_the_deterministic_tool_path(
+    orchestrator: CaptainOrchestrator, text: str, language: str, fact: str
+) -> None:
+    orchestrator.switch_language(language)
+    turn = await orchestrator.handle_utterance(text, caller_id=CALLER_ID, call_id=CALL_ID)
+    assert fact in turn.text
+    assert turn.tool_name == "get_expedition_facts"
+    assert turn.handoff is None
+    assert not orchestrator.handoff.tickets
+    assert not turn.llm_invoked
+
+
 def _blob(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -34,6 +55,8 @@ def _blob(value: object) -> str:
         ("Can I talk to a human?", "en", EN_ACK),
         ("Passez-moi l'équipage", "fr", FR_ACK),
         ("Je veux parler à quelqu'un", "fr", FR_ACK),
+        ("Please call me back", "en", EN_ACK),
+        ("Rappelez-moi, s'il vous plaît", "fr", FR_ACK),
     ],
 )
 async def test_crew_requests_open_a_ticket_without_the_model(

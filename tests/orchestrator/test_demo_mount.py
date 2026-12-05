@@ -50,6 +50,7 @@ def _prepare(monkeypatch: pytest.MonkeyPatch, env_value: str | None) -> None:
     monkeypatch.setenv("VOICE_AI_CALLER_SALT", LIVE_SALT)
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
     if env_value is None:
         monkeypatch.delenv("VOICE_AI_ENABLE_DEMO_UI", raising=False)
     else:
