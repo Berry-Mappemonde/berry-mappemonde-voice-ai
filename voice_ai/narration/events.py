@@ -193,6 +193,11 @@ def derive_char_sync(
 ) -> tuple[int | None, str | None]:
     """Resolve one sentence to ``(charIdx, t)`` from waypoint anchors.
 
+    ``charIdx`` is an offset into the chapter's written ``text``, the string
+    ``anchors`` index. It is not an offset into the relay's spoken string:
+    ``clean_speech`` spells out numbers and dates, so the spoken string is
+    longer. Sentence ``i`` here is the sentence the relay speaks as line ``i``.
+
     Chapters without ``sentenceCharIdx`` stay unset, so older snapshots keep
     the event shape they already published.
     """

@@ -4,6 +4,14 @@
 index in the chapter text and the UTC instant the boat has reached there.
 After any edit, indexes stay strictly increasing and time never runs backward.
 
+`charIdx`, `sentenceCharIdx`, and anchor indexes all count characters in the
+written chapter `text`. They do not count characters in the relay's spoken
+string, which never reaches `/events`. `clean_speech` spells out numbers and
+dates, so a spoken line is longer than its written sentence. Event sentence
+`i` is spoken line `i`, and its `charIdx` is where that line's written
+sentence starts. Counting in spoken characters would move the boat ahead of
+the narration: on EN leg 0 it would reach Ajaccio one sentence early.
+
 ## Anchor rules
 
 `voice_ai/narration/anchors.py` carries the edit rules used when a chapter is

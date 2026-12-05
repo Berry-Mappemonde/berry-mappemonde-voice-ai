@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Iterator
 
@@ -29,6 +30,16 @@ _EN_DATE = re.compile(
     r"(?P<year>[12][0-9]{3})(?![.,][0-9]|\w)",
     re.IGNORECASE,
 )
+_FR_MONTHS = (
+    "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+    "septembre", "octobre", "novembre", "décembre",
+)
+# A whole YYYY-MM-DD token. A timestamp such as 2027-05-15T08:00Z does not match.
+_ISO_DATE = re.compile(
+    r"(?<![\w.,+-])(?P<year>[12][0-9]{3})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
+    r"(?![\w-]|[.,][0-9])"
+)
+_FR_A_LA_DATE = re.compile(r"(?<!\w)à\s+la\s+date\s+$", re.IGNORECASE)
 _CLOCK_TIME = re.compile(r"(?<![\w:])([01]?[0-9]|2[0-3]):([0-5][0-9])(?![\w:])")
 _LABELLED_ID = re.compile(
     r"\b(?P<label>argo(?:\s+float)?|id|mmsi|imo|phone(?:\s+number)?|téléphone|identifiant)"
@@ -49,7 +60,9 @@ _FIGURE_UNITS = {
 }
 _PHRASES = {
     "berry": {"mappemonde"},
-    "la": {"rochelle"},
+    # Hold "à la date" with the date after it, so the date is spoken as "du …".
+    "à": {"la"},
+    "la": {"rochelle", "date"},
     "mata": {"utu"},
     "cap": {"horn"},
     "nautical": {"mile", "miles"},
@@ -64,7 +77,7 @@ _PHRASES = {
 _BEFORE_NUMBER = {
     "beaufort", "scale", "force", "bft", "bf",
     "argo", "float", "id", "mmsi", "imo", "phone", "number", "téléphone", "identifiant",
-    *_MONTHS,
+    "date", *_MONTHS,
 }
 
 _SMALL = {
@@ -159,17 +172,46 @@ def _spell_phone(match: re.Match[str], lang: str) -> str:
     return _spoken_digits(text, lang)
 
 
-def _spell_english_year(match: re.Match[str]) -> str:
-    year = int(match["year"])
+def _english_year(year: int) -> str:
     century, rest = divmod(year, 100)
     if year % 1000 < 10:
-        spoken = _cardinal(year, "en")
-    elif rest == 0:
-        spoken = f"{_cardinal(century, 'en')} hundred"
-    else:
-        separator = " oh " if rest < 10 else " "
-        spoken = f"{_cardinal(century, 'en')}{separator}{_cardinal(rest, 'en')}"
-    return f"{match['date']}{spoken}"
+        return _cardinal(year, "en")
+    if rest == 0:
+        return f"{_cardinal(century, 'en')} hundred"
+    separator = " oh " if rest < 10 else " "
+    return f"{_cardinal(century, 'en')}{separator}{_cardinal(rest, 'en')}"
+
+
+def _spell_english_year(match: re.Match[str]) -> str:
+    return f"{match['date']}{_english_year(int(match['year']))}"
+
+
+def _english_ordinal(number: str) -> str:
+    end = re.search(r"[a-z]+$", number)
+    if end is None:
+        return number
+    word = end.group()
+    suffix = f"{word[:-1]}ieth" if word.endswith("y") else f"{word}th"
+    return number[:end.start()] + _EN_ORDINALS.get(word, suffix)
+
+
+def _spell_iso_date(match: re.Match[str], lang: str) -> str:
+    """Speak a calendar date. A date that does not exist stays as written.
+
+    French reads "le quinze mai", or "du quinze mai" after "à la date".
+    """
+
+    try:
+        date = datetime.date(int(match["year"]), int(match["month"]), int(match["day"]))
+    except ValueError:
+        return match[0]
+    if lang == "fr":
+        article = "du" if _FR_A_LA_DATE.search(match.string, 0, match.start()) else "le"
+        day = "premier" if date.day == 1 else _cardinal(date.day, lang)
+        return f"{article} {day} {_FR_MONTHS[date.month - 1]} {_cardinal(date.year, lang)}"
+    day = _english_ordinal(_cardinal(date.day, lang))
+    month = _MONTHS[date.month - 1].capitalize()
+    return f"the {day} of {month}, {_english_year(date.year)}"
 
 
 def _spell_clock(match: re.Match[str], lang: str) -> str:
@@ -209,11 +251,7 @@ def _spell_number(match: re.Match[str], lang: str) -> str:
             else:
                 number = f"{number.removesuffix('s').removesuffix('e')}ième"
         else:
-            end = re.search(r"[a-z]+$", number)
-            if end is not None:
-                word = end.group()
-                suffix = f"{word[:-1]}ieth" if word.endswith("y") else f"{word}th"
-                number = number[:end.start()] + _EN_ORDINALS.get(word, suffix)
+            number = _english_ordinal(number)
     if match["sign"]:
         sign = {"+": "plus", "-": "moins" if lang == "fr" else "minus"}[match["sign"]]
         number = f"{sign} {number}"
@@ -249,7 +287,20 @@ def clean_speech(text: str, language: str, *, fragment: bool = False) -> str:
     cleaned = _CLOCK_TIME.sub(lambda match: _spell_clock(match, lang), cleaned)
     if lang == "en":
         cleaned = _EN_DATE.sub(_spell_english_year, cleaned)
-    return _NUMBERS[lang].sub(lambda match: _spell_number(match, lang), cleaned)
+    return _spell_numbers(cleaned, lang)
+
+
+def _spell_numbers(text: str, lang: str) -> str:
+    """Spell numbers outside ISO dates. Each ISO date is spoken whole, or kept if invalid."""
+
+    spoken: list[str] = []
+    last = 0
+    for date in _ISO_DATE.finditer(text):
+        spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:date.start()]))
+        spoken.append(_spell_iso_date(date, lang))
+        last = date.end()
+    spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:]))
+    return "".join(spoken)
 
 
 def _ready_prefix(text: str) -> int:
