@@ -56,6 +56,7 @@ packages = [
     "voice_ai.twilio_config",
     "voice_ai.upstream",
     "voice_ai.voice",
+    "voice_ai.webrtc",
     "voice_ai.worker",
 ]
 
@@ -69,6 +70,7 @@ packages = [
 "voice_ai.harness" = ["fixtures/*.json"]
 "voice_ai.offline_pack" = ["knowledge.json"]
 "voice_ai.submission" = ["pack/*.md"]
+"voice_ai.webrtc" = ["page.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

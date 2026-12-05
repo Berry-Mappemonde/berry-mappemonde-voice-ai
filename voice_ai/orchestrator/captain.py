@@ -106,6 +106,10 @@ _HANDOFF_ACK = {
     "en": "Captain speaking. I will leave a callback note for the crew.",
     "fr": "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage.",
 }
+_NO_BROWSER_HANDOFF = {
+    "en": "Crew callbacks are unavailable on browser calls.",
+    "fr": "Les rappels de l'équipage sont indisponibles depuis le navigateur.",
+}
 _SALT_WARNING = "VOICE_AI_CALLER_SALT is unset; caller memory will stay in the call only"
 _GROUNDING_K = 3
 _GROUNDING_LEAD = {
@@ -269,6 +273,7 @@ class CaptainOrchestrator:
         self.ground_prompts = ground_prompts
         self.llm_calls = 0
         self.history: list[dict[str, str]] = []
+        self._story_minutes: int | None = None
         self._closed = False
         self._llm_closed = False
         self._gate = _PersonaGate()
@@ -368,6 +373,11 @@ class CaptainOrchestrator:
             return MONEY_HISTORY_PLACEHOLDER
         return redact_stored_text(text)
 
+    def set_story_length(self, minutes: int) -> None:
+        """Load a condensed edition before the call begins narrating."""
+        self._story_minutes = minutes
+        self.narration = self._open_narration(self.language)
+
     def switch_language(self, language: str) -> NarrationCursor | None:
         """Keep the narration cursor and speak the other local film."""
 
@@ -412,9 +422,14 @@ class CaptainOrchestrator:
 
         if not isinstance(text, str) or not text.strip():
             raise ValueError("utterance must not be empty")
+        handoff_allowed = not caller_id.startswith("client:")
+        if not handoff_allowed:
+            sms_to = None
         decision = self.anti_fraud.inspect(caller_id, text)
         if is_money_request(text):
-            draft = self._refuse_money(text, call_id=call_id, sms_to=sms_to)
+            draft = self._refuse_money(
+                text, call_id=call_id, sms_to=sms_to, handoff_allowed=handoff_allowed
+            )
         elif not decision.allowed:
             draft = self._blocked()
         elif _language_only(text):
@@ -424,7 +439,9 @@ class CaptainOrchestrator:
         elif (tool := select_tool(text)) is not None:
             draft = self._answer_with_tool(tool, text)
         elif wants_handoff(text):
-            draft = self._crew_handoff(text, call_id=call_id, sms_to=sms_to)
+            draft = self._crew_handoff(
+                text, call_id=call_id, sms_to=sms_to, handoff_allowed=handoff_allowed
+            )
         elif unavailable_topic(text):
             draft = self._unavailable()
         elif wants_public_link(text):
@@ -511,11 +528,18 @@ class CaptainOrchestrator:
             if self._narration_dir is not None:
                 cached_film = self._narration_dir / f"film_chapters.{language}.json"
                 if cached_film.is_file():
-                    return LiveNarration.load(self._narration_dir, language=language, bus=self.bus)
+                    return LiveNarration.load(
+                        self._narration_dir,
+                        language=language,
+                        bus=self.bus,
+                        window=self._story_minutes,
+                    )
             directory, owner = open_narration_directory(self.snapshot_dir)
             if directory is None:
                 return None
-            narration = LiveNarration.load(directory, language=language, bus=self.bus)
+            narration = LiveNarration.load(
+                directory, language=language, bus=self.bus, window=self._story_minutes
+            )
         except (OSError, TypeError, ValueError):
             if owner is not None:
                 owner.cleanup()
@@ -533,10 +557,12 @@ class CaptainOrchestrator:
         if extra > 0:
             del self._recent[:extra]
 
-    def _refuse_money(self, text: str, *, call_id: str, sms_to: str | None) -> _Draft:
+    def _refuse_money(
+        self, text: str, *, call_id: str, sms_to: str | None, handoff_allowed: bool
+    ) -> _Draft:
         spoken = self._persona.reply(text)
         delivery = self._send_link(call_id, sms_to)
-        ticket = self._open_handoff(text, call_id, sms_to)
+        ticket = self._open_handoff(text, call_id, sms_to) if handoff_allowed else None
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
@@ -552,14 +578,20 @@ class CaptainOrchestrator:
             handoff=ticket,
         )
 
-    def _crew_handoff(self, text: str, call_id: str, sms_to: str | None) -> _Draft:
-        """Open a warm crew ticket and speak a short confirmation. No model call."""
+    def _crew_handoff(
+        self, text: str, *, call_id: str, sms_to: str | None, handoff_allowed: bool
+    ) -> _Draft:
+        """Handle a crew request before the model."""
 
-        ticket = self._open_handoff(text, call_id, sms_to)
-        spoken = _HANDOFF_ACK[self.language]
+        ticket = None
+        if handoff_allowed:
+            ticket = self._open_handoff(text, call_id, sms_to)
+            spoken = _HANDOFF_ACK[self.language]
+            logger.info("crew handoff language=%s", self.language)
+        else:
+            spoken = _NO_BROWSER_HANDOFF[self.language]
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="handoff", model=None, engine="handoff")
-        logger.info("crew handoff language=%s", self.language)
         return _Draft(
             text=guard.text,
             guard=guard,
@@ -930,7 +962,7 @@ class CaptainOrchestrator:
     def persist_caller(self, caller_id: str, summary: str) -> None:
         """Write caller memory when a salt is configured and the film has a cursor."""
 
-        if not self._persist_memory:
+        if not self._persist_memory or caller_id.startswith("client:"):
             return
         film = self._film_position()
         if film is None:

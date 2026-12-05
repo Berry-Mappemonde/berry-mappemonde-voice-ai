@@ -37,6 +37,11 @@ ENV_DEFAULTS = {
     "TWILIO_TWIML_APP_SID": PLACEHOLDER,
     "TWILIO_API_KEY_SID": PLACEHOLDER,
     "TWILIO_API_KEY_SECRET": PLACEHOLDER,
+    "WEBRTC_ENABLED": "false",
+    "WEBRTC_ALLOWED_ORIGINS": "",
+    "WEBRTC_TRUSTED_PROXY_CIDRS": "",
+    "TURNSTILE_SITE_KEY": "",
+    "TURNSTILE_SECRET_KEY": "",
     "ELEVENLABS_VOICE_ID": PLACEHOLDER,
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
@@ -74,6 +79,10 @@ WEB_SYNC_FALSE = (
     "TWILIO_TWIML_APP_SID",
     "TWILIO_API_KEY_SID",
     "TWILIO_API_KEY_SECRET",
+    "WEBRTC_ALLOWED_ORIGINS",
+    "WEBRTC_TRUSTED_PROXY_CIDRS",
+    "TURNSTILE_SITE_KEY",
+    "TURNSTILE_SECRET_KEY",
     "ELEVENLABS_VOICE_ID_EN",
     "ELEVENLABS_VOICE_ID_FR",
     "GEMINI_API_KEY",
@@ -92,6 +101,7 @@ WEB_LITERALS = {
     "PUBLIC_BASE_URL": RENDER_PUBLIC_BASE_URL,
     "VOICE_AI_COST_CAP_USD": "20",
     "VOICE_AI_ENABLE_DEMO_UI": "false",
+    "WEBRTC_ENABLED": "false",
     "TWILIO_VALIDATE_SIGNATURES": "true",
     "TWILIO_SMS_DAILY_CAP": "50",
     "MAX_CALL_SECONDS": "300",
@@ -170,6 +180,7 @@ def test_dockerfile_is_python_312_and_runs_as_non_root():
     assert "uvicorn" in command
     assert "voice_ai.orchestrator.app:create_captain_app" in command
     assert "--factory" in command
+    assert "--no-proxy-headers" in command
     assert "0.0.0.0" in command
     assert "${PORT:-8000}" in command
     assert "--no-access-log" in command

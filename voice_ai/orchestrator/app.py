@@ -6,7 +6,7 @@
 ``POST /twiml`` and ``WebSocket /ws`` are Conversation Relay.
 
 Run with ``uvicorn voice_ai.orchestrator.app:create_captain_app --factory
---host 0.0.0.0 --port ${PORT:-8000} --no-access-log``.
+--host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers``.
 """
 
 from __future__ import annotations
@@ -36,9 +36,9 @@ from voice_ai.app.signatures import (
 )
 from voice_ai.app.twiml import (
     build_captain_twiml,
+    call_parameters_from_request,
     captain_twiml_problems,
     conversation_relay_websocket_url,
-    lang_from_request,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import STATE_PATH_ENV
@@ -48,7 +48,8 @@ from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
-from voice_ai.orchestrator.relay import handle_captain_relay
+from voice_ai.orchestrator.relay import RelayReconnect, handle_captain_relay
+from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -84,6 +85,15 @@ def create_captain_app(
         except CostGuardConfigError as exc:
             logger.warning("call usage configuration is unusable (%s)", exc)
     call_block_reason = partial(_call_block_reason, cost_guard)
+
+    def admission_block_reason() -> str | None:
+        reason = call_block_reason()
+        if reason is not None:
+            return reason
+        if call_usage is None:
+            return "call usage is unconfigured"
+        return call_usage.admission_block_reason()
+
     _log_twiml_problems()
 
     if orchestrator is None:
@@ -112,7 +122,11 @@ def create_captain_app(
     application.state.calls = []
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
+    reconnects: dict[str, RelayReconnect] = {}
     application.include_router(build_router(cost_guard))
+    application.include_router(
+        create_webrtc_router(admission_block_reason, max_call_seconds=max_call_seconds)
+    )
     if demo_ui_requested(enable_demo_ui):
         _mount_isolated_demo(application)
 
@@ -161,21 +175,15 @@ def create_captain_app(
     @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
         await _require_twilio_signature(request)
-        reason = call_block_reason()
-        if reason is None:
-            reason = (
-                call_usage.admission_block_reason()
-                if call_usage is not None
-                else "call usage is unconfigured"
-            )
+        reason = admission_block_reason()
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
             return Response(content=unavailable_twiml(), media_type="text/xml")
-        lang = await lang_from_request(request)
+        preferences = await call_parameters_from_request(request)
         token = application.state.tokens.issue()
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
-            xml = build_captain_twiml(websocket_url=websocket_url, lang=lang)
+            xml = build_captain_twiml(websocket_url=websocket_url, **preferences)
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
             application.state.tokens.consume(token)
             logger.error(
@@ -195,6 +203,7 @@ def create_captain_app(
             max_call_seconds=max_call_seconds,
             call_block_reason=call_block_reason,
             call_usage=call_usage,
+            reconnects=reconnects,
         )
 
     return application

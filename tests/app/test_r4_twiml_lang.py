@@ -256,7 +256,9 @@ def test_english_lang_uses_the_english_greeting_and_language_order(
     _set_voices(monkeypatch)
     default = build_captain_twiml(websocket_url=WEBSOCKET)
     rendered = build_captain_twiml(websocket_url=WEBSOCKET, lang=lang)
-    assert rendered.replace(WELCOME_GREETING_EN, WELCOME_GREETING) == default
+    assert rendered.replace(WELCOME_GREETING_EN, WELCOME_GREETING).replace(
+        '<Parameter name="lang" value="en" />', ""
+    ) == default
     _assert_captain(
         rendered,
         greeting=WELCOME_GREETING_EN,

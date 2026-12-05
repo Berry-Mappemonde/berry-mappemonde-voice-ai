@@ -21,8 +21,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -35,6 +37,7 @@ from voice_ai.app.language import (
 )
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
+from voice_ai.app.twiml import call_parameters, call_seconds, signed_relay_url
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
 from voice_ai.narration.controller import LiveNarration
@@ -54,13 +57,23 @@ from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona.film import SpokenLine
+from voice_ai.security.signatures import signature_is_valid, signatures_required
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
 _UNAUTHORIZED_CLOSE = 1008
 _GUARD_POLL_SECONDS = 0.25
+_RECONNECT_CLOSE_CODES = frozenset({1006, 1011, 1012, 1013})
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
+
+
+@dataclass(frozen=True)
+class RelayReconnect:
+    call_sid: str
+    preferences: dict[str, str]
+    deadline_at: float
+    expires_at: float
 
 
 class CaptainRelaySession:
@@ -74,6 +87,7 @@ class CaptainRelaySession:
         sleeper: Sleeper | None = None,
         lookahead: LookaheadWindow | None = None,
         words_per_minute: float = DEFAULT_WORDS_PER_MINUTE,
+        reconnect: RelayReconnect | None = None,
     ) -> None:
         if isinstance(words_per_minute, bool) or not isinstance(words_per_minute, (int, float)):
             raise TypeError("words_per_minute must be a number")
@@ -82,6 +96,9 @@ class CaptainRelaySession:
         self.orchestrator = orchestrator
         self.call_id = "call"
         self.caller_id = "anonymous-caller"
+        self.preferences: dict[str, str] | None = None
+        self.deadline_at = reconnect.deadline_at if reconnect else None
+        self._reconnect = reconnect
         self._stream_task: asyncio.Task[None] | None = None
         self._generation = 0
         self._reply_unsettled = False
@@ -129,6 +146,13 @@ class CaptainRelaySession:
             logger.warning("ignored conversation relay message: not an object")
             return
         kind = message.get("type")
+        if self._reconnect and self.preferences is None:
+            if kind != "setup":
+                logger.info("ignored conversation relay message before reconnect setup")
+                return
+            if not _reconnect_requested(message) or message.get("callSid") != self._reconnect.call_sid:
+                await websocket.close(code=_UNAUTHORIZED_CLOSE)
+                raise WebSocketDisconnect(code=_UNAUTHORIZED_CLOSE)
         if kind == "setup":
             await self._on_setup(websocket, message)
             return
@@ -151,15 +175,31 @@ class CaptainRelaySession:
         logger.info("ignored conversation relay message type")
 
     async def _on_setup(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
+        if self.preferences is not None:
+            logger.info("ignored duplicate conversation relay setup")
+            return
         call_sid = message.get("callSid")
         if isinstance(call_sid, str) and call_sid.strip():
             self.call_id = call_sid.strip()
         self.caller_id = _caller_id(message)
         logger.info("conversation relay setup received")
+        parameters = message.get("customParameters")
+        if self._reconnect is not None:
+            self.preferences = self._reconnect.preferences
+        else:
+            self.preferences = call_parameters(parameters) if isinstance(parameters, dict) else {}
+        if lang := self.preferences.get("lang"):
+            # The parent TwiML already selected the same TTS and STT language.
+            self.orchestrator.switch_language(lang)
+        if (duration := self.preferences.get("duration")) and duration != "integral":
+            self.orchestrator.set_story_length(int(duration))
         if _reconnect_requested(message):
             restored = await self.orchestrator.restore_session(self.call_id)
-            if restored and self.orchestrator.bcp47 != "en-US":
+            initial = canonical_language(self.preferences.get("lang")) or "en-US"
+            if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
+        if self.preferences.get("mode") == "chat":
+            return
         self._resume_after_answer = False
         self._resume_cue = False
         await self._cancel_stream()
@@ -476,6 +516,23 @@ def _chunk_for_line(
     )
 
 
+def _valid_relay_signature(websocket: WebSocket) -> bool:
+    try:
+        url = signed_relay_url(websocket)
+    except ValueError:
+        return False
+    if not url.startswith("wss://"):
+        return False
+    token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    signature = websocket.headers.get("x-twilio-signature")
+    # Twilio documents a trailing slash variant for Voice WSS signatures.
+    endpoint, separator, query = url.partition("?")
+    with_slash = f"{endpoint.rstrip('/')}/{separator}{query}"
+    return signature_is_valid(token, url, None, signature) or signature_is_valid(
+        token, with_slash, None, signature
+    )
+
+
 async def handle_captain_relay(
     websocket: WebSocket,
     *,
@@ -484,10 +541,21 @@ async def handle_captain_relay(
     max_call_seconds: float,
     call_block_reason: Callable[[], str | None],
     call_usage: CallUsage | None,
+    reconnects: dict[str, RelayReconnect],
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
-    if not tokens.consume(websocket.query_params.get("token")):
+    enforce_signatures = signatures_required()
+    if enforce_signatures and not _valid_relay_signature(websocket):
+        logger.warning("inbound relay refused: missing or invalid Twilio signature")
+        await websocket.close(code=_UNAUTHORIZED_CLOSE)
+        return
+    now = asyncio.get_running_loop().time()
+    for expired in [key for key, entry in reconnects.items() if entry.expires_at <= now]:
+        del reconnects[expired]
+    token = websocket.query_params.get("token", "")
+    reconnect = reconnects.get(token) if enforce_signatures else None
+    if reconnect is None and not tokens.consume(token):
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
     reason = call_block_reason()
@@ -500,20 +568,35 @@ async def handle_captain_relay(
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
     assert call_usage is not None
+    if reconnect is not None:
+        del reconnects[token]
     try:
         call = orchestrator.fork_call()
         app = websocket.scope.get("app")
         calls = getattr(getattr(app, "state", None), "calls", None)
         if isinstance(calls, list):
             calls.append(call)
-        session = CaptainRelaySession(call)
+        session = CaptainRelaySession(call, reconnect=reconnect)
+        interrupted = False
         try:
             await websocket.accept()
             await _run_call(websocket, session, max_call_seconds, call_block_reason, call_usage)
-        except WebSocketDisconnect:
+        except WebSocketDisconnect as exc:
+            interrupted = enforce_signatures and exc.code in _RECONNECT_CLOSE_CODES
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
+        if (
+            interrupted and session.preferences is not None and session.call_id != "call"
+            and session.deadline_at is not None
+        ):
+            expires_at = min(
+                session.deadline_at,
+                asyncio.get_running_loop().time() + call.sessions.window_seconds,
+            )
+            reconnects[token] = RelayReconnect(
+                session.call_id, session.preferences, session.deadline_at, expires_at
+            )
     finally:
         call_usage.finish()
 
@@ -525,7 +608,11 @@ async def _run_call(
     call_block_reason: Callable[[], str | None],
     call_usage: CallUsage,
 ) -> None:
-    deadline = asyncio.timeout(max_call_seconds)
+    started = asyncio.get_running_loop().time()
+    reconnecting = session.deadline_at is not None
+    if session.deadline_at is None:
+        session.deadline_at = started + call_seconds({}, max_call_seconds)
+    deadline = asyncio.timeout_at(session.deadline_at)
     guard_reason = None
 
     async def watch_limits() -> None:
@@ -545,7 +632,17 @@ async def _run_call(
                 # Stream cleanup can consume the timeout's cancellation.
                 while not deadline.expired():
                     raw = await websocket.receive_text()
+                    waiting_for_setup = session.preferences is None
                     await session.on_message(websocket, raw)
+                    if (
+                        waiting_for_setup and session.preferences is not None
+                        and "duration" in session.preferences and guard_reason is None
+                        and not reconnecting
+                    ):
+                        selected = started + call_seconds(session.preferences, max_call_seconds)
+                        if selected != session.deadline_at:
+                            session.deadline_at = selected
+                            deadline.reschedule(selected)
         except TimeoutError:
             if not deadline.expired():
                 raise

@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171721">
+  <title>Call the Captain</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,480&family=IBM+Plex+Sans:wght@400..480&display=swap">
+  <style>
+    :root {
+      color-scheme: dark;
+      --canvas: #171721;
+      --control: #272735;
+      --control-hover: #2f2f40;
+      --border: #e2e3ed;
+      --text-muted: #c3c3cc;
+      --text: #ededf3;
+      --accent: #5266eb;
+      --accent-hover: #4a5de0;
+      --on-accent: #ffffff;
+      --font-display: "Archivo", system-ui, sans-serif;
+      --font-body: "IBM Plex Sans", system-ui, sans-serif;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-swap: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      background: var(--canvas);
+      color: var(--text);
+      font: 400 1rem/1.5 var(--font-body);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body { margin: 0; }
+
+    button {
+      margin: 0;
+      border: 0;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .page {
+      min-height: 100dvh;
+      display: grid;
+      grid-template-rows: 1fr auto;
+      justify-items: center;
+      padding:
+        max(32px, env(safe-area-inset-top))
+        max(20px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom))
+        max(20px, env(safe-area-inset-left));
+    }
+
+    main {
+      /* The call button, the rings and the side controls all scale from --lamp.
+         It holds at 104px on phones and grows from about 900px wide, as far as
+         the viewport height leaves room for the rest of the page. */
+      --lamp: clamp(104px, min(12.4vw, 40vh - 200px - 0.46 * var(--widget)), 160px);
+      /* Gap between rings. The first term keeps the dial and both side controls
+         inside a 320px screen. The second widens the rings as the lamp grows. */
+      --step: clamp(6px, min((100vw - 284px) / 6, (var(--lamp) - 104px) * 0.25 + 12px), 24px);
+      --side: clamp(72px, var(--lamp) * 0.55, 88px);
+      /* Height the Turnstile widget takes when the challenge is switched on. */
+      --widget: 0px;
+      width: 100%;
+      max-width: clamp(480px, 44vw, 640px);
+      align-self: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .brand {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    h1 {
+      margin: 12px 0 0;
+      font: 480 clamp(1.625rem, 8.2vw, 2rem) / 1.15 var(--font-display);
+      font-stretch: 118%;
+      letter-spacing: 0.01em;
+    }
+
+    .lede {
+      margin: 12px 0 0;
+      max-width: 22rem;
+      color: var(--text-muted);
+      text-wrap: balance;
+    }
+
+    .preferences {
+      margin-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .lang {
+      display: inline-flex;
+      padding: 4px;
+      border: 1px solid rgb(226 227 237 / 0.16);
+      border-radius: 36px;
+      transition: opacity 200ms ease;
+    }
+
+    .lang button {
+      min-width: 56px;
+      height: 44px;
+      padding: 0 16px;
+      border: 1px solid transparent;
+      border-radius: 32px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+
+    .lang button[aria-pressed="true"] {
+      background: var(--control);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 480;
+    }
+
+    .lang:has(button:disabled) { opacity: 0.4; }
+    .lang button:disabled { cursor: default; }
+
+    .duration {
+      min-height: 44px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 32px;
+      background: var(--control);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.875rem;
+      color-scheme: dark;
+    }
+
+    .duration:disabled { opacity: 0.4; }
+
+    /* The lamp: time left, the call button inside its rings, then Mute. */
+    .lamp {
+      margin-top: 20px;
+      width: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      gap: clamp(6px, 2vw, 24px);
+    }
+
+    .dial {
+      position: relative;
+      width: calc(var(--lamp) + 6 * var(--step));
+      aspect-ratio: 1;
+      display: grid;
+      place-items: center;
+    }
+
+    /* Rings are off until a call is live, then follow the Captain's voice. */
+    .ring {
+      position: absolute;
+      border: 1px solid var(--text);
+      border-radius: 50%;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 300ms ease-out, scale 300ms ease-out;
+    }
+
+    .ring:nth-child(1) { inset: calc(2 * var(--step)); --rest: 0.2; --peak: 0.8; --swell: 0.02; --lag: 0ms; }
+    .ring:nth-child(2) { inset: var(--step); --rest: 0.11; --peak: 0.5; --swell: 0.035; --lag: 40ms; }
+    .ring:nth-child(3) { inset: 0; --rest: 0.05; --peak: 0.26; --swell: 0.05; --lag: 80ms; }
+
+    [data-state="live"] .ring { opacity: var(--rest); }
+
+    .primary {
+      grid-area: 1 / 1;
+      position: relative;
+      width: var(--lamp);
+      height: var(--lamp);
+      padding: 0 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: clamp(1rem, var(--lamp) * 0.125, 1.25rem);
+      font-weight: 480;
+      line-height: 1.2;
+      transition: background-color 200ms ease, color 200ms ease, opacity 200ms ease, scale 150ms ease-out;
+    }
+
+    /* The lamp is cobalt whenever it can be pressed. It goes grey only while a
+       refusal keeps it locked: the wait after a 429 or 503, or a refused origin. */
+    [data-lamp="dark"] #call {
+      background: var(--control);
+      color: var(--text);
+    }
+
+    @starting-style {
+      [data-lamp="dark"] #call {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+    }
+
+    .primary[aria-disabled="true"] {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    .slot {
+      display: flex;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 150ms ease-out, visibility 0s linear 150ms;
+    }
+
+    .slot:first-child { justify-content: flex-end; }
+
+    [data-timer] .slot:first-child,
+    [data-state="live"] .slot:last-child {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 200ms ease-out, visibility 0s;
+    }
+
+    .time {
+      width: min(var(--side), 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .time strong {
+      font-size: clamp(1rem, var(--lamp) * 0.125, 1.25rem);
+      font-weight: 480;
+      line-height: 1.3;
+    }
+
+    .caption {
+      font-size: clamp(0.75rem, var(--lamp) * 0.0875, 0.875rem);
+      line-height: 1.35;
+      letter-spacing: 0.01em;
+      color: var(--text-muted);
+    }
+
+    .mute {
+      width: min(var(--side), 100%);
+      aspect-ratio: 1;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border: 1px solid transparent;
+      border-radius: 50%;
+      background: var(--control);
+      transition: background-color 150ms ease, border-color 150ms ease, scale 150ms ease-out;
+    }
+
+    .mute .caption { color: var(--text); }
+
+    .mute[data-muted="true"] {
+      background: transparent;
+      border-color: var(--border);
+    }
+
+    .mic {
+      position: relative;
+      width: 20px;
+      height: 20px;
+    }
+
+    .mic svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transition: opacity 300ms var(--ease-swap);
+    }
+
+    .mic svg:last-child,
+    [data-muted="true"] .mic svg:first-child { opacity: 0; }
+    [data-muted="true"] .mic svg:last-child { opacity: 1; }
+
+    /* Status line: two lines are always reserved, so nothing below it moves. */
+    .status {
+      margin: 16px 0 0;
+      width: 100%;
+      max-width: 320px;
+      min-height: 3rem;
+      color: var(--text-muted);
+      text-wrap: balance;
+    }
+
+    .dots { display: none; }
+    [data-state="connecting"] .dots { display: inline; }
+
+    .dots i {
+      font-style: normal;
+      opacity: 0.25;
+      transition: opacity 400ms ease;
+    }
+
+    [data-beat="1"] .dots i:nth-child(1),
+    [data-beat="2"] .dots i:nth-child(-n + 2),
+    [data-beat="3"] .dots i { opacity: 1; }
+
+    /* The widget's height is reserved up front, so it does not push the page when it loads. */
+    main:has(#turnstile:not([data-site-key=""])) { --widget: 73px; }
+
+    #turnstile:not([data-site-key=""]) {
+      margin-top: 8px;
+      min-height: 65px;
+    }
+
+    .ask { margin-top: 32px; }
+
+    .ask p {
+      margin: 0 0 12px;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .chips {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      max-width: 30rem;
+    }
+
+    .chips li {
+      padding: 8px 14px;
+      border-radius: 32px;
+      background: var(--control);
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+    }
+
+    footer {
+      margin-top: 32px;
+      font-size: 0.75rem;
+      letter-spacing: 0.01em;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .primary:not([aria-disabled="true"]):active,
+    .mute:active { scale: 0.96; }
+
+    @media (hover: hover) and (pointer: fine) {
+      .primary:not([aria-disabled="true"]):hover { background: var(--accent-hover); }
+      [data-lamp="dark"] #call:not([aria-disabled="true"]):hover,
+      .mute:not([data-muted="true"]):hover { background: var(--control-hover); }
+      .mute[data-muted="true"]:hover { background: var(--control); }
+      .lang button:not(:disabled, [aria-pressed="true"]):hover { color: var(--text); }
+    }
+
+    @media (min-width: 48em) {
+      .page { padding-top: clamp(24px, 5vh, 40px); padding-bottom: 32px; }
+      h1 {
+        margin-top: 16px;
+        font-size: clamp(2.625rem, 1.05rem + 2.8vw, 3.5rem);
+      }
+      .lede {
+        margin-top: 16px;
+        max-width: none;
+        font-size: clamp(1rem, 0.79rem + 0.44vw, 1.125rem);
+      }
+      .preferences { margin-top: clamp(20px, 4vh, 32px); }
+      .lamp { margin-top: clamp(12px, 3vh, 24px); }
+      .ask { margin-top: clamp(20px, 3.5vh, 32px); }
+      footer { margin-top: clamp(16px, 3.5vh, 32px); }
+    }
+
+    /* Movement is opt-in. Without it the rings and icons change by opacity alone. */
+    @media (prefers-reduced-motion: no-preference) {
+      [data-state="live"] .ring {
+        opacity: calc(var(--rest) + var(--level, 0) * (var(--peak) - var(--rest)));
+        scale: calc(1 + var(--level, 0) * var(--swell));
+        transition: opacity 140ms ease-out var(--lag), scale 140ms ease-out var(--lag);
+      }
+
+      .slot:last-child { scale: 0.96; transition: opacity 150ms ease-out, scale 150ms ease-out, visibility 0s linear 150ms; }
+      [data-state="live"] .slot:last-child { scale: 1; transition: opacity 200ms var(--ease-out), scale 200ms var(--ease-out), visibility 0s; }
+
+      .mic svg { transition: opacity 300ms var(--ease-swap), scale 300ms var(--ease-swap), filter 300ms var(--ease-swap); }
+      .mic svg:last-child,
+      [data-muted="true"] .mic svg:first-child { scale: 0.25; filter: blur(4px); }
+      [data-muted="true"] .mic svg:last-child { scale: 1; filter: blur(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      [data-state="live"][data-voice="speaking"] .ring { opacity: var(--peak); }
+      [data-state="connecting"] .dots { display: none; }
+      [data-state="connecting"] #status-text::after { content: "…"; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <main data-state="loading">
+      <p class="brand">Berry-Mappemonde · 2027 expedition</p>
+      <h1>Call the Captain</h1>
+      <p class="lede">Ask where the boat is, what’s next, or hear the story of the voyage.</p>
+
+      <div class="preferences">
+        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-value="en">
+          <button type="button" value="en" aria-pressed="true" aria-label="English">EN</button>
+          <button type="button" value="fr" aria-pressed="false" aria-label="Français" lang="fr">FR</button>
+        </div>
+        <div class="lang" id="mode" role="group" aria-label="Call mode" data-value="chat">
+          <button type="button" value="chat" aria-pressed="true">Chat</button>
+          <button type="button" value="story" aria-pressed="false">Story</button>
+        </div>
+        <select class="duration" id="duration" aria-label="Story length" hidden>
+          <option value="2">2 min</option>
+          <option value="3">3 min</option>
+          <option value="5" selected>5 min</option>
+          <option value="10">10 min</option>
+          <option value="integral">Full story</option>
+        </select>
+      </div>
+
+      <div class="lamp">
+        <div class="slot">
+          <div class="time" role="timer">
+            <strong id="time-value">0:00</strong>
+            <span class="caption" id="time-caption">left</span>
+          </div>
+        </div>
+        <div class="dial" id="dial">
+          <span class="ring"></span><span class="ring"></span><span class="ring"></span>
+          <button type="button" class="primary" id="call" aria-disabled="true">Call</button>
+          <button type="button" class="primary" id="hang-up" hidden>Hang up</button>
+        </div>
+        <div class="slot">
+          <button type="button" class="mute" id="mute" disabled>
+            <span class="mic" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="7.25" y="2.25" width="5.5" height="9.5" rx="2.75"/><path d="M4.25 9.5a5.75 5.75 0 0 0 11.5 0M10 15.25v2.5"/></svg>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.75 8.5V5a2.75 2.75 0 0 0-5.2-1.25M7.25 7.5V9a2.75 2.75 0 0 0 4.3 2.27M4.25 9.5a5.75 5.75 0 0 0 9.6 4.27M15.75 9.5c0 .7-.12 1.36-.35 1.98M10 15.25v2.5M3 3l14 14"/></svg>
+            </span>
+            <span class="caption" id="mute-label">Mute</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="status" id="status" role="status"><span id="status-text">Loading…</span><span id="voice" aria-hidden="true"></span><span class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>
+      <div id="turnstile" data-site-key="__TURNSTILE_SITE_KEY__"></div>
+
+      <div class="ask">
+        <p id="ask-label">Try asking</p>
+        <ul class="chips" aria-labelledby="ask-label">
+          <li>Where’s the boat now?</li>
+          <li>What’s the next stop?</li>
+          <li>Tell me the story in 3 minutes</li>
+          <li lang="fr">Parlez-vous français ?</li>
+        </ul>
+      </div>
+    </main>
+    <footer>You’re talking to an AI · Not for navigation</footer>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js"
+          integrity="sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8"
+          crossorigin="anonymous"></script>
+  <script>
+    const root = document.querySelector('main');
+    const dial = document.querySelector('#dial');
+    const callButton = document.querySelector('#call');
+    const hangUpButton = document.querySelector('#hang-up');
+    const muteButton = document.querySelector('#mute');
+    const muteLabel = document.querySelector('#mute-label');
+    const language = document.querySelector('#language');
+    const mode = document.querySelector('#mode');
+    const duration = document.querySelector('#duration');
+    const statusText = document.querySelector('#status-text');
+    const voiceText = document.querySelector('#voice');
+    const timeValue = document.querySelector('#time-value');
+    const timeCaption = document.querySelector('#time-caption');
+    const challenge = document.querySelector('#turnstile');
+    const siteKey = challenge.dataset.siteKey;
+
+    // One entry per state. `text` is the status line, `label` the word on #call.
+    // `locked` means #call cannot be pressed, `dark` turns the lamp grey while a
+    // refusal keeps it locked, `reload` makes the retry reload the page.
+    const VIEWS = {
+      checking: { text: 'Running a security check…', locked: true },
+      ready: { text: 'Ready. Your browser will ask to use your microphone.' },
+      asking: { text: 'Allow the microphone to start the call.', locked: true },
+      blocked: {
+        text: 'Microphone blocked. Allow it in your browser’s site settings.',
+        label: 'Try again',
+      },
+      connecting: { text: 'Connecting to the Captain' },
+      live: {},
+      ended: { text: 'Call ended.', label: 'Call again' },
+      busy: {
+        text: 'The Captain can’t take calls right now. Try again when the countdown ends.',
+        label: 'Try again',
+        dark: true,
+        locked: true,
+      },
+      limited: {
+        text: 'Too many tries. Try again when the countdown ends.',
+        label: 'Try again',
+        dark: true,
+        locked: true,
+      },
+      refused: { text: 'Calls aren’t allowed from this web address.', dark: true, locked: true },
+      error: { text: 'The call didn’t connect.', label: 'Try again' },
+    };
+    const ATTEMPTING = new Set(['asking', 'connecting', 'live']);
+    const TIME_UP = 'That’s the time limit. Call again to keep talking.';
+    const MIC_TROUBLE = 'Couldn’t reach your microphone. Check it’s connected.';
+
+    let state = 'loading';
+    let view = {};
+    let challengeToken = '';
+    let widget;
+    let device = null;
+    let call = null;
+    // Bumped whenever a call attempt starts or ends, so a slow step can tell it lost.
+    let attempt = 0;
+    let microphone = 'prompt';
+    let maxCallSeconds = 0;
+    let callEndsAt = 0;
+    let ticker = 0;
+    let beat = 0;
+    let speaking = false;
+    let reconnecting = false;
+    let level = 0;
+    let lastLoud = 0;
+    let lastPaint = 0;
+
+    // Says `text` in the status line, to screen readers too.
+    function announce(text) {
+      statusText.classList.remove('sr-only');
+      voiceText.textContent = '';
+      if (statusText.textContent !== text) statusText.textContent = text;
+    }
+
+    // Shows who is talking without announcing every turn over the call audio.
+    // `spoken` is announced once, when it changes.
+    function showVoice(text, spoken) {
+      statusText.classList.add('sr-only');
+      if (spoken && statusText.textContent !== spoken) statusText.textContent = spoken;
+      voiceText.textContent = text;
+    }
+
+    function updateControls() {
+      const locked = Boolean(
+        view.locked || (!view.reload && (!window.Twilio?.Device || (siteKey && !challengeToken)))
+      );
+      callButton.setAttribute('aria-disabled', String(locked));
+      for (const option of document.querySelectorAll('.preferences button')) {
+        option.disabled = ATTEMPTING.has(state);
+      }
+      duration.disabled = ATTEMPTING.has(state);
+      const muted = call?.isMuted() ?? false;
+      muteButton.disabled = state !== 'live';
+      muteButton.dataset.muted = String(muted);
+      muteLabel.textContent = muted ? 'Unmute' : 'Mute';
+    }
+
+    function show(next, overrides) {
+      state = next;
+      view = { ...VIEWS[next], ...overrides };
+      root.dataset.state = next;
+      root.dataset.lamp = view.dark ? 'dark' : 'lit';
+      callButton.textContent = view.label ?? 'Call';
+      hangUpButton.textContent = next === 'connecting' ? 'Cancel' : 'Hang up';
+
+      // #call and #hang-up share one spot. Keep keyboard focus on whichever shows.
+      const hangUpShows = next === 'connecting' || next === 'live';
+      const focused = document.activeElement;
+      callButton.hidden = hangUpShows;
+      hangUpButton.hidden = !hangUpShows;
+      if (hangUpShows && focused === callButton) hangUpButton.focus({ preventScroll: true });
+      if (!hangUpShows && (focused === hangUpButton || focused === muteButton)) {
+        callButton.focus({ preventScroll: true });
+      }
+
+      clearInterval(beat);
+      delete root.dataset.beat;
+      if (next === 'connecting') {
+        let step = 0;
+        beat = setInterval(() => { root.dataset.beat = String(step++ % 4); }, 400);
+      }
+
+      if (next === 'live') showCall('Connected to the Captain.');
+      else announce(view.text);
+      updateControls();
+    }
+
+    function showCall(spoken) {
+      if (state !== 'live' || !call) return;
+      root.dataset.voice = speaking ? 'speaking' : 'listening';
+      if (reconnecting) announce('Connection lost. Reconnecting…');
+      else if (call.isMuted()) announce('You’re muted. The Captain can’t hear you.');
+      else showVoice(speaking ? 'The Captain is speaking.' : 'The Captain is listening.', spoken);
+      updateControls();
+    }
+
+    function startCountdown(seconds, caption, onZero) {
+      stopCountdown();
+      const endsAt = Date.now() + seconds * 1000;
+      let warned = false;
+      timeCaption.textContent = caption;
+      root.dataset.timer = caption;
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+        timeValue.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+        if (state === 'live' && left === 30 && !warned && seconds > 30) {
+          warned = true;
+          if (!reconnecting && !call?.isMuted()) statusText.textContent = '30 seconds left.';
+        }
+        if (!left) onZero?.();
+      };
+      tick();
+      ticker = setInterval(tick, 250);
+      return endsAt;
+    }
+
+    function stopCountdown() {
+      clearInterval(ticker);
+      delete root.dataset.timer;
+    }
+
+    function finish(next, overrides) {
+      attempt += 1;
+      const previousDevice = device;
+      device = null;
+      call = null;
+      previousDevice?.destroy();
+      stopCountdown();
+      callEndsAt = 0;
+      speaking = false;
+      reconnecting = false;
+      level = 0;
+      dial.style.removeProperty('--level');
+      delete root.dataset.voice;
+      show(next, overrides);
+    }
+
+    function permissionDenied(error) {
+      return error?.code === 31401 || ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name);
+    }
+
+    function finishWithError(error) {
+      if (permissionDenied(error)) finish('blocked');
+      else if (error?.code === 31402) finish('error', { text: MIC_TROUBLE });
+      else finish('error', state === 'live' ? { text: 'The call dropped.' } : undefined);
+    }
+
+    // Back to idle. The heads-up about the microphone prompt is dropped once it is allowed.
+    function rest() {
+      if (siteKey && !challengeToken) show('checking');
+      else show('ready', microphone === 'granted' ? { text: 'Ready.' } : undefined);
+    }
+
+    async function readMicrophonePermission() {
+      try {
+        microphone = (await navigator.permissions.query({ name: 'microphone' })).state;
+      } catch {
+        microphone = 'prompt';
+      }
+    }
+
+    // Asks for the microphone before a token is spent, so a blocked mic costs no call attempt.
+    async function microphoneAllowed(current) {
+      await readMicrophonePermission();
+      if (!current()) return false;
+      if (microphone === 'denied') {
+        finish('blocked');
+        return false;
+      }
+      if (microphone === 'granted' || !navigator.mediaDevices?.getUserMedia) return true;
+      show('asking');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        for (const track of stream.getTracks()) track.stop();
+        microphone = 'granted';
+        return current();
+      } catch (error) {
+        if (!current()) return false;
+        if (permissionDenied(error)) finish('blocked');
+        else finish('error', { text: MIC_TROUBLE });
+        return false;
+      }
+    }
+
+    // Returns the token, or null after showing why there is none.
+    async function getToken(current, params) {
+      const headers = challengeToken ? { 'X-Turnstile-Token': challengeToken } : {};
+      let response;
+      let body = {};
+      try {
+        response = await fetch(`/webrtc/token?${new URLSearchParams(params)}`, {
+          headers, mode: 'same-origin', referrerPolicy: 'same-origin', cache: 'no-store',
+        });
+        body = await response.json();
+      } catch {
+        // No connection, or a reply that is not JSON: handled as a failed attempt below.
+      } finally {
+        if (siteKey) {
+          challengeToken = '';
+          window.turnstile.reset(widget);
+        }
+      }
+      if (!current()) return null;
+      if (response?.ok && typeof body.token === 'string') {
+        maxCallSeconds = Number(body.max_call_seconds) > 0 ? Number(body.max_call_seconds) : 0;
+        return body.token;
+      }
+      if (response?.status === 429 || response?.status === 503) {
+        // Both mean "not now". Lock the button and count down to the next try:
+        // the server's Retry-After when it sends one, otherwise a minute.
+        const wait = Number.parseInt(response.headers.get('Retry-After'), 10);
+        finish(response.status === 429 ? 'limited' : 'busy');
+        startCountdown(wait > 0 ? wait : 60, 'wait', () => {
+          stopCountdown();
+          rest();
+        });
+      } else if (response?.status === 403) {
+        if (body.detail === 'Origin is not allowed') finish('refused');
+        else finish('error', { text: 'The security check didn’t pass.' });
+      } else {
+        finish('error', response ? undefined : { text: 'Couldn’t reach the Captain. Check your connection.' });
+      }
+      return null;
+    }
+
+    function onVolume(_inputVolume, outputVolume) {
+      const now = performance.now();
+      const target = Math.min(1, outputVolume * 3);
+      level += (target - level) * (target > level ? 0.6 : 0.15);
+      if (target > 0.08) lastLoud = now;
+      if (now - lastPaint > 50) {
+        lastPaint = now;
+        dial.style.setProperty('--level', level.toFixed(2));
+      }
+      // Hold "speaking" across the gaps between words.
+      const nowSpeaking = now - lastLoud < 600;
+      if (nowSpeaking !== speaking) {
+        speaking = nowSpeaking;
+        showCall();
+      }
+    }
+
+    async function startCall() {
+      const mine = ++attempt;
+      const current = () => mine === attempt;
+      const params = { lang: language.dataset.value, mode: mode.dataset.value };
+      if (params.mode === 'story') params.duration = duration.value;
+      if (!(await microphoneAllowed(current))) return;
+      show('connecting');
+      const token = await getToken(current, params);
+      if (!token) return;
+
+      try {
+        const nextDevice = new window.Twilio.Device(token);
+        device = nextDevice;
+        nextDevice.on('error', (error) => {
+          if (device === nextDevice) finishWithError(error);
+        });
+        nextDevice.on('unregistered', () => {
+          if (device !== nextDevice) return;
+          if (state === 'live') {
+            reconnecting = true;
+            showCall();
+          } else {
+            finish('error', { text: 'The calling service disconnected. Try again.' });
+          }
+        });
+        nextDevice.on('registered', () => {
+          if (device === nextDevice && reconnecting && call?.status() === 'open') {
+            reconnecting = false;
+            showCall('Reconnected.');
+          }
+        });
+        const nextCall = await nextDevice.connect({ params });
+        if (device !== nextDevice) {
+          nextCall.disconnect();
+          return;
+        }
+        call = nextCall;
+        const connected = () => {
+          if (call !== nextCall || state === 'live') return;
+          show('live');
+          if (maxCallSeconds) callEndsAt = startCountdown(maxCallSeconds, 'left');
+        };
+        nextCall.on('accept', connected);
+        nextCall.on('mute', () => {
+          if (call === nextCall) showCall('Microphone on.');
+        });
+        nextCall.on('volume', (inputVolume, outputVolume) => {
+          if (call === nextCall) onVolume(inputVolume, outputVolume);
+        });
+        nextCall.on('reconnecting', () => {
+          if (call !== nextCall) return;
+          reconnecting = true;
+          showCall();
+        });
+        nextCall.on('reconnected', () => {
+          if (call !== nextCall) return;
+          reconnecting = false;
+          showCall('Reconnected.');
+        });
+        const ended = () => {
+          if (call !== nextCall) return;
+          // The server hangs up at the limit, so a hang-up near zero is the limit.
+          const timeUp = callEndsAt && Date.now() >= callEndsAt - 2000;
+          finish('ended', timeUp ? { text: TIME_UP } : undefined);
+        };
+        for (const event of ['disconnect', 'cancel', 'reject']) nextCall.on(event, ended);
+        nextCall.on('error', (error) => {
+          if (call === nextCall) finishWithError(error);
+        });
+        if (nextCall.status() === 'open') connected();
+        if (nextCall.status() === 'closed') ended();
+      } catch (error) {
+        if (current()) finishWithError(error);
+      }
+    }
+
+    callButton.addEventListener('click', () => {
+      if (callButton.getAttribute('aria-disabled') === 'true') return;
+      if (view.reload) location.reload();
+      else startCall();
+    });
+
+    hangUpButton.addEventListener('click', () => {
+      if (state === 'live') finish('ended');
+      else finish('ready', { text: 'Call cancelled.' });
+    });
+
+    muteButton.addEventListener('click', () => call?.mute(!call.isMuted()));
+
+    for (const group of [language, mode]) {
+      for (const option of group.querySelectorAll('button')) {
+        option.addEventListener('click', () => {
+          group.dataset.value = option.value;
+          for (const other of group.querySelectorAll('button')) {
+            other.setAttribute('aria-pressed', String(other === option));
+          }
+          const french = language.dataset.value === 'fr';
+          mode.lang = duration.lang = language.dataset.value;
+          mode.setAttribute('aria-label', french ? 'Mode d’appel' : 'Call mode');
+          mode.querySelector('[value="chat"]').textContent = french ? 'Discuter' : 'Chat';
+          mode.querySelector('[value="story"]').textContent = french ? 'Récit' : 'Story';
+          duration.setAttribute('aria-label', french ? 'Durée du récit' : 'Story length');
+          duration.querySelector('[value="integral"]').textContent = french ? 'Récit intégral' : 'Full story';
+          duration.hidden = mode.dataset.value !== 'story';
+        });
+      }
+    }
+
+    function boot() {
+      if (!window.Twilio?.Device) {
+        show('error', { text: 'The calling service failed to load.', label: 'Reload', reload: true });
+        return;
+      }
+      if (!siteKey) {
+        rest();
+        return;
+      }
+      show('checking');
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.addEventListener('load', () => {
+        widget = window.turnstile.render(challenge, {
+          sitekey: siteKey,
+          action: 'webrtc-call',
+          theme: 'dark',
+          callback: (token) => {
+            challengeToken = token;
+            if (state === 'checking') rest();
+            else updateControls();
+          },
+          'expired-callback': () => {
+            challengeToken = '';
+            if (state === 'ready') rest();
+            else updateControls();
+          },
+          'error-callback': () => {
+            challengeToken = '';
+            if (state === 'checking' || state === 'ready') {
+              show('error', { text: 'The security check didn’t pass.', label: 'Reload', reload: true });
+            } else {
+              updateControls();
+            }
+          },
+        });
+      });
+      script.addEventListener('error', () => {
+        show('error', { text: 'The security check failed to load.', label: 'Reload', reload: true });
+      });
+      document.head.append(script);
+    }
+
+    readMicrophonePermission().then(boot);
+  </script>
+</body>
+</html>

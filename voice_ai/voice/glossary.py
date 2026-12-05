@@ -11,12 +11,25 @@ import re
 
 STT_HINTS: tuple[str, ...] = (
     "Berry-Mappemonde",
+    "Saint-Maur",
     "La Rochelle",
-    "Mayotte",
+    "Ajaccio",
+    "Fort-de-France",
+    "Pointe-à-Pitre",
+    "Gustavia",
+    "Marigot",
+    "Cayenne",
+    "Saint-Pierre",
+    "Papeete",
     "Mata-Utu",
     "Nouméa",
-    "nautical miles",
+    "Dzaoudzi",
+    "Tromelin",
+    "Saint-Gilles",
+    "Europa",
     "milles nautiques",
+    "Mayotte",
+    "nautical miles",
     "Beaufort",
 )
 

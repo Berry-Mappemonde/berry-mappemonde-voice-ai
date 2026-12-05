@@ -160,6 +160,9 @@ def conversation_relay_attributes(
         "elevenlabsTextNormalization": "off",
         "applicationReconnect": "true",
         "interruptible": "any",
+        "welcomeGreetingInterruptible": "any",
+        "interruptSensitivity": "medium",
+        "dtmfDetection": "true",
         "hints": stt_hints(),
     }
 
