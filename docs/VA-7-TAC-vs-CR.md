@@ -1,5 +1,10 @@
 # VA-7 — Agent Connect vs Conversation Relay
 
+> **Status:** Archived Architecture Decision Record (ADR)
+> **Decision Date:** December 2, 2026 (archived December 5, 2026)
+> **Outcome:** Raw Twilio `<ConversationRelay>` retained and implemented on `dev/voice-ai`.
+> **Verification Note:** Live PSTN/WebRTC hypotheses below (time-to-first-audio, FR/EN `utteranceUntilInterrupt` barge-in precision, and WebSocket reconnection behavior) remain marked as unverified pending live Twilio credit activation.
+
 Spike notes for Clément's **8 December 2026** decision (Q2): which voice stack Berry-Mappemonde's Captain should build on for the Twilio Voice AI Hackathon.
 
 This note compares two ways of talking to the **same** Twilio voice product:
