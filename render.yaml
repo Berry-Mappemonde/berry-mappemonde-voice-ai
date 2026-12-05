@@ -36,6 +36,14 @@ services:
         sync: false
       - key: TWILIO_API_KEY_SECRET
         sync: false
+      - key: WEBRTC_ENABLED
+        value: "false"
+      - key: WEBRTC_ALLOWED_ORIGINS
+        sync: false
+      - key: TURNSTILE_SITE_KEY
+        sync: false
+      - key: TURNSTILE_SECRET
+        sync: false
       - key: ELEVENLABS_VOICE_ID_EN
         sync: false
       - key: ELEVENLABS_VOICE_ID_FR

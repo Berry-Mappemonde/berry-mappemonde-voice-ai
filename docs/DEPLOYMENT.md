@@ -27,12 +27,13 @@ That factory is the only served Captain. `voice_ai.app.main:create_app` remains 
 Routes that do exist today:
 
 - `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML for admitted calls. A missing or bad signature is `403`. When calls are blocked, it returns a bilingual message and hangs up without issuing a token.
-- `GET` is not accepted on `/twiml`.
+- `/twiml` also accepts signed `GET` requests. Configure the TwiML App to use `POST`.
 - `/ws` accepts only a socket with a valid, unused token issued by that process in the last 120 seconds, and checks the call block again before accepting. The token store is in memory, so the web service must stay at one instance.
 - `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
+- `GET /call` and `GET /webrtc/token` exist only when `WEBRTC_ENABLED` is `1`, `true`, or `yes`. Browser calls use the same Captain, TwiML App, and Conversation Relay as phone calls.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings and `PUBLIC_BASE_URL` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_TWIML_APP_SID` are present in the contract and are not read by the voice path today. Handoff opens a ticket. The TwiML has no `<Dial>`.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings and `PUBLIC_BASE_URL` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. Phone handoff opens a callback ticket. The TwiML has no `<Dial>`.
 
 ## 1. Merge first
 
@@ -57,9 +58,9 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | Key | What to enter |
 |---|---|
 | `TWILIO_AUTH_TOKEN` | Auth token of the Twilio account that will sign `POST /twiml` |
-| `TWILIO_ACCOUNT_SID` | Same account. Reserved for the week-6 Messages API call. Unused today |
-| `TWILIO_PHONE_NUMBER` | E.164 voice number. Reserved as the week-6 SMS sender. Unused today |
-| `TWILIO_TWIML_APP_SID` | TwiML App SID, for your own record. The process does not read it |
+| `TWILIO_ACCOUNT_SID` | Same account. Used for browser access tokens and for configured SMS delivery |
+| `TWILIO_PHONE_NUMBER` | E.164 voice number used as the sender for configured SMS delivery |
+| `TWILIO_TWIML_APP_SID` | SID of the existing TwiML App that points to `POST /twiml`. Required for browser calling |
 | `ELEVENLABS_VOICE_ID_EN` | ElevenLabs **voice id** (not the display name) for the English Captain. 8 to 40 letters or digits |
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
 | `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
@@ -69,7 +70,9 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
-| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key for the week-6 Messages API SMS sender |
+| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key used to sign browser access tokens and authenticate configured SMS delivery |
+| `WEBRTC_ALLOWED_ORIGINS` | Comma-separated exact origins where judges open `/call`, including the scheme and any non-default port. Omit paths and trailing slashes |
+| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` | Optional Cloudflare Turnstile widget keys. Set both and authorize the `/call` hostnames in Cloudflare, or leave both unset |
 | `MAX_CALL_SECONDS` | Optional positive integer. Defaults to 300 seconds from WebSocket acceptance. An invalid value logs a warning and uses 300 |
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
@@ -86,6 +89,7 @@ Already set by the blueprint, not secrets:
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 | `LLM_FIRST_TOKEN_TIMEOUT_S` | `3.0`. Seconds each provider in `LLM_CHAIN` gets to produce its first token |
 | `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
+| `WEBRTC_ENABLED` | Defaults to `false`. Set `true` and redeploy to expose browser calling |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
 | `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
@@ -117,6 +121,14 @@ How a turn is routed:
 Transparency logs name the provider and model that actually answered (`ai_source` `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
 
 **Worst case for live-call calibration.** When every provider is slow, the caller hears about `n × LLM_FIRST_TOKEN_TIMEOUT_S + 1 s` of silence before the canned line (two providers at `3.0`: about 7 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard Gemini outage normally reaches NIM within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above Gemini's slow tail.
+
+### Browser calling
+
+Complete the Twilio account and webhook checks below. Set the existing TwiML App SID, the Twilio account SID, and an API key and secret from that account. Set `WEBRTC_ALLOWED_ORIGINS` to the HTTPS origin where judges will open `/call`, then set `WEBRTC_ENABLED=true` and deploy. For Turnstile, set the public site key and secret in the dashboard before deploying. The page sends the response in `X-Turnstile-Token` and the server verifies it with Cloudflare before issuing a token. [Twilio Access Tokens](https://www.twilio.com/docs/iam/access-tokens) · [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/)
+
+The server signs an outgoing-only token locally for the configured TwiML App. It expires after five minutes. The kill switch and cost guard block new tokens and still apply at `/twiml` and `/ws`. Token requests are limited to five per IP per one-minute window on this instance. Render's public ingress supplies the rightmost `X-Forwarded-For` address. Keep browser calling behind an ingress that appends the client address if you run it elsewhere. The origin allow-list controls which browser origins can request a token. Enable Turnstile if you need bot checks on the public endpoint.
+
+Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page sends the selected `lang` as a Twilio connect parameter, and `/twiml` uses it to select the greeting and initial voice. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
 
 ### Snapshot loop on the web service
 
@@ -190,7 +202,7 @@ Walk this before the number is public, and again before any SMS, handoff, or cal
 - [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. The process reads it. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
 - [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
 - [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
-- [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. To stop reaching a bad deploy immediately, unassign the number from the TwiML App or clear its Voice URL.
+- [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. Clearing the TwiML App's Voice URL immediately stops both phone and browser calls from reaching a bad deploy. Unassigning the phone number stops calls to that number.
 - [ ] The snapshot loop has completed one cycle with boat coordinates set, and `/var/data/snapshots` contains the four snapshot files.
 - [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.
 - [ ] The zero-money checks in the next section pass on the commit you are about to serve.
