@@ -18,6 +18,7 @@ DTMF is ignored. No payment is taken.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -34,6 +35,7 @@ from voice_ai.app.language import (
 )
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
 from voice_ai.narration.controller import LiveNarration
 from voice_ai.narration.pacing import (
@@ -57,6 +59,7 @@ logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
 _UNAUTHORIZED_CLOSE = 1008
+_GUARD_POLL_SECONDS = 0.25
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
 
 
@@ -509,6 +512,7 @@ async def handle_captain_relay(
     tokens: CallTokenStore,
     max_call_seconds: float,
     call_block_reason: Callable[[], str | None],
+    call_usage: CallUsage | None,
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
@@ -516,21 +520,57 @@ async def handle_captain_relay(
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
     reason = call_block_reason()
+    if call_usage is None:
+        reason = reason or "call usage is unconfigured"
+    elif reason is None:
+        reason = call_usage.start()
     if reason is not None:
         logger.warning("inbound relay refused: %s", reason)
         await websocket.close(code=_UNAUTHORIZED_CLOSE)
         return
-    call = orchestrator.fork_call()
-    app = websocket.scope.get("app")
-    calls = getattr(getattr(app, "state", None), "calls", None)
-    if isinstance(calls, list):
-        calls.append(call)
-    await websocket.accept()
-    session = CaptainRelaySession(call)
+    assert call_usage is not None
     try:
-        deadline = asyncio.timeout(max_call_seconds)
+        call = orchestrator.fork_call()
+        app = websocket.scope.get("app")
+        calls = getattr(getattr(app, "state", None), "calls", None)
+        if isinstance(calls, list):
+            calls.append(call)
+        session = CaptainRelaySession(call)
+        try:
+            await websocket.accept()
+            await _run_call(websocket, session, max_call_seconds, call_block_reason, call_usage)
+        except WebSocketDisconnect:
+            logger.info("conversation relay socket closed")
+        finally:
+            await session.aclose()
+    finally:
+        call_usage.finish()
+
+
+async def _run_call(
+    websocket: WebSocket,
+    session: CaptainRelaySession,
+    max_call_seconds: float,
+    call_block_reason: Callable[[], str | None],
+    call_usage: CallUsage,
+) -> None:
+    deadline = asyncio.timeout(max_call_seconds)
+    guard_reason = None
+
+    async def watch_limits() -> None:
+        nonlocal guard_reason
+        while not deadline.expired():
+            guard_reason = call_block_reason() or call_usage.minute_block_reason()
+            if guard_reason is not None:
+                deadline.reschedule(asyncio.get_running_loop().time())
+                return
+            await asyncio.sleep(_GUARD_POLL_SECONDS)
+
+    watchdog = None
+    try:
         try:
             async with deadline:
+                watchdog = asyncio.create_task(watch_limits())
                 # Stream cleanup can consume the timeout's cancellation.
                 while not deadline.expired():
                     raw = await websocket.receive_text()
@@ -538,21 +578,27 @@ async def handle_captain_relay(
         except TimeoutError:
             if not deadline.expired():
                 raise
-        if deadline.expired():
-            logger.info("conversation relay reached its call time limit")
-            await session._cancel_stream()
-            goodbye = (
-                "Nous avons atteint la durée maximale de l'appel. Au revoir."
-                if session.language == "fr-FR"
-                else "We've reached the call time limit. Goodbye."
-            )
-            await session._send_json(
-                websocket,
-                {"type": "text", "token": clean_speech(goodbye, session.language), "last": True},
-            )
-            await websocket.send_json({"type": "end"})
-            await websocket.close()
-    except WebSocketDisconnect:
-        logger.info("conversation relay socket closed")
     finally:
-        await session.aclose()
+        if watchdog is not None:
+            watchdog.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watchdog
+
+    if not deadline.expired():
+        return
+    await session._cancel_stream()
+    if guard_reason is not None:
+        logger.warning("active relay ended: %s", guard_reason)
+    else:
+        logger.info("conversation relay reached its call time limit")
+        goodbye = (
+            "Nous avons atteint la durée maximale de l'appel. Au revoir."
+            if session.language == "fr-FR"
+            else "We've reached the call time limit. Goodbye."
+        )
+        await session._send_json(
+            websocket,
+            {"type": "text", "token": clean_speech(goodbye, session.language), "last": True},
+        )
+    await session._send_json(websocket, {"type": "end"})
+    await websocket.close()

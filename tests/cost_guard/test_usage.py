@@ -2,11 +2,45 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
+from voice_ai.cost_guard import usage
 from voice_ai.cost_guard.errors import UsagePayloadError
 from voice_ai.cost_guard.store import KillSwitchStore
-from voice_ai.cost_guard.usage import apply_usage_trigger, normalize_triggered_at
+from voice_ai.cost_guard.usage import CallUsage, apply_usage_trigger, normalize_triggered_at
+
+
+def test_call_usage_counts_overlapping_sessions_and_rolls_over_at_utc_midnight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tick = 0.0
+    start = datetime(2026, 12, 5, 23, 59, 20, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (start + timedelta(seconds=tick)).astimezone(tz)
+
+    monkeypatch.setattr(usage, "monotonic", lambda: tick)
+    monkeypatch.setattr(usage, "datetime", Clock)
+    tracker = CallUsage(daily_minutes=1, max_concurrent_calls=2)
+    assert tracker.start() is None
+    tick = 10.0
+    assert tracker.start() is None
+    tick = 34.0
+    assert tracker.minute_block_reason() is None  # 34 + 24 seconds
+    tick = 35.0
+    assert tracker.minute_block_reason() == "daily call minutes cap reached"
+    tick = 42.0
+    assert tracker.minute_block_reason() is None  # 2 seconds each in the new day
+    tracker.finish()
+    tick = 97.0
+    assert tracker.minute_block_reason() is None
+    tick = 98.0
+    assert tracker.minute_block_reason() == "daily call minutes cap reached"
+    tracker.finish()
 
 
 def test_price_total_at_the_cap_trips() -> None:

@@ -125,7 +125,7 @@ def captain_client(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
     monkeypatch.delenv("KILL_SWITCH", raising=False)
-    monkeypatch.delenv("VOICE_AI_COST_CAP_USD", raising=False)
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     _set_voices(monkeypatch)
     captain = CaptainOrchestrator(

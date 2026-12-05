@@ -30,6 +30,8 @@ def test_handoff_matches_words_not_substrings() -> None:
     assert wants_handoff("I need a human.") is True
     assert wants_handoff("Use a screwdriver on the hatch.") is False
     assert wants_handoff("Humanity is watching the voyage.") is False
+    assert wants_handoff("How many crew members are on board?") is False
+    assert wants_handoff("Combien de membres d’équipage sont à bord ?") is False
 
 
 def test_eta_marina_and_zone_are_unavailable_topics() -> None:

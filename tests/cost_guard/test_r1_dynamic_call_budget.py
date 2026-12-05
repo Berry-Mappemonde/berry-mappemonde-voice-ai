@@ -242,7 +242,7 @@ def test_kill_switch_stays_a_separate_gate(monkeypatch: pytest.MonkeyPatch) -> N
     budget = resolve_call_budget(mode="full")
     assert budget.max_call_seconds == ABSOLUTE_CALL_CEILING_SECONDS
     monkeypatch.setenv("KILL_SWITCH", "false")
-    assert _call_block_reason(None) is None
+    assert _call_block_reason(None) == "cost guard is unconfigured"
     assert resolve_call_budget(mode="full").max_call_seconds == ABSOLUTE_CALL_CEILING_SECONDS
 
 

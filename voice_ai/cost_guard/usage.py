@@ -10,11 +10,82 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from time import monotonic
 
+from voice_ai.cost_guard.config import (
+    DAILY_CALL_MINUTES_CAP_ENV,
+    DEFAULT_DAILY_CALL_MINUTES_CAP,
+    DEFAULT_MAX_CONCURRENT_CALLS,
+    MAX_CONCURRENT_CALLS_ENV,
+    positive_limit_from_env,
+)
 from voice_ai.cost_guard.errors import UsagePayloadError
 from voice_ai.cost_guard.store import KillSwitchState, KillSwitchStore, format_timestamp
 
 _MAX_STAMP_CHARS = 128
+
+
+class CallUsage:
+    """Aggregate elapsed time for all relay sockets in one process, per UTC day.
+
+    The relay's event loop owns this counter. Admission and reservation run
+    together without yielding, so two sockets cannot claim the same slot.
+    """
+
+    def __init__(self, *, daily_minutes: int, max_concurrent_calls: int) -> None:
+        if daily_minutes < 1 or max_concurrent_calls < 1:
+            raise ValueError("relay usage limits must be positive")
+        self._cap_seconds = daily_minutes * 60
+        self._max_concurrent = max_concurrent_calls
+        self._active = 0
+        self._seconds = 0.0
+        self._last_tick = monotonic()
+        self._day = datetime.now(UTC).date()
+
+    @classmethod
+    def from_env(cls) -> CallUsage:
+        return cls(
+            daily_minutes=positive_limit_from_env(
+                DAILY_CALL_MINUTES_CAP_ENV, DEFAULT_DAILY_CALL_MINUTES_CAP
+            ),
+            max_concurrent_calls=positive_limit_from_env(
+                MAX_CONCURRENT_CALLS_ENV, DEFAULT_MAX_CONCURRENT_CALLS
+            ),
+        )
+
+    def minute_block_reason(self) -> str | None:
+        self._account_elapsed()
+        if self._seconds >= self._cap_seconds:
+            return "daily call minutes cap reached"
+        return None
+
+    def admission_block_reason(self) -> str | None:
+        reason = self.minute_block_reason()
+        if reason is None and self._active >= self._max_concurrent:
+            return "concurrent call limit reached"
+        return reason
+
+    def start(self) -> str | None:
+        reason = self.admission_block_reason()
+        if reason is None:
+            self._active += 1
+        return reason
+
+    def finish(self) -> None:
+        self._account_elapsed()
+        self._active -= 1
+
+    def _account_elapsed(self) -> None:
+        tick = monotonic()
+        elapsed = tick - self._last_tick
+        self._last_tick = tick
+        now = datetime.now(UTC)
+        if now.date() != self._day:
+            self._day = now.date()
+            self._seconds = 0.0
+            midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            elapsed = min(elapsed, (now - midnight).total_seconds())
+        self._seconds += elapsed * self._active
 
 
 def apply_usage_trigger(

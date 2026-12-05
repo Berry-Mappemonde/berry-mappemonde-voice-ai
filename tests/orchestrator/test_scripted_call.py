@@ -57,6 +57,7 @@ async def test_scripted_call_covers_the_voice_plane(
     monkeypatch.setattr(urllib.request, "urlopen", _refuse_network)
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
     monkeypatch.setenv("GEMINI_API_KEY", GEMINI_SECRET)
     monkeypatch.setenv("VOICE_AI_CALLER_SALT", CALLER_SALT)
 

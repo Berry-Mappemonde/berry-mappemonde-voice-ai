@@ -85,13 +85,45 @@ _STOPS = (
     ("cape verde", "cape-verde-mpa"),
 )
 _HANDOFF = (
-    "crew",
-    "human",
-    "equipage",
-    "équipage",
-    "un humain",
-    "une personne",
-    "quelqu'un",
+    "get the crew",
+    "hand me to the crew",
+    "talk to the crew",
+    "speak to the crew",
+    "speak with the crew",
+    "talk to a human",
+    "speak to a human",
+    "speak with a human",
+    "transfer me to a human",
+    "connect me to a human",
+    "i need a human",
+    "i want a human",
+    "i want un humain",
+    "call me back",
+    "request a callback",
+    "passez-moi l'équipage",
+    "passez moi l'équipage",
+    "parler à l'équipage",
+    "parler à un humain",
+    "parler à une personne",
+    "parler à quelqu'un",
+    "rappelez-moi",
+    "rappelez moi",
+    "demander un rappel",
+)
+_CREW_FACTS = (
+    "how many crew members",
+    "how many are in the crew",
+    "how many people are in the crew",
+    "how many people are on the crew",
+    "crew size",
+    "size of the crew",
+    "combien de membres d'équipage",
+    "combien de membres dans l'équipage",
+    "combien de personnes dans l'équipage",
+    "combien de personnes y a-t-il dans l'équipage",
+    "combien d'équipiers",
+    "combien de personnes compte l'équipage",
+    "taille de l'équipage",
 )
 _NARRATION = (
     "raconte-moi le voyage",
@@ -169,6 +201,8 @@ def select_tool(text: str) -> str | None:
     """Return the Track 1 tool name for ``text``, or ``None`` when none fits."""
 
     folded = normalize_utterance(text)
+    if _contains(folded, _CREW_FACTS):
+        return "get_expedition_facts"
     if _contains(folded, _NEXT_STOP):
         return "get_next_stops"
     if stop_id(folded) is not None:
@@ -201,11 +235,7 @@ def wants_public_link(text: str) -> bool:
 
 
 def wants_handoff(text: str) -> bool:
-    """True when the caller asks for a person rather than the Captain.
-
-    Matching is by whole word or phrase. ``crew`` inside ``screwdriver`` and
-    ``human`` inside ``humanity`` do not ask for a handoff.
-    """
+    """Match explicit requests to reach a person or receive a callback."""
 
     return _contains(normalize_utterance(text), _HANDOFF)
 

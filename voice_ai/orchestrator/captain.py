@@ -374,7 +374,12 @@ class CaptainOrchestrator:
         short = normalize_language(language)
         cursor = None
         if self.narration is not None:
-            cursor = self.narration.switch_language(short)
+            try:
+                cursor = self.narration.switch_language(short)
+            except ValueError:
+                self.narration = self._open_narration(short)
+        elif self.snapshot_dir is not None:
+            self.narration = self._open_narration(short)
         self.language = short
         self._persona = Captain(self._gate, language=short)
         return cursor
@@ -412,14 +417,14 @@ class CaptainOrchestrator:
             draft = self._refuse_money(text, call_id=call_id, sms_to=sms_to)
         elif not decision.allowed:
             draft = self._blocked()
-        elif wants_handoff(text):
-            draft = self._crew_handoff(text, call_id=call_id, sms_to=sms_to)
         elif _language_only(text):
             draft = self._language_ack(text)
         elif wants_narration(text):
             draft = self._narration_ack()
-        elif select_tool(text) is not None:
-            draft = self._answer_with_tool(text)
+        elif (tool := select_tool(text)) is not None:
+            draft = self._answer_with_tool(tool, text)
+        elif wants_handoff(text):
+            draft = self._crew_handoff(text, call_id=call_id, sms_to=sms_to)
         elif unavailable_topic(text):
             draft = self._unavailable()
         elif wants_public_link(text):
@@ -498,14 +503,29 @@ class CaptainOrchestrator:
         if closer is not None:
             await closer()
 
-    def _open_narration(self, language: str) -> LiveNarration:
+    def _open_narration(self, language: str) -> LiveNarration | None:
         if self.snapshot_dir is None:
-            raise RuntimeError("snapshot directory is not configured")
-        if self._narration_dir is None:
+            return None
+        owner = None
+        try:
+            if self._narration_dir is not None:
+                cached_film = self._narration_dir / f"film_chapters.{language}.json"
+                if cached_film.is_file():
+                    return LiveNarration.load(self._narration_dir, language=language, bus=self.bus)
             directory, owner = open_narration_directory(self.snapshot_dir)
-            self._narration_dir = directory
-            self._narration_owner = owner
-        return LiveNarration.load(self._narration_dir, language=language, bus=self.bus)
+            if directory is None:
+                return None
+            narration = LiveNarration.load(directory, language=language, bus=self.bus)
+        except (OSError, TypeError, ValueError):
+            if owner is not None:
+                owner.cleanup()
+            logger.info("film snapshot unavailable for language=%s", language)
+            return None
+        if self._narration_owner is not None:
+            self._narration_owner.cleanup()
+        self._narration_dir = directory
+        self._narration_owner = owner
+        return narration
 
     def _remember_event(self, event: NarrationEvent) -> None:
         self._recent.append(event)
@@ -621,10 +641,7 @@ class CaptainOrchestrator:
             model_transparency=transparency,
         )
 
-    def _answer_with_tool(self, text: str) -> _Draft:
-        name = select_tool(text)
-        if name is None:
-            raise RuntimeError("tool routing lost the tool name")
+    def _answer_with_tool(self, name: str, text: str) -> _Draft:
         started = time.perf_counter()
         result = self.registry.invoke(name, self._tool_arguments(name, text))
         filler = self.fillers.line_for_latency(

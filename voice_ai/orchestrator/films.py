@@ -13,44 +13,58 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-_FILM_NAMES = ("film_chapters.en.json", "film_chapters.fr.json")
+from voice_ai.persona.film import FilmNarration
+
+FILM_LANGUAGES = ("en", "fr")
 
 
 def open_narration_directory(
     snapshot_dir: Path,
-) -> tuple[Path, tempfile.TemporaryDirectory[str] | None]:
-    """Return a directory ``LiveNarration.load`` can read, plus an optional owner."""
+) -> tuple[Path | None, tempfile.TemporaryDirectory[str] | None]:
+    """Return a readable film directory and optional owner, or an empty waiting state."""
 
-    if not _needs_adapter(snapshot_dir):
-        return snapshot_dir, None
-    owner = tempfile.TemporaryDirectory(prefix="captain-narration-")
-    destination = Path(owner.name)
-    for name in _FILM_NAMES:
-        source = snapshot_dir / name
-        if not source.is_file():
-            continue
-        document = json.loads(source.read_text(encoding="utf-8"))
-        payload = json.dumps(_with_body(document), ensure_ascii=False)
-        (destination / name).write_text(payload, encoding="utf-8")
-    return destination, owner
-
-
-def _needs_adapter(snapshot_dir: Path) -> bool:
-    found = False
-    adapt = False
-    for name in _FILM_NAMES:
+    documents = {}
+    needs_adapter = False
+    for language in FILM_LANGUAGES:
+        name = f"film_chapters.{language}.json"
         path = snapshot_dir / name
         if not path.is_file():
             continue
-        found = True
+        film = _read_playable_film(path, language)
+        if film is None:
+            needs_adapter = True
+            continue
+        original, adapted = film
+        documents[name] = adapted
+        needs_adapter |= adapted is not original
+    if not documents:
+        return None, None
+    if not needs_adapter:
+        return snapshot_dir, None
+    owner = tempfile.TemporaryDirectory(prefix="captain-narration-")
+    destination = Path(owner.name)
+    try:
+        for name, document in documents.items():
+            payload = json.dumps(document, ensure_ascii=False)
+            (destination / name).write_text(payload, encoding="utf-8")
+    except OSError:
+        owner.cleanup()
+        raise
+    return destination, owner
+
+
+def has_playable_film(path: Path, language: str) -> bool:
+    return _read_playable_film(path, language) is not None
+
+
+def _read_playable_film(path: Path, language: str) -> tuple[Any, Any] | None:
+    try:
         document = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(document, dict) or not isinstance(document.get("body"), (dict, list)):
-            adapt = True
-    if not found:
-        raise FileNotFoundError(
-            f"{snapshot_dir} has no film_chapters.en.json or film_chapters.fr.json"
-        )
-    return adapt
+        adapted = _with_body(document)
+        film = FilmNarration.from_payload(adapted, language=language)
+    except (OSError, TypeError, ValueError):
+        return None
+    return (document, adapted) if film.cursor is not None else None
 
 
 def _with_body(document: Any) -> Any:
