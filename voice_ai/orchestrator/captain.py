@@ -273,6 +273,7 @@ class CaptainOrchestrator:
         self.ground_prompts = ground_prompts
         self.llm_calls = 0
         self.history: list[dict[str, str]] = []
+        self._story_minutes: int | None = None
         self._closed = False
         self._llm_closed = False
         self._gate = _PersonaGate()
@@ -371,6 +372,11 @@ class CaptainOrchestrator:
         if is_money_request(text):
             return MONEY_HISTORY_PLACEHOLDER
         return redact_stored_text(text)
+
+    def set_story_length(self, minutes: int) -> None:
+        """Load a condensed edition before the call begins narrating."""
+        self._story_minutes = minutes
+        self.narration = self._open_narration(self.language)
 
     def switch_language(self, language: str) -> NarrationCursor | None:
         """Keep the narration cursor and speak the other local film."""
@@ -522,11 +528,18 @@ class CaptainOrchestrator:
             if self._narration_dir is not None:
                 cached_film = self._narration_dir / f"film_chapters.{language}.json"
                 if cached_film.is_file():
-                    return LiveNarration.load(self._narration_dir, language=language, bus=self.bus)
+                    return LiveNarration.load(
+                        self._narration_dir,
+                        language=language,
+                        bus=self.bus,
+                        window=self._story_minutes,
+                    )
             directory, owner = open_narration_directory(self.snapshot_dir)
             if directory is None:
                 return None
-            narration = LiveNarration.load(directory, language=language, bus=self.bus)
+            narration = LiveNarration.load(
+                directory, language=language, bus=self.bus, window=self._story_minutes
+            )
         except (OSError, TypeError, ValueError):
             if owner is not None:
                 owner.cleanup()

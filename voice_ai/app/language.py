@@ -104,7 +104,8 @@ def prompt_language(message: Mapping[str, object], voice: str) -> str | None:
 
 def is_language_directive(message: Mapping[str, object]) -> bool:
     """True for an explicit mid-call language directive (not a caller prompt)."""
-    return message.get("type") in _DIRECTIVE_TYPES
+    kind = message.get("type")
+    return isinstance(kind, str) and kind in _DIRECTIVE_TYPES
 
 
 def directive_language(message: Mapping[str, object]) -> str | None:

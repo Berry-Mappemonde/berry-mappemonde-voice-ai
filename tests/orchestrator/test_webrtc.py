@@ -14,10 +14,14 @@ from xml.etree import ElementTree
 import httpx
 import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from tests.orchestrator.conftest import AUTH_TOKEN, CALL_ID, CALLER_ID, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
+from voice_ai.cost_guard import usage
+from voice_ai.cost_guard.config import ABSOLUTE_CALL_CEILING_SECONDS
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
+from voice_ai.orchestrator import relay as captain_relay
 from voice_ai.webrtc import router as webrtc
 from voice_ai.webrtc import token as jwt
 
@@ -30,6 +34,7 @@ TOKEN_PATH = "/webrtc/token"
 ORIGIN_HEADER = {"Origin": ORIGIN}
 BROWSER_HEADERS = {"Referer": f"{ORIGIN}/call", "Sec-Fetch-Site": "same-origin"}
 FORWARDED_IP = "198.51.100.7"
+PROXY_IP = "192.0.2.10"
 CLIENT_ID = "client:web_x"
 
 
@@ -45,17 +50,28 @@ def webrtc_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "10.00")
     for name in (
-        "TURNSTILE_SECRET",
+        "TURNSTILE_SECRET_KEY",
         "TURNSTILE_SITE_KEY",
+        "WEBRTC_ALLOW_UNVERIFIED_TURNSTILE",
+        "WEBRTC_TRUSTED_PROXY_CIDRS",
+        "APP_ENV",
+        "RENDER",
         "KILL_SWITCH",
         "VOICE_AI_COST_GUARD_STATE_PATH",
+        "DAILY_CALL_MINUTES_CAP",
+        "MAX_CONCURRENT_CALLS",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(webrtc, "monotonic", lambda: 100)
 
 
 @pytest.fixture
-def client(orchestrator: CaptainOrchestrator):
+def allow_unverified_turnstile(monkeypatch):
+    monkeypatch.setenv("WEBRTC_ALLOW_UNVERIFIED_TURNSTILE", "1")
+
+
+@pytest.fixture
+def client(orchestrator: CaptainOrchestrator, allow_unverified_turnstile):
     with TestClient(
         create_captain_app(orchestrator=orchestrator), client=(FORWARDED_IP, 12345)
     ) as test_client:
@@ -81,7 +97,7 @@ def test_token_signature_expiry_scope_and_random_identity(client: TestClient, mo
     assert payload["iss"] == KEY_SID
     assert payload["sub"] == ACCOUNT_SID
     assert payload["iat"] == 1_750_000_000
-    assert payload["exp"] == payload["iat"] + 300
+    assert payload["exp"] == payload["iat"] + ABSOLUTE_CALL_CEILING_SECONDS + 120
     identity = payload["grants"]["identity"]
     assert re.fullmatch(r"web_[0-9a-f]{32}", identity)
     assert payload["grants"] == {
@@ -99,7 +115,7 @@ def test_token_signature_expiry_scope_and_random_identity(client: TestClient, mo
     [(None, 300), ("120", 120), ("soon", 300)],
 )
 def test_token_response_carries_the_call_time_limit(
-    orchestrator, monkeypatch, configured, expected
+    orchestrator, monkeypatch, allow_unverified_turnstile, configured, expected
 ):
     if configured is None:
         monkeypatch.delenv("MAX_CALL_SECONDS", raising=False)
@@ -111,6 +127,18 @@ def test_token_response_carries_the_call_time_limit(
         body = client.get(TOKEN_PATH, headers=ORIGIN_HEADER).json()
     assert body["max_call_seconds"] == expected
     assert set(body) == {"token", "max_call_seconds"}
+
+
+@pytest.mark.parametrize(("duration", "limit"), [("10", 780), ("integral", 922)])
+def test_story_tokens_cover_the_ws_budget_and_connection_margin(client, duration, limit):
+    response = client.get(
+        TOKEN_PATH, params={"mode": "story", "duration": duration}, headers=ORIGIN_HEADER
+    )
+    assert response.status_code == 200
+    token = response.json()
+    claims = json.loads(_decode(token["token"].split(".")[1]))
+    assert token["max_call_seconds"] == limit
+    assert limit + 120 <= claims["exp"] - claims["iat"] <= 1200
 
 
 def test_browser_routes_are_off_by_default(orchestrator, monkeypatch):
@@ -158,25 +186,63 @@ def test_token_requires_an_allowed_browser_origin(client, headers, expected):
     assert client.get(TOKEN_PATH, headers=headers).status_code == expected
 
 
-def test_rate_limit_ignores_spoofed_leftmost_forwarded_address(client, monkeypatch):
-    for index in range(5):
-        headers = {**ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.{index + 1}, {FORWARDED_IP}"}
+def test_rate_limit_uses_rightmost_client_only_through_trusted_proxy(
+    orchestrator, monkeypatch, allow_unverified_turnstile
+):
+    monkeypatch.setenv("WEBRTC_TRUSTED_PROXY_CIDRS", f"{PROXY_IP}/32")
+    app = create_captain_app(orchestrator=orchestrator)
+    with TestClient(app, client=(PROXY_IP, 12345)) as client:
+        for index in range(5):
+            headers = {**ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.{index + 1}, {FORWARDED_IP}"}
+            assert client.get(TOKEN_PATH, headers=headers).status_code == 200
+
+        monkeypatch.setattr(webrtc, "monotonic", lambda: 120)
+        limited = client.get(TOKEN_PATH, headers=headers)
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "40"
+        assert client.get(
+            TOKEN_PATH, headers={**ORIGIN_HEADER, "X-Forwarded-For": "198.51.100.8"}
+        ).status_code == 200
+        # Missing or malformed ingress data falls back to the same socket peer.
+        for _ in range(5):
+            assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 200
+        assert client.get(
+            TOKEN_PATH, headers={**ORIGIN_HEADER, "X-Forwarded-For": f"{FORWARDED_IP}, invalid"}
+        ).status_code == 429
+        monkeypatch.setattr(webrtc, "monotonic", lambda: 160)
         assert client.get(TOKEN_PATH, headers=headers).status_code == 200
 
-    spoofed = {**ORIGIN_HEADER, "X-Forwarded-For": f"192.0.2.1, {FORWARDED_IP}"}
-    limited = client.get(TOKEN_PATH, headers=spoofed)
-    assert limited.status_code == 429
-    assert limited.headers["Retry-After"] == "20"
-    # A missing forwarded header uses the TestClient peer, the same address.
-    assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 429
-    new_ip = {**ORIGIN_HEADER, "X-Forwarded-For": "198.51.100.8"}
-    assert client.get(TOKEN_PATH, headers=new_ip).status_code == 200
-    monkeypatch.setattr(webrtc, "monotonic", lambda: 120)
-    assert client.get(TOKEN_PATH, headers=spoofed).status_code == 200
+
+def test_rate_limit_ignores_all_forwarded_addresses_from_untrusted_peers(client):
+    for index in range(1, 7):
+        response = client.get(
+            TOKEN_PATH, headers={**ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.{index}"}
+        )
+        assert response.status_code == (200 if index <= 5 else 429)
+
+
+@pytest.mark.parametrize("deployment", [None, "RENDER", "APP_ENV"])
+def test_turnstile_fails_closed_with_no_secret(orchestrator, monkeypatch, deployment):
+    if deployment:
+        monkeypatch.setenv("WEBRTC_ALLOW_UNVERIFIED_TURNSTILE", "1")
+        monkeypatch.setenv(deployment, "true" if deployment == "RENDER" else "production")
+    signer = Mock()
+    monkeypatch.setattr(webrtc, "sign_voice_token", signer)
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        assert client.get("/call").status_code == 503
+        response = client.get(TOKEN_PATH, headers=ORIGIN_HEADER)
+    assert response.status_code == 503
+    assert "token" not in response.json()
+    signer.assert_not_called()
+
+
+def test_explicit_test_flag_allows_calling_without_turnstile(client):
+    assert client.get("/call").status_code == 200
+    assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 200
 
 
 def test_page_enables_turnstile_and_verifies_challenges(orchestrator, monkeypatch):
-    monkeypatch.setenv("TURNSTILE_SECRET", "private-challenge-key")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "private-challenge-key")
     monkeypatch.setenv("TURNSTILE_SITE_KEY", "public-widget-key")
     verifications = []
 
@@ -228,6 +294,36 @@ def test_page_enables_turnstile_and_verifies_challenges(orchestrator, monkeypatc
         assert verifications == ["invalid", "wrong-host", "offline", "valid"]
 
 
+def test_tokens_are_blocked_after_sixty_cumulative_minutes(
+    orchestrator, monkeypatch, allow_unverified_turnstile
+):
+    now = 0.0
+    monkeypatch.setattr(usage, "monotonic", lambda: now)
+    calls = usage.CallUsage.from_env()
+    assert calls.start() is None
+    assert calls.start() is None
+    now = 30 * 60
+    calls.finish()
+    calls.finish()
+    signer = Mock()
+    monkeypatch.setattr(webrtc, "sign_voice_token", signer)
+    app = create_captain_app(orchestrator=orchestrator, call_usage=calls)
+    with TestClient(app, client=(FORWARDED_IP, 12345)) as client:
+        assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 503
+    signer.assert_not_called()
+
+
+def test_tokens_are_blocked_while_two_websockets_are_active(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "0")
+    tokens = client.app.state.tokens
+    with (
+        client.websocket_connect(f"/ws?token={tokens.issue()}"),
+        client.websocket_connect(f"/ws?token={tokens.issue()}"),
+    ):
+        assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 503
+    assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 200
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text",
@@ -275,3 +371,150 @@ def test_signed_client_call_selects_language_and_greeting(client, language, loca
     assert relay.get("language") == locale
     assert relay.get("welcomeGreeting") == greeting
     assert relay.findall("Language")[0].get("code") == locale
+
+
+def _signed_twiml(client, **values):
+    form = {"CallSid": CALL_ID, "From": CLIENT_ID, **values}
+    signature = compute_signature(AUTH_TOKEN, ORIGIN + "/twiml", form)
+    response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
+    assert response.status_code == 200
+    relay = ElementTree.fromstring(response.content).find("./Connect/ConversationRelay")
+    assert relay is not None
+    return relay
+
+
+def test_twiml_preferences_and_bilingual_settings_reach_signed_relay(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "true")
+    relay = _signed_twiml(client, lang="fr", mode="story", duration="2", unsupported="discard")
+    languages = {child.get("code"): child.attrib for child in relay.findall("Language")}
+    assert set(languages) == {"fr-FR", "en-US"}
+    assert relay.get("voice") == languages["fr-FR"]["voice"]
+    for settings in languages.values():
+        assert settings["ttsProvider"] == "ElevenLabs"
+        assert settings["transcriptionProvider"] == "Deepgram"
+        assert settings["speechModel"] == "nova-3-general"
+        assert re.fullmatch(r"\w+-v4(?:_turbo)?-\d\.\d{2}_\d\.\d{2}", settings["voice"])
+    for name, value in {
+        "interruptible": "any",
+        "welcomeGreetingInterruptible": "any",
+        "interruptSensitivity": "medium",
+        "applicationReconnect": "true",
+        "dtmfDetection": "true",
+        "elevenlabsTextNormalization": "off",
+    }.items():
+        assert relay.get(name) == value
+    hints = "Berry-Mappemonde,Saint-Maur,La Rochelle,Ajaccio,Fort-de-France,Pointe-à-Pitre,Gustavia,"
+    hints += "Marigot,Cayenne,Saint-Pierre,Papeete,Mata-Utu,Nouméa,Dzaoudzi,Tromelin,Saint-Gilles,"
+    hints += "Europa,milles nautiques"
+    assert set(hints.split(",")) <= set(relay.get("hints").split(","))
+
+    custom = {child.get("name"): child.get("value") for child in relay.findall("Parameter")}
+    assert custom == {"lang": "fr", "mode": "story", "duration": "2"}
+    public_url = relay.get("url")
+    path = _relay_path(public_url)
+    headers = {"X-Twilio-Signature": compute_signature(AUTH_TOKEN, public_url)}
+    with client.websocket_connect(path, headers=headers) as socket:
+        for kind in ("info", "speaker-events", "tokens-played", "error", {"future": True}):
+            socket.send_json({"type": kind})
+        socket.send_json({"type": "setup", "callSid": CALL_ID, "customParameters": custom})
+        first_line = socket.receive_json()
+        assert first_line["type"] == "text"
+        assert first_line["token"]
+        assert "<" not in first_line["token"]
+        call = client.app.state.calls[-1]
+        assert call.language == "fr"
+        assert call.narration.language == "fr"
+        assert call._story_minutes == 2
+
+
+@pytest.mark.parametrize(
+    ("values", "parameters"),
+    [({"lang": "de", "mode": "other", "duration": "999"}, {}),
+     ({"lang": "FR-fr", "mode": "chat", "duration": "integral"}, {"lang": "fr", "mode": "chat"}),
+     ({"mode": "story", "duration": "99"}, {"mode": "story"})],
+)
+def test_twiml_only_emits_allowlisted_parameters(client, values, parameters):
+    relay = _signed_twiml(client, **values)
+    assert {node.get("name"): node.get("value") for node in relay.findall("Parameter")} == parameters
+
+
+def _relay_path(public_url):
+    parsed = urlsplit(public_url)
+    return f"{parsed.path}?{parsed.query}"
+
+
+@pytest.mark.parametrize("trailing_slash", [False, True])
+def test_ws_validates_the_public_wss_url_before_consuming_the_token(
+    client, monkeypatch, trailing_slash
+):
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "true")
+    relay = _signed_twiml(client, lang="fr", mode="chat")
+    public_url = relay.get("url")
+    path = _relay_path(public_url)
+    for signed_url in (None, f"ws://testserver{path}", public_url.replace("wss:", "https:"),
+                       public_url + "&extra=1"):
+        headers = {} if signed_url is None else {
+            "X-Twilio-Signature": compute_signature(AUTH_TOKEN, signed_url),
+        }
+        with pytest.raises(WebSocketDisconnect) as rejected, client.websocket_connect(
+            path, headers=headers
+        ):
+            pytest.fail("Invalid WebSocket signature was accepted")
+        assert rejected.value.code == 1008
+    assert client.app.state.calls == []
+
+    signed_url = public_url.replace("/ws?", "/ws/?") if trailing_slash else public_url
+    headers = {
+        "X-Twilio-Signature": compute_signature(AUTH_TOKEN, signed_url),
+        "X-Forwarded-Host": "untrusted.example.com",
+        "X-Forwarded-Proto": "http",
+    }
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_json({"type": "setup", "customParameters": {"lang": "fr", "mode": "chat"}})
+        socket.send_json({"type": "prompt", "voicePrompt": "Bonjour", "last": True})
+        assert socket.receive_json()["type"] == "text"
+        call = client.app.state.calls[-1]
+        assert call.language == "fr"
+        assert call.narration.spoken == ()
+
+
+@pytest.mark.parametrize("reconnect_sid", [CALL_ID, "different-call"])
+def test_signed_reconnect_checks_call_sid_and_keeps_the_original_deadline(
+    client, monkeypatch, reconnect_sid
+):
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "true")
+    sessions = Mock(wraps=captain_relay.CaptainRelaySession)
+    monkeypatch.setattr(captain_relay, "CaptainRelaySession", sessions)
+    relay = _signed_twiml(client, lang="fr", mode="chat")
+    url = relay.get("url")
+    path = _relay_path(url)
+    headers = {"X-Twilio-Signature": compute_signature(AUTH_TOKEN, url)}
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_json({
+            "type": "setup", "callSid": CALL_ID, "customParameters": {"lang": "fr", "mode": "chat"},
+        })
+        socket.send_json({"type": "prompt", "voicePrompt": "Bonjour", "last": True})
+        assert socket.receive_json()["type"] == "text"
+        socket.close(code=1006)
+
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_json({"type": "setup", "callSid": reconnect_sid, "connectionType": "reconnect"})
+        if reconnect_sid == CALL_ID:
+            socket.send_json({"type": "prompt", "voicePrompt": "Bonjour", "last": True})
+            assert socket.receive_json()["type"] == "text"
+            call = client.app.state.calls[-1]
+            assert call.language == "fr"
+            assert call.narration.spoken == ()
+            reconnect = sessions.call_args.kwargs["reconnect"]
+            assert reconnect.preferences == {"lang": "fr", "mode": "chat"}
+            assert reconnect.deadline_at > reconnect.expires_at
+        else:
+            with pytest.raises(WebSocketDisconnect) as rejected:
+                socket.receive_json()
+            assert rejected.value.code == 1008
+
+    with pytest.raises(WebSocketDisconnect) as rejected, client.websocket_connect(
+        path, headers=headers
+    ):
+        pytest.fail("A consumed reconnect token was accepted again")
+    assert rejected.value.code == 1008

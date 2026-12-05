@@ -72,8 +72,9 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
 | `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key used to sign browser access tokens and authenticate configured SMS delivery |
 | `WEBRTC_ALLOWED_ORIGINS` | Comma-separated exact origins where judges open `/call`, including the scheme and any non-default port. Omit paths and trailing slashes |
-| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` | Optional Cloudflare Turnstile widget keys. Set both and authorize the `/call` hostnames in Cloudflare, or leave both unset |
-| `MAX_CALL_SECONDS` | Optional positive integer. Defaults to 300 seconds from WebSocket acceptance. An invalid value logs a warning and uses 300 |
+| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` | Required for browser calls. Set both and authorize the `/call` hostnames in Cloudflare. On existing services, move the secret from `TURNSTILE_SECRET` to `TURNSTILE_SECRET_KEY` before deploying |
+| `WEBRTC_TRUSTED_PROXY_CIDRS` | Comma-separated IP addresses or CIDRs for verified ingress socket peers that append the client address as the last `X-Forwarded-For` entry. With an empty setting or an untrusted peer, the limiter uses the socket IP |
+| `MAX_CALL_SECONDS` | Positive integer. Defaults to 300 seconds from WebSocket acceptance. Story calls can use a longer budget for the selected length plus Q&A, up to `VOICE_AI_CALL_CEILING_SECONDS` and the hard limit |
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
 | `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
@@ -126,9 +127,11 @@ Transparency logs name the provider and model that actually answered (`ai_source
 
 Complete the Twilio account and webhook checks below. Set the existing TwiML App SID, the Twilio account SID, and an API key and secret from that account. Set `WEBRTC_ALLOWED_ORIGINS` to the HTTPS origin where judges will open `/call`, then set `WEBRTC_ENABLED=true` and deploy. For Turnstile, set the public site key and secret in the dashboard before deploying. The page sends the response in `X-Turnstile-Token` and the server verifies it with Cloudflare before issuing a token. [Twilio Access Tokens](https://www.twilio.com/docs/iam/access-tokens) · [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/)
 
-The server signs an outgoing-only token locally for the configured TwiML App. It expires after five minutes. The kill switch and cost guard block new tokens and still apply at `/twiml` and `/ws`. Token requests are limited to five per IP per one-minute window on this instance. Render's public ingress supplies the rightmost `X-Forwarded-For` address. Keep browser calling behind an ingress that appends the client address if you run it elsewhere. The origin allow-list controls which browser origins can request a token. Enable Turnstile if you need bot checks on the public endpoint.
+The server signs an outgoing-only token for the configured TwiML App. The token lifetime covers the longest allowed call plus two minutes to connect, up to 20 minutes. The kill switch, cumulative daily minutes, and concurrency limits apply at `/webrtc/token`, `/twiml`, and `/ws`. The defaults are 60 call minutes per UTC day and two concurrent calls on this instance.
 
-Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page sends the selected `lang` as a Twilio connect parameter, and `/twiml` uses it to select the greeting and initial voice. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
+Token requests are limited to five per IP in a rolling minute. Configure `WEBRTC_TRUSTED_PROXY_CIDRS` with the service's verified ingress peers so callers behind Render receive individual buckets. Keep Uvicorn's `--no-proxy-headers` flag so the app receives the actual socket peer. Set the public HTTPS origin in `PUBLIC_BASE_URL` so `/ws` can validate Twilio's signature against the external `wss://` URL after TLS termination.
+
+Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page passes `lang`, `mode`, and, for story calls, `duration` through Twilio. The Captain starts with the selected language and either waits for a question or starts the chosen edition of the story. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
 
 ### Snapshot loop on the web service
 

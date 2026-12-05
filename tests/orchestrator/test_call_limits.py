@@ -297,6 +297,7 @@ def test_cost_guard_terminates_an_idle_active_socket(
         ("17", 17, "switch-language", _GOODBYE_FR),
         ("17", 17, "disconnect", None),
         ("17", 17, "interrupt-narration", _GOODBYE_EN),
+        ("17", 780, "ten-minute-story", _GOODBYE_EN),
     ],
 )
 async def test_relay_call_deadline(
@@ -320,7 +321,8 @@ async def test_relay_call_deadline(
 
     def schedule(when, callback, *args, context=None):
         if isinstance(getattr(callback, "__self__", None), asyncio.Timeout):
-            assert when == clock_time + seconds
+            expected = 17 if scenario == "ten-minute-story" and not timers else seconds
+            assert when == clock_time + expected
             timer = asyncio.TimerHandle(when, callback, args, loop, context)
             timers.append((timer, callback))
             return timer
@@ -334,12 +336,19 @@ async def test_relay_call_deadline(
 
     def expire() -> None:
         nonlocal clock_time
-        timer, fire = timers[0]
+        timer, fire = timers[-1]
         clock_time = timer.when()
         fire()
 
     if scenario == "switch-language":
         pending.append({"type": "switch_language", "language": "fr-FR"})
+    elif scenario == "ten-minute-story":
+        pending.append({"type": "setup", "customParameters": {"mode": "story", "duration": "10"}})
+
+        async def skip_playback(_narration: LiveNarration) -> None:
+            pass
+
+        monkeypatch.setattr(LiveNarration, "play", skip_playback)
     elif scenario == "interrupt-narration":
         pending.extend([{"type": "setup"}, {"type": "interrupt"}])
 
@@ -362,7 +371,7 @@ async def test_relay_call_deadline(
     async def receive():
         if not outbound:
             return {"type": "websocket.connect"}
-        assert len(timers) == 1
+        assert len(timers) == (2 if scenario == "ten-minute-story" and not pending else 1)
         if pending:
             message = pending.pop(0)
             if message["type"] == "interrupt":

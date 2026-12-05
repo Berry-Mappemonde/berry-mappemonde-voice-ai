@@ -19,9 +19,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from voice_ai.narration.anchors import condense_chapters
 from voice_ai.narration.bus import EventBus
 from voice_ai.narration.events import NarrationEvent, location_fields
-from voice_ai.persona.film import FilmNarration, NarrationCursor, SpokenLine
+from voice_ai.persona.film import FilmNarration, NarrationCursor, SpokenLine, extract_chapters
 from voice_ai.persona.prompts import normalize_language
 
 _FILM_FILENAME = re.compile(r"^film_chapters\.(en|fr)\.json$")
@@ -200,12 +201,13 @@ class LiveNarration:
         language: str | None = None,
         bus: EventBus | None = None,
         after_sentence: AfterSentence | None = None,
+        window: int | None = None,
     ) -> LiveNarration:
         """Load ``film_chapters.en.json`` and ``film_chapters.fr.json``.
 
         ``source`` is a directory that holds those files, or one of the files
         itself. Sibling files in the same directory are loaded so a narration
-        can switch language. No other path is read.
+        can switch language. ``window`` selects a condensed edition in minutes.
         """
         path = Path(source)
         if path.is_dir():
@@ -232,6 +234,9 @@ class LiveNarration:
         films: dict[str, FilmNarration] = {}
         catalogs: dict[str, _Catalog] = {}
         for lang, payload in payloads.items():
+            if window is not None:
+                chapters, metadata = extract_chapters(payload, lang)
+                payload = {**metadata, "chapters": condense_chapters(chapters, window)}
             films[lang], catalogs[lang] = _compile(payload, lang)
         return cls(
             films,

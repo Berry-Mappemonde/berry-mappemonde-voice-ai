@@ -118,9 +118,16 @@
       text-wrap: balance;
     }
 
-    /* Language switch */
-    .lang {
+    .preferences {
       margin-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .lang {
       display: inline-flex;
       padding: 4px;
       border: 1px solid rgb(226 227 237 / 0.16);
@@ -149,6 +156,20 @@
 
     .lang:has(button:disabled) { opacity: 0.4; }
     .lang button:disabled { cursor: default; }
+
+    .duration {
+      min-height: 44px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 32px;
+      background: var(--control);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.875rem;
+      color-scheme: dark;
+    }
+
+    .duration:disabled { opacity: 0.4; }
 
     /* The lamp: time left, the call button inside its rings, then Mute. */
     .lamp {
@@ -384,7 +405,7 @@
         max-width: none;
         font-size: clamp(1rem, 0.79rem + 0.44vw, 1.125rem);
       }
-      .lang { margin-top: clamp(20px, 4vh, 32px); }
+      .preferences { margin-top: clamp(20px, 4vh, 32px); }
       .lamp { margin-top: clamp(12px, 3vh, 24px); }
       .ask { margin-top: clamp(20px, 3.5vh, 32px); }
       footer { margin-top: clamp(16px, 3.5vh, 32px); }
@@ -421,9 +442,22 @@
       <h1>Call the Captain</h1>
       <p class="lede">Ask where the boat is, what’s next, or hear the story of the voyage.</p>
 
-      <div class="lang" id="language" role="group" aria-label="Captain’s language" data-value="en">
-        <button type="button" value="en" aria-pressed="true" aria-label="English">EN</button>
-        <button type="button" value="fr" aria-pressed="false" aria-label="Français" lang="fr">FR</button>
+      <div class="preferences">
+        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-value="en">
+          <button type="button" value="en" aria-pressed="true" aria-label="English">EN</button>
+          <button type="button" value="fr" aria-pressed="false" aria-label="Français" lang="fr">FR</button>
+        </div>
+        <div class="lang" id="mode" role="group" aria-label="Call mode" data-value="chat">
+          <button type="button" value="chat" aria-pressed="true">Chat</button>
+          <button type="button" value="story" aria-pressed="false">Story</button>
+        </div>
+        <select class="duration" id="duration" aria-label="Story length" hidden>
+          <option value="2">2 min</option>
+          <option value="3">3 min</option>
+          <option value="5" selected>5 min</option>
+          <option value="10">10 min</option>
+          <option value="integral">Full story</option>
+        </select>
       </div>
 
       <div class="lamp">
@@ -475,6 +509,8 @@
     const muteButton = document.querySelector('#mute');
     const muteLabel = document.querySelector('#mute-label');
     const language = document.querySelector('#language');
+    const mode = document.querySelector('#mode');
+    const duration = document.querySelector('#duration');
     const statusText = document.querySelector('#status-text');
     const voiceText = document.querySelector('#voice');
     const timeValue = document.querySelector('#time-value');
@@ -554,9 +590,10 @@
         view.locked || (!view.reload && (!window.Twilio?.Device || (siteKey && !challengeToken)))
       );
       callButton.setAttribute('aria-disabled', String(locked));
-      for (const option of language.querySelectorAll('button')) {
+      for (const option of document.querySelectorAll('.preferences button')) {
         option.disabled = ATTEMPTING.has(state);
       }
+      duration.disabled = ATTEMPTING.has(state);
       const muted = call?.isMuted() ?? false;
       muteButton.disabled = state !== 'live';
       muteButton.dataset.muted = String(muted);
@@ -643,8 +680,12 @@
       show(next, overrides);
     }
 
+    function permissionDenied(error) {
+      return error?.code === 31401 || ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error?.name);
+    }
+
     function finishWithError(error) {
-      if (error?.code === 31401 || error?.name === 'NotAllowedError') finish('blocked');
+      if (permissionDenied(error)) finish('blocked');
       else if (error?.code === 31402) finish('error', { text: MIC_TROUBLE });
       else finish('error', state === 'live' ? { text: 'The call dropped.' } : undefined);
     }
@@ -680,19 +721,19 @@
         return current();
       } catch (error) {
         if (!current()) return false;
-        if (error?.name === 'NotAllowedError') finish('blocked');
+        if (permissionDenied(error)) finish('blocked');
         else finish('error', { text: MIC_TROUBLE });
         return false;
       }
     }
 
     // Returns the token, or null after showing why there is none.
-    async function getToken(current) {
+    async function getToken(current, params) {
       const headers = challengeToken ? { 'X-Turnstile-Token': challengeToken } : {};
       let response;
       let body = {};
       try {
-        response = await fetch('/webrtc/token', {
+        response = await fetch(`/webrtc/token?${new URLSearchParams(params)}`, {
           headers, mode: 'same-origin', referrerPolicy: 'same-origin', cache: 'no-store',
         });
         body = await response.json();
@@ -747,19 +788,35 @@
     async function startCall() {
       const mine = ++attempt;
       const current = () => mine === attempt;
+      const params = { lang: language.dataset.value, mode: mode.dataset.value };
+      if (params.mode === 'story') params.duration = duration.value;
       if (!(await microphoneAllowed(current))) return;
       show('connecting');
-      const token = await getToken(current);
+      const token = await getToken(current, params);
       if (!token) return;
 
-      const nextDevice = new window.Twilio.Device(token);
-      device = nextDevice;
-      nextDevice.on('error', (error) => {
-        if (device === nextDevice) finishWithError(error);
-      });
       try {
-        // Twilio forwards lang to /twiml, which selects the greeting and initial voice.
-        const nextCall = await nextDevice.connect({ params: { lang: language.dataset.value } });
+        const nextDevice = new window.Twilio.Device(token);
+        device = nextDevice;
+        nextDevice.on('error', (error) => {
+          if (device === nextDevice) finishWithError(error);
+        });
+        nextDevice.on('unregistered', () => {
+          if (device !== nextDevice) return;
+          if (state === 'live') {
+            reconnecting = true;
+            showCall();
+          } else {
+            finish('error', { text: 'The calling service disconnected. Try again.' });
+          }
+        });
+        nextDevice.on('registered', () => {
+          if (device === nextDevice && reconnecting && call?.status() === 'open') {
+            reconnecting = false;
+            showCall('Reconnected.');
+          }
+        });
+        const nextCall = await nextDevice.connect({ params });
         if (device !== nextDevice) {
           nextCall.disconnect();
           return;
@@ -800,7 +857,7 @@
         if (nextCall.status() === 'open') connected();
         if (nextCall.status() === 'closed') ended();
       } catch (error) {
-        if (device === nextDevice) finishWithError(error);
+        if (current()) finishWithError(error);
       }
     }
 
@@ -817,13 +874,23 @@
 
     muteButton.addEventListener('click', () => call?.mute(!call.isMuted()));
 
-    for (const option of language.querySelectorAll('button')) {
-      option.addEventListener('click', () => {
-        language.dataset.value = option.value;
-        for (const other of language.querySelectorAll('button')) {
-          other.setAttribute('aria-pressed', String(other === option));
-        }
-      });
+    for (const group of [language, mode]) {
+      for (const option of group.querySelectorAll('button')) {
+        option.addEventListener('click', () => {
+          group.dataset.value = option.value;
+          for (const other of group.querySelectorAll('button')) {
+            other.setAttribute('aria-pressed', String(other === option));
+          }
+          const french = language.dataset.value === 'fr';
+          mode.lang = duration.lang = language.dataset.value;
+          mode.setAttribute('aria-label', french ? 'Mode d’appel' : 'Call mode');
+          mode.querySelector('[value="chat"]').textContent = french ? 'Discuter' : 'Chat';
+          mode.querySelector('[value="story"]').textContent = french ? 'Récit' : 'Story';
+          duration.setAttribute('aria-label', french ? 'Durée du récit' : 'Story length');
+          duration.querySelector('[value="integral"]').textContent = french ? 'Récit intégral' : 'Full story';
+          duration.hidden = mode.dataset.value !== 'story';
+        });
+      }
     }
 
     function boot() {

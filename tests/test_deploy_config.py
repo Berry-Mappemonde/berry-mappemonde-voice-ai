@@ -39,8 +39,9 @@ ENV_DEFAULTS = {
     "TWILIO_API_KEY_SECRET": PLACEHOLDER,
     "WEBRTC_ENABLED": "false",
     "WEBRTC_ALLOWED_ORIGINS": "",
+    "WEBRTC_TRUSTED_PROXY_CIDRS": "",
     "TURNSTILE_SITE_KEY": "",
-    "TURNSTILE_SECRET": "",
+    "TURNSTILE_SECRET_KEY": "",
     "ELEVENLABS_VOICE_ID": PLACEHOLDER,
     "TTS_PROVIDER": "ElevenLabs",
     "STT_PROVIDER": "Deepgram",
@@ -79,8 +80,9 @@ WEB_SYNC_FALSE = (
     "TWILIO_API_KEY_SID",
     "TWILIO_API_KEY_SECRET",
     "WEBRTC_ALLOWED_ORIGINS",
+    "WEBRTC_TRUSTED_PROXY_CIDRS",
     "TURNSTILE_SITE_KEY",
-    "TURNSTILE_SECRET",
+    "TURNSTILE_SECRET_KEY",
     "ELEVENLABS_VOICE_ID_EN",
     "ELEVENLABS_VOICE_ID_FR",
     "GEMINI_API_KEY",
@@ -178,6 +180,7 @@ def test_dockerfile_is_python_312_and_runs_as_non_root():
     assert "uvicorn" in command
     assert "voice_ai.orchestrator.app:create_captain_app" in command
     assert "--factory" in command
+    assert "--no-proxy-headers" in command
     assert "0.0.0.0" in command
     assert "${PORT:-8000}" in command
     assert "--no-access-log" in command

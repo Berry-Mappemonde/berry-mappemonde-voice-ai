@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import dataclasses
 import os
+from collections.abc import Mapping
 from urllib.parse import parse_qsl, quote, urlsplit
 from xml.etree import ElementTree
 
 from starlette.requests import Request
+from starlette.websockets import WebSocket
 
+from voice_ai.cost_guard.call_budget import effective_max_call_seconds
 from voice_ai.voice import profile as voice_profile
 
 WELCOME_GREETING = "Captain speaking"
@@ -34,6 +37,8 @@ PRIMARY_LANGUAGE = "en-US"
 SECONDARY_LANGUAGE = "fr-FR"
 _XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
 _SESSION_LANGUAGES = frozenset({"en", "fr"})
+_CALL_MODES = frozenset({"chat", "story"})
+_STORY_DURATIONS = frozenset({"2", "3", "5", "10", "integral"})
 
 
 VOICE_ID_EN_ENV = "ELEVENLABS_VOICE_ID_EN"
@@ -58,14 +63,27 @@ def conversation_relay_websocket_url(request: Request, token: str) -> str:
 
 
 def _configured_websocket_url(configured: str, token: str) -> str:
-    safe_token = quote(token, safe="")
+    return f"{_configured_websocket_endpoint(configured)}?token={quote(token, safe='')}"
+
+
+def _configured_websocket_endpoint(configured: str) -> str:
     base = configured.rstrip("/")
     if "://" not in base:
         base = f"https://{base}"
     parsed = urlsplit(base)
     scheme = "wss" if parsed.scheme == "https" else "ws"
     prefix = parsed.path.rstrip("/")
-    return f"{scheme}://{parsed.netloc}{prefix}/ws?token={safe_token}"
+    return f"{scheme}://{parsed.netloc}{prefix}/ws"
+
+
+def signed_relay_url(websocket: WebSocket) -> str:
+    """Use the configured public endpoint and preserve the exact signed query."""
+    configured = _env(PUBLIC_BASE_URL_ENV)
+    if not configured:
+        return str(websocket.url)
+    endpoint = _configured_websocket_endpoint(configured)
+    query = websocket.url.query
+    return f"{endpoint}?{query}" if query else endpoint
 
 
 def load_captain_voices() -> voice_profile.BilingualCaptainVoices:
@@ -128,29 +146,64 @@ async def lang_from_request(request: Request) -> str | None:
     return resolve_twiml_lang(_first_form_field(await request.body(), "lang"))
 
 
-def build_captain_twiml(*, websocket_url: str, lang: str | None = None) -> str:
+def call_parameters(values: Mapping[str, object]) -> dict[str, str]:
+    """Normalize the supported preferences and discard unrelated parameters."""
+    params = {}
+    lang = values.get("lang")
+    if isinstance(lang, str) and (language := resolve_twiml_lang(lang)):
+        params["lang"] = language
+    mode = values.get("mode")
+    if isinstance(mode, str) and mode in _CALL_MODES:
+        params["mode"] = mode
+    duration = values.get("duration")
+    if mode == "story" and isinstance(duration, str) and duration in _STORY_DURATIONS:
+        params["duration"] = duration
+    return params
+
+
+async def call_parameters_from_request(request: Request) -> dict[str, str]:
+    """Read call preferences from query values and form fields."""
+    body = await request.body()
+    values = {}
+    for key in ("lang", "mode", "duration"):
+        query = request.query_params.get(key)
+        values[key] = query if query and query.strip() else _first_form_field(body, key)
+    return call_parameters(values)
+
+
+def call_seconds(params: Mapping[str, str], baseline: float) -> int:
+    """Resolve the same hangup budget for the WebRTC page and the relay."""
+    duration = params.get("duration")
+    if duration == "integral":
+        return effective_max_call_seconds(mode="full", floor_seconds=int(baseline))
+    if duration is not None:
+        return effective_max_call_seconds(target_minutes=int(duration), floor_seconds=int(baseline))
+    return effective_max_call_seconds(floor_seconds=int(baseline))
+
+
+def build_captain_twiml(
+    *,
+    websocket_url: str,
+    lang: str | None = None,
+    mode: str | None = None,
+    duration: str | None = None,
+) -> str:
     """Return the live Captain TwiML built from the v4 bilingual voice profile.
 
     A recognized ``lang`` selects that welcome line, the primary
     ``<ConversationRelay>`` language, and the primary ``<Language>``. The other
-    language stays on the following ``<Language>`` element, with Hamid's v4
-    voice ids, ``nova-3-general``, and maritime hints. Omitted, blank, and
-    unrecognized values keep the English document unchanged.
+    language stays on the following ``<Language>`` element. The validated call
+    preferences are forwarded in Twilio's ``setup.customParameters``.
     """
     profiles = load_captain_voices()
-    code = resolve_twiml_lang(lang)
-    if code is None:
-        return voice_profile.build_conversation_relay_twiml(
-            websocket_url=websocket_url,
-            profiles=profiles,
-            welcome_greeting=WELCOME_GREETING,
-        )
+    params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
+    code = params.get("lang")
     if code == "fr":
         primary, secondary = profiles.french, profiles.english
         greeting = WELCOME_GREETING_FR
     else:
         primary, secondary = profiles.english, profiles.french
-        greeting = WELCOME_GREETING_EN
+        greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
     attributes = voice_profile.conversation_relay_attributes(
         websocket_url=websocket_url,
         profiles=profiles,
@@ -163,6 +216,8 @@ def build_captain_twiml(*, websocket_url: str, lang: str | None = None) -> str:
     relay = ElementTree.SubElement(connect, "ConversationRelay", attributes)
     for profile in (primary, secondary):
         ElementTree.SubElement(relay, "Language", voice_profile.language_attributes(profile))
+    for name, value in params.items():
+        ElementTree.SubElement(relay, "Parameter", {"name": name, "value": value})
     body = ElementTree.tostring(response, encoding="unicode", short_empty_elements=True)
     return _XML_DECLARATION + body
 
