@@ -114,7 +114,9 @@ def create_captain_app(
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
     application.include_router(build_router(cost_guard))
-    application.include_router(create_webrtc_router(call_block_reason))
+    application.include_router(
+        create_webrtc_router(call_block_reason, max_call_seconds=max_call_seconds)
+    )
     if demo_ui_requested(enable_demo_ui):
         _mount_isolated_demo(application)
 

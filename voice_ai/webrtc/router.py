@@ -28,7 +28,9 @@ _SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 _TURNSTILE_ACTION = "webrtc-call"
 
 
-def create_webrtc_router(call_block_reason: Callable[[], str | None]) -> APIRouter:
+def create_webrtc_router(
+    call_block_reason: Callable[[], str | None], *, max_call_seconds: float
+) -> APIRouter:
     router = APIRouter()
     if _setting("WEBRTC_ENABLED").casefold() not in {"1", "true", "yes"}:
         return router
@@ -93,7 +95,9 @@ def create_webrtc_router(call_block_reason: Callable[[], str | None]) -> APIRout
         except ValueError as exc:
             logger.warning("Browser token unavailable: %s", exc)
             raise HTTPException(503, "Browser calling is unavailable", headers=_NO_STORE) from None
-        return JSONResponse({"token": token}, headers=_NO_STORE)
+        # The page counts down from this, so it must be the limit /ws enforces.
+        body = {"token": token, "max_call_seconds": int(max_call_seconds)}
+        return JSONResponse(body, headers=_NO_STORE)
 
     return router
 
