@@ -181,7 +181,7 @@ MARKERS: tuple[Marker, ...] = (
         None,
         "(barge-in)",
         "Interrupt before the next film sentence.",
-        "The withheld sentence never reaches the wire.",
+        "The withheld sentence waits until the film resumes.",
     ),
     Marker(
         DTMF_PROBE,

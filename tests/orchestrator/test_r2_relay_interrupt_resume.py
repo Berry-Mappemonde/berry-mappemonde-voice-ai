@@ -290,7 +290,7 @@ async def test_disconnect_cancels_the_pacing_task(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_inflight_sentence_is_not_replayed() -> None:
+async def test_cancelled_inflight_sentence_is_held_until_resume() -> None:
     orchestrator = CaptainOrchestrator(
         llm=FakeLLMProvider(tokens=["Noted."]),
         caller_salt=CALLER_SALT,
@@ -317,7 +317,10 @@ async def test_cancelled_inflight_sentence_is_not_replayed() -> None:
         assert ghost not in _tokens(socket.sent)
         narration = session.orchestrator.narration
         assert narration is not None
-        assert narration.state is NarrationState.COMPLETED
+        assert narration.state is NarrationState.PAUSED
+        cursor = narration.cursor
+        assert cursor is not None
+        assert narration.following_cursor(cursor.chapter_id, cursor.sentence_index) is None
         await session.on_message(
             socket,
             json.dumps(
@@ -332,10 +335,12 @@ async def test_cancelled_inflight_sentence_is_not_replayed() -> None:
         task = session._stream_task
         assert task is not None
         await asyncio.wait_for(task, timeout=2)
-        spoken = " ".join(_tokens(socket.sent))
-        assert ghost not in spoken
-        assert "fourteen point six" in spoken
-        assert "Resuming from" not in spoken
+        heard = _tokens(socket.sent)
+        cue = next(index for index, token in enumerate(heard) if token.startswith("Resuming from"))
+        assert "fourteen point six" in " ".join(heard[:cue])
+        assert ghost not in heard[:cue]
+        assert heard[cue + 1] == ghost
+        assert narration.state is NarrationState.COMPLETED
     finally:
         await session.aclose()
         orchestrator.close()

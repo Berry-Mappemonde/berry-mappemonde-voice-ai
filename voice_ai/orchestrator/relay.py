@@ -332,9 +332,9 @@ class CaptainRelaySession:
         An empty or unmatched utterance keeps the cursor ``stop`` already
         parked, including a sentence that was taken from the iterator and
         never written. A partial prefix replays the cut-off sentence. A full
-        match continues at the next sentence that was not a dropped ghost.
-        A ghost is a chunk cancelled before ``commit``: replaying it would
-        leak the token the socket never delivered.
+        match continues at the next sentence. A chunk cancelled before
+        ``commit`` (held back) was never delivered, so the caller never heard
+        it: it is dropped from the interrupted stream and replayed on resume.
         """
 
         narration = self.orchestrator.narration
@@ -353,36 +353,7 @@ class CaptainRelaySession:
         if following is None:
             narration.complete_after_interrupt()
             return
-        landed = self._past_dropped_ghosts(
-            narration,
-            following.chapter_id,
-            following.sentence_index,
-        )
-        if landed is None:
-            narration.complete_after_interrupt()
-            return
-        narration.rewind(landed[0], landed[1])
-
-    def _past_dropped_ghosts(
-        self,
-        narration: LiveNarration,
-        chapter_id: str,
-        sentence_index: int,
-    ) -> tuple[str, int] | None:
-        """Skip chunks cancelled before they were written to the socket."""
-
-        ghosts = {
-            (chunk.chapter_id, chunk.sentence_index) for chunk in self._pacer.held_back
-        }
-        chapter = chapter_id
-        index = sentence_index
-        while (chapter, index) in ghosts:
-            nxt = narration.following_cursor(chapter, index)
-            if nxt is None:
-                return None
-            chapter = nxt.chapter_id
-            index = nxt.sentence_index
-        return (chapter, index)
+        narration.rewind(following.chapter_id, following.sentence_index)
 
     def _restore_unsent(self, narration: LiveNarration | None) -> None:
         """Put an unsent sentence back so a cancel does not skip it."""

@@ -7,10 +7,12 @@ or touches a forbidden host.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 
+from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.narration import (
     DEFAULT_MAX_LOOKAHEAD_SECONDS,
     DEFAULT_MIN_LOOKAHEAD_SECONDS,
@@ -25,6 +27,8 @@ from voice_ai.narration import (
     resume_announcement,
 )
 from voice_ai.narration.pacing import estimate_spoken_seconds, normalize_spoken
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.relay import CaptainRelaySession
 from voice_ai.persona.film import SpokenLine
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -339,3 +343,176 @@ async def test_rewind_from_idle_and_finish_after_the_last_sentence() -> None:
     assert narration.cursor is None
     finished = await narration.play()
     assert finished == ()
+
+
+_TWO_SENTENCES = (
+    "Amber bravo charlie delta echo foxtrot golf hotel india juliet.",
+    "Birch bravo charlie delta echo foxtrot golf hotel india juliet.",
+)
+
+
+class _HoldSecondSentence:
+    """Relay peer that blocks once inside the second narration token."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, object]] = []
+        self.holding = asyncio.Event()
+        self._content = 0
+
+    async def send_json(self, payload: dict[str, object]) -> None:
+        token = payload.get("token")
+        if payload.get("type") == "text" and isinstance(token, str) and token:
+            self._content += 1
+            if self._content == 2:
+                self.holding.set()
+                await asyncio.Event().wait()
+        self.sent.append(dict(payload))
+
+
+def _write_two_sentence_film(directory: Path) -> None:
+    for language in ("en", "fr"):
+        document = {
+            "source": "local-fixture",
+            "fetched_at": "2026-12-04T06:00:00Z",
+            "body": {
+                "lang": language,
+                "chapters": [
+                    {
+                        "id": "leg-0",
+                        "fromName": "Saint-Maur",
+                        "toName": "Ajaccio",
+                        "text": " ".join(_TWO_SENTENCES),
+                    }
+                ],
+            },
+        }
+        path = directory / f"film_chapters.{language}.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _relay(
+    directory: Path,
+    *,
+    lookahead: LookaheadWindow | None = None,
+) -> tuple[ManualSleeper, CaptainRelaySession]:
+    clock = ManualClock()
+    sleeper = ManualSleeper(clock)
+    orchestrator = CaptainOrchestrator(
+        llm=FakeLLMProvider(tokens=["Noted."]),
+        caller_salt="narration-test-salt",
+        snapshot_dir=directory,
+        language="en",
+        load_narration=True,
+    )
+    session = CaptainRelaySession(
+        orchestrator,
+        clock=clock,
+        sleeper=sleeper,
+        lookahead=lookahead,
+        words_per_minute=120,
+    )
+    return sleeper, session
+
+
+def _relay_tokens(frames: list[dict[str, object]]) -> list[str]:
+    return [
+        token
+        for frame in frames
+        if frame.get("type") == "text"
+        and isinstance(token := frame.get("token"), str)
+        and token
+    ]
+
+
+async def _setup(session: CaptainRelaySession, socket: object) -> None:
+    await session.on_message(
+        socket,
+        json.dumps({"type": "setup", "callSid": "CA-held", "from": "+15551212009"}),
+    )
+
+
+async def _interrupt_after_first_sentence(
+    session: CaptainRelaySession,
+    socket: _HoldSecondSentence | FakeWebSocket,
+) -> None:
+    """Barge in on a full match of sentence 1 and check sentence 2 stays unsaid."""
+
+    frames = socket.sent if isinstance(socket, _HoldSecondSentence) else socket.frames
+    assert _relay_tokens(frames) == [_TWO_SENTENCES[0]]
+    frozen = list(frames)
+    await session.on_message(
+        socket,
+        json.dumps({"type": "interrupt", "utteranceUntilInterrupt": _TWO_SENTENCES[0]}),
+    )
+    await asyncio.sleep(0)
+    assert frames == frozen
+    assert [chunk.text for chunk in session._pacer.held_back] == [_TWO_SENTENCES[1]]
+    narration = session.orchestrator.narration
+    assert narration is not None
+    assert narration.state is NarrationState.PAUSED
+    assert narration.cursor == ("leg-0", 1)
+
+
+async def _resume_and_hear_second_sentence(
+    session: CaptainRelaySession,
+    socket: _HoldSecondSentence | FakeWebSocket,
+) -> None:
+    frames = socket.sent if isinstance(socket, _HoldSecondSentence) else socket.frames
+    before = len(_relay_tokens(frames))
+    await session.on_message(
+        socket,
+        json.dumps(
+            {
+                "type": "prompt",
+                "voicePrompt": "Please continue the story now.",
+                "lang": "en-US",
+                "last": True,
+            }
+        ),
+    )
+    task = session._stream_task
+    assert task is not None
+    await asyncio.wait_for(task, timeout=5)
+    heard = _relay_tokens(frames)[before:]
+    cue = heard.index("Resuming from Saint-Maur to Ajaccio.")
+    assert heard[cue + 1] == _TWO_SENTENCES[1]
+    assert _TWO_SENTENCES[1] not in heard[:cue]
+    narration = session.orchestrator.narration
+    assert narration is not None
+    assert narration.state is NarrationState.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_full_match_resumes_at_a_held_back_last_sentence(tmp_path: Path) -> None:
+    """Sentence 2 was taken off the lookahead but never committed to the socket."""
+
+    _write_two_sentence_film(tmp_path)
+    _sleeper, session = _relay(tmp_path)
+    socket = _HoldSecondSentence()
+    try:
+        await _setup(session, socket)
+        await asyncio.wait_for(socket.holding.wait(), timeout=2)
+        await _interrupt_after_first_sentence(session, socket)
+        await _resume_and_hear_second_sentence(session, socket)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_full_match_resumes_at_a_sentence_still_waiting_on_the_lookahead(
+    tmp_path: Path,
+) -> None:
+    """Sentence 2 was still queued for room in the lookahead and never written."""
+
+    _write_two_sentence_film(tmp_path)
+    assert estimate_spoken_seconds(_TWO_SENTENCES[0], words_per_minute=120) == pytest.approx(5)
+    sleeper, session = _relay(tmp_path, lookahead=LookaheadWindow(1, 2))
+    socket = FakeWebSocket()
+    try:
+        await _setup(session, socket)
+        await sleeper.slept.wait()
+        assert [chunk.text for chunk in session._pacer.pending] == [_TWO_SENTENCES[1]]
+        await _interrupt_after_first_sentence(session, socket)
+        await _resume_and_hear_second_sentence(session, socket)
+    finally:
+        await session.aclose()
