@@ -129,21 +129,21 @@ voice_ai.offline_pack = knowledge.json
 voice_ai.web = page.html, data/*.json
 ```
 
-- [ ] Point the `Dockerfile` `CMD` and the `render.yaml` web `dockerCommand` at `voice_ai.orchestrator.app:app`.
+- [ ] Point the uvicorn invocation in `scripts/start.sh` (the image `CMD` is `/app/start.sh`) at `voice_ai.orchestrator.app:app`. There is no `dockerCommand` in `render.yaml`; Render uses the image `CMD`. Do not add a quoted `sh -c` override: Render wraps the value in its own quotes, and that form exits 127.
 
-  Both files on the audit commit start:
+  `scripts/start.sh` currently execs:
 
 ```text
-uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
+uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
 ```
 
   The target command, once `voice_ai/orchestrator/app.py` defines the module-level name `app`, is:
 
 ```text
-uvicorn voice_ai.orchestrator.app:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
+uvicorn voice_ai.orchestrator.app:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
 ```
 
-  Keep host `0.0.0.0`, port `${PORT:-8000}`, and `--no-access-log`. `--no-access-log` keeps the per-call WebSocket token out of the access log. Define `app` in the orchestrator module before changing the command. While that name does not exist, leave the factory form in place. The worker command stays `python -m voice_ai.worker`.
+  Keep host `0.0.0.0`, port `${PORT:-8000}`, `--no-access-log`, and `--no-proxy-headers`. `--no-access-log` keeps the per-call WebSocket token out of the access log. Define `app` in the orchestrator module before changing the command. While that name does not exist, leave the factory form in place. The worker command stays `python -m voice_ai.worker`.
 
 - [ ] Re-run pytest, ruff, and gitleaks on the commit that changes `pyproject.toml`, `Dockerfile`, and `render.yaml`.
 - [ ] `python -m voice_ai.eval` still prints zero network calls and zero submitted-domain calls.

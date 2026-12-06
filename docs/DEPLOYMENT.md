@@ -8,16 +8,16 @@ No credential belongs in git. `.env.example` and `render.yaml` hold placeholders
 
 | Piece | Contract |
 |---|---|
-| Image | Python 3.12, user `captain` (uid/gid 10001), `uvicorn` on `0.0.0.0:$PORT` |
+| Image | Python 3.12. The container starts as root so `/app/start.sh` can chown a Render disk at `/var/data`, then drops to user `captain` (uid/gid 10001) before starting the worker or `uvicorn` on `0.0.0.0:$PORT` |
 | Web service | `berry-mappemonde-voice`, `POST /twiml`, WebSocket `/ws`, health path `/healthz` |
 | Snapshots | Background `python -m voice_ai.worker` on the same web instance, 6-hour GFS boundary |
 | Persistent data | Web disk `voice-data` at `/var/data`; snapshots under `/var/data/snapshots`, cost-guard state at `/var/data/cost_guard_state.json` |
 | Branch | `dev/voice-ai` only. Automatic deploys are off |
 
-The image command is:
+The image `CMD` is `/app/start.sh`. That script starts `python -m voice_ai.worker` in the background, then execs:
 
 ```text
-uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log
+uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
 ```
 
 That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off so the per-call WebSocket token is not written.
@@ -135,7 +135,7 @@ Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang
 
 ### Snapshot loop on the web service
 
-The `dockerCommand` starts `python -m voice_ai.worker` in the background on the same instance as `uvicorn`, then sleeps until the next 00:00, 06:00, 12:00, or 18:00 UTC boundary (`21600` seconds). The loop records the GFS cycle and skips a cycle it has already written, including after a restart. A non-zero run is logged and the loop still waits for the next boundary.
+`/app/start.sh` starts `python -m voice_ai.worker` in the background on the same instance as `uvicorn`, then sleeps until the next 00:00, 06:00, 12:00, or 18:00 UTC boundary (`21600` seconds). The loop records the GFS cycle and skips a cycle it has already written, including after a restart. A non-zero run is logged and the loop still waits for the next boundary.
 
 Set `BOAT_LATITUDE` and `BOAT_LONGITUDE` before the first successful cycle. Decimal degrees. Longitude may sit outside -180..180; the loop folds it. If either value is missing, the loop still consumes the cycle: film files are written, and the sea-state and wind files are failure documents until the next boundary.
 
@@ -151,7 +151,7 @@ Files on the disk after a fetched cycle:
 
 `film_chapters.en.json` and `film_chapters.fr.json` are the 2026 virtual simulation. The official departure, route, and crew stay 15 May 2027, 38747 nautical miles, and 6. Spoken English distances say "nautical miles". The film's last "today" line is not the live boat position.
 
-Confirm in the service logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/data/snapshots`. The shell runs as uid 10001. If the list fails with a permission error, the mount is not writable by that user. Do not switch the image to root to paper over it. Fix the mount, or recreate the disk, before relying on the files. The Captain reads the same `SNAPSHOT_DIR` path as the loop, so both paths share one disk.
+Confirm in the service logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/data/snapshots`. The worker and uvicorn run as uid 10001. The image starts as root only so `start.sh` can chown a freshly mounted disk at `/var/data` and then drop to that user; no Python process stays root. The dashboard shell may be root because the image has no `USER` instruction. If the snapshot list fails with a permission error after that drop, the mount is not writable by uid 10001. Do not leave the service running as root to paper over it. Fix the mount, or recreate the disk, before relying on the files. The Captain reads the same `SNAPSHOT_DIR` path as the loop, so both paths share one disk.
 
 ## 3. Console checklist
 

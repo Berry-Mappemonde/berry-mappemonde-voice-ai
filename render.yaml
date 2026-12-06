@@ -18,7 +18,10 @@ services:
     healthCheckPath: /healthz
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    dockerCommand: "sh -c 'mkdir -p /var/data/snapshots && (while true; do python -m voice_ai.worker || true; python -c \"import time; now=time.gmtime(); secs=now.tm_hour*3600+now.tm_min*60+now.tm_sec; step=21600; wait=step-(secs%step); time.sleep(wait or step)\"; done) & exec uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers'"
+    # dockerCommand is omitted on purpose. Render wraps the value in its own
+    # quotes, so a quoted sh -c '…' form is treated as one command name and
+    # the container exits 127. The image CMD (/app/start.sh) starts the
+    # snapshot worker and uvicorn.
     disk:
       name: voice-data
       mountPath: /var/data

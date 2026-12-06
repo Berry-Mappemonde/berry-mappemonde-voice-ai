@@ -7,6 +7,7 @@ general YAML loader.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +15,8 @@ DOCKERFILE = ROOT / "Dockerfile"
 RENDER_YAML = ROOT / "render.yaml"
 ENV_EXAMPLE = ROOT / ".env.example"
 RUNBOOK = ROOT / "docs" / "DEPLOYMENT.md"
-DEPLOY_FILES = (DOCKERFILE, RENDER_YAML, ENV_EXAMPLE, RUNBOOK)
+START_SCRIPT = ROOT / "scripts" / "start.sh"
+DEPLOY_FILES = (DOCKERFILE, RENDER_YAML, ENV_EXAMPLE, RUNBOOK, START_SCRIPT)
 
 FORBIDDEN_DOMAINS = (
     "naviguide.fr",
@@ -162,33 +164,55 @@ def test_env_example_documents_every_runtime_name_with_safe_placeholders():
         assert not value.casefold().startswith(("sk-", "akia", "aiza"))
 
 
-def test_dockerfile_is_python_312_and_runs_as_non_root():
+def test_dockerfile_is_python_312_and_drops_to_non_root():
     text = DOCKERFILE.read_text(encoding="utf-8")
     instructions = _dockerfile_instructions(text)
     names = [name for name, _arg in instructions]
     assert "FROM" in names
-    assert "USER" in names
+    assert "USER" not in names
     assert "CMD" in names
     from_args = [arg for name, arg in instructions if name == "FROM"]
     assert len(from_args) == 1
     assert from_args[0].startswith("python:3.12")
-    users = [arg for name, arg in instructions if name == "USER"]
-    assert users[-1] == "captain"
-    for user in users:
-        assert user not in {"root", "0", "0:0"}
+    assert "drops to uid 10001" in text
+    assert "COPY scripts/start.sh /app/start.sh" in text
+    assert "chmod 755 /app/start.sh" in text
     command = "\n".join(arg for name, arg in instructions if name in {"CMD", "ENTRYPOINT"})
-    assert "uvicorn" in command
-    assert "voice_ai.orchestrator.app:create_captain_app" in command
-    assert "--factory" in command
-    assert "--no-proxy-headers" in command
-    assert "0.0.0.0" in command
-    assert "${PORT:-8000}" in command
-    assert "--no-access-log" in command
+    assert command == '["/app/start.sh"]'
     env_args = [arg for name, arg in instructions if name == "ENV"]
     assert all(not arg.startswith("PORT") for arg in env_args)
     assert "pip install" in text
     assert "COPY . " not in text
     assert "/var/data/snapshots" in text
+
+
+def test_start_script_fixes_disk_ownership_and_starts_worker():
+    assert START_SCRIPT.is_file()
+    syntax = subprocess.run(
+        ["sh", "-n", str(START_SCRIPT)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert syntax.returncode == 0, syntax.stderr
+    text = START_SCRIPT.read_text(encoding="utf-8")
+    assert text.startswith("#!/bin/sh")
+    assert "set -eu" in text
+    assert 'SNAPSHOT_DIR="${SNAPSHOT_DIR:-/var/data/snapshots}"' in text
+    assert 'chown -R "${CAPTAIN_UID}:${CAPTAIN_GID}" /var/data' in text
+    assert "setpriv" in text
+    assert "--reuid=" in text
+    assert "--regid=" in text
+    assert "--init-groups" in text
+    assert "python -m voice_ai.worker" in text
+    assert "21600" in text
+    assert "exec uvicorn" in text
+    assert "voice_ai.orchestrator.app:create_captain_app" in text
+    assert "--factory" in text
+    assert "--no-proxy-headers" in text
+    assert "0.0.0.0" in text
+    assert "${PORT:-8000}" in text
+    assert "--no-access-log" in text
 
 
 def test_render_blueprint_defines_web_with_persistent_disk():
@@ -209,13 +233,9 @@ def test_render_blueprint_defines_web_with_persistent_disk():
     assert web["healthCheckPath"] == "/healthz"
     assert web["dockerfilePath"] == "./Dockerfile"
     assert web["dockerContext"] == "."
-    command = web["dockerCommand"]
-    assert "uvicorn" in command
-    assert "voice_ai.orchestrator.app:create_captain_app" in command
-    assert "--factory" in command
-    assert "0.0.0.0" in command
-    assert "python -m voice_ai.worker" in command
-    assert "21600" in command
+    assert "dockerCommand" not in web
+    blueprint = RENDER_YAML.read_text(encoding="utf-8")
+    assert "dockerCommand is omitted on purpose" in blueprint
     assert "scaling" not in web
     assert web["disk"] == WEB_DISK
 
