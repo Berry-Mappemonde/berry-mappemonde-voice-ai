@@ -1,6 +1,6 @@
 # Devpost submission draft
 
-> **TRACK TO CONFIRM WITH CLÉMENT.** This draft enters Track 2, Voice-First NPC. Confirm the track before the form is submitted.
+> **Track decided:** Clément chose Track 1, The Voice AI Agent, on 6 December 2026. This draft enters Track 1 only.
 
 Draft for the Twilio Voice AI Hackathon form, in English. Paste **Inspiration** through **What's next** into Devpost. If the form has no extra fields, put **Safety and guardrails** and **Expedition facts** at the end of "What it does". The **Technical appendix** is for the repository, not for the form.
 
@@ -11,7 +11,7 @@ This draft was checked against the code on `dev/voice-ai` at commit `a14c568`. I
 | Project | Captain speaking: Berry-Mappemonde Voice AI |
 | Repository | `Berry-Mappemonde/berry-mappemonde-voice-ai` |
 | Licence | Apache-2.0, with the vendored MIT notice kept |
-| Track | Track 2, Voice-First NPC. Tools and the SMS link sit inside the Captain. One track only. |
+| Track | Track 1, The Voice AI Agent. Tools and the SMS link sit inside the Captain. One track only. |
 | Deadline | Monday, 25 January 2027, 8:00 PM ET |
 | Phone number on the form | Leave blank until Q1, Q2, and Q3 in the appendix are recorded |
 
