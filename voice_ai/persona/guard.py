@@ -10,6 +10,7 @@ money, and it does not open a socket.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -103,6 +104,13 @@ _FR_MONEY = re.compile("|".join(_FR_PATTERNS))
 _SHARED_MONEY = re.compile("|".join(_SHARED_PATTERNS))
 # 13 to 19 digits, spaces or hyphens allowed. This is a refusal signal, not a card check.
 _PAN = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u202f-]?){13,19}(?!\d)")
+# 15 is the departure day and 19 is the stopover count. Neither fact is a
+# length in metres. ``m`` is only the standalone unit, so ``15 mai`` stays.
+_METRE_PHRASE = re.compile(
+    r"(?<!\d)(?P<num>15|19)(?:[.,]0+)?\s*(?:metres?|meters?|m)\b",
+    re.IGNORECASE,
+)
+_METRE_KEY = re.compile(r"(?:metres?|meters?|_m)$", re.IGNORECASE)
 
 
 class LanguageModel(Protocol):
@@ -295,6 +303,8 @@ def guard_spoken_reply(
     extra = facts if isinstance(facts, Mapping) else None
     merged = verified_expedition_facts(extra)
     cleaned, removed = _drop_misframed(text if isinstance(text, str) else "")
+    cleaned, metre_removed = _drop_unauthorized_metres(cleaned, merged)
+    removed += metre_removed
     if removed and not cleaned.strip():
         # An invented figure forces the vendored in-character fallback.
         fallback = _filter_spoken_reply(
@@ -443,6 +453,74 @@ def _figures(text: str) -> str:
     folded = _fold_frame(text)
     grouped = _GROUPED_NUM_RE.sub(lambda match: re.sub(r"\D", "", match.group(0)), folded)
     return spelled_numbers_to_digits(grouped)
+
+
+def _drop_unauthorized_metres(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
+    """Drop 15 or 19 when it is spoken as a metre length.
+
+    The departure day and the stopover count are on the allow-list, so the
+    vendored filter keeps ``19 metres``. Nothing is removed, and the original
+    text is returned unchanged, when the sentence does not use that unit.
+    A fact authorizes the sentence only when that same number is stored as
+    a metre measurement.
+    """
+
+    sentences = _spoken_sentences(text)
+    if not sentences:
+        return text, 0
+    kept: list[str] = []
+    removed = 0
+    for sentence in sentences:
+        numbers = _metre_numbers(sentence)
+        if numbers and any(not _facts_authorize_metre(facts, number) for number in numbers):
+            removed += 1
+        else:
+            kept.append(sentence)
+    if removed == 0:
+        return text, 0
+    return " ".join(kept), removed
+
+
+def _metre_numbers(sentence: str) -> set[str]:
+    normalized = _fold_frame(spelled_numbers_to_digits(sentence))
+    return {match.group("num") for match in _METRE_PHRASE.finditer(normalized)}
+
+
+def _facts_authorize_metre(facts: Mapping[str, Any], number: str) -> bool:
+    blob = json.dumps(facts, ensure_ascii=False, default=str)
+    normalized = _fold_frame(spelled_numbers_to_digits(blob))
+    if re.search(
+        rf"(?<!\d){re.escape(number)}(?:[.,]0+)?\s*(?:metres?|meters?|m)\b",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return True
+    return _metre_key_has(facts, number)
+
+
+def _metre_key_has(value: Any, number: str) -> bool:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if _METRE_KEY.search(_fold_frame(str(key))) and _same_number(item, number):
+                return True
+            if _metre_key_has(item, number):
+                return True
+        return False
+    if isinstance(value, (list, tuple)):
+        return any(_metre_key_has(item, number) for item in value)
+    return False
+
+
+def _same_number(value: Any, number: str) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return str(value) == number
+    if isinstance(value, float):
+        return value == float(number)
+    if isinstance(value, str):
+        return value.strip() == number
+    return False
 
 
 def _fold_frame(text: str) -> str:

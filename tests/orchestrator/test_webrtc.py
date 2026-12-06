@@ -112,7 +112,7 @@ def test_token_signature_expiry_scope_and_random_identity(client: TestClient, mo
 
 @pytest.mark.parametrize(
     ("configured", "expected"),
-    [(None, 300), ("120", 120), ("soon", 300)],
+    [(None, 900), ("120", 120), ("soon", 900)],
 )
 def test_token_response_carries_the_call_time_limit(
     orchestrator, monkeypatch, allow_unverified_turnstile, configured, expected
@@ -129,7 +129,7 @@ def test_token_response_carries_the_call_time_limit(
     assert set(body) == {"token", "max_call_seconds"}
 
 
-@pytest.mark.parametrize(("duration", "limit"), [("10", 780), ("integral", 922)])
+@pytest.mark.parametrize(("duration", "limit"), [("10", 900), ("integral", 922)])
 def test_story_tokens_cover_the_ws_budget_and_connection_margin(client, duration, limit):
     response = client.get(
         TOKEN_PATH, params={"mode": "story", "duration": duration}, headers=ORIGIN_HEADER
