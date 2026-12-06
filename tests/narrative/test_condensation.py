@@ -52,6 +52,26 @@ def test_full_story_is_kept_and_short_cuts_only_delete(tmp_path: Path) -> None:
         assert short_groups <= full_groups
 
 
+def test_french_fifteen_second_cut_fits_the_budget(tmp_path: Path) -> None:
+    full = pregenerate_plan("fr", "full", cache=NarrativeCache(directory=tmp_path / "full"))
+    full_groups = set(_groups(" ".join(chapter["text"] for chapter in full["chapters"])))
+    for lang, ending in (
+        ("fr", "bateau est à La Rochelle"),
+        ("en", "boat is in La Rochelle"),
+    ):
+        plan = pregenerate_plan(lang, 15, cache=NarrativeCache(directory=tmp_path / lang))
+        assert plan["targetSeconds"] == 15
+        assert plan["chars"] <= film_char_budget(15)
+        assert plan["estimatedSeconds"] <= 15
+        assert plan["estimatedSeconds"] == film_estimated_seconds(plan["chars"])
+        assert plan["chapters"]
+        assert plan["chapters"][-1]["id"] == "leg-17"
+        assert ending in plan["chapters"][-1]["text"]
+        if lang == "fr":
+            spoken = " ".join(chapter["text"] for chapter in plan["chapters"])
+            assert set(_groups(spoken)) <= full_groups
+
+
 def test_english_and_french_are_both_deterministic(tmp_path: Path) -> None:
     for lang, framing in (("fr", "simulation virtuelle de 2026"), ("en", "2026 virtual simulation")):
         first = pregenerate_plan(lang, "2min", cache=NarrativeCache(directory=tmp_path / f"a-{lang}"))

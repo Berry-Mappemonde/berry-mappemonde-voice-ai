@@ -60,7 +60,8 @@ def test_ceiling_is_the_french_film_plus_the_qa_margin() -> None:
     assert NARRATION_WORDS_PER_MINUTE == 145
     assert seconds == FULL_NARRATION_SECONDS == 742
     assert DEFAULT_QA_MARGIN_SECONDS == 180
-    assert DEFAULT_CALL_FLOOR_SECONDS == 300
+    assert DEFAULT_CALL_FLOOR_SECONDS == 900
+    assert FULL_NARRATION_SECONDS <= DEFAULT_CALL_FLOOR_SECONDS < ABSOLUTE_CALL_CEILING_SECONDS
     assert DEFAULT_CALL_FLOOR_SECONDS == _DEFAULT_MAX_CALL_SECONDS
     assert (
         ABSOLUTE_CALL_CEILING_SECONDS
@@ -73,11 +74,11 @@ def test_ceiling_is_the_french_film_plus_the_qa_margin() -> None:
 @pytest.mark.parametrize(
     ("minutes", "expected"),
     [
-        (1, 300),
-        (2, 300),
-        (3, 360),
-        (5, 480),
-        (10, 780),
+        (1, 900),
+        (2, 900),
+        (3, 900),
+        (5, 900),
+        (10, 900),
         (15, 922),
     ],
 )
@@ -102,7 +103,7 @@ def test_story_seconds_match_target_minutes() -> None:
     budget = resolve_call_budget(requested_story_seconds=5 * 60)
     assert budget.mode == "minutes"
     assert budget.requested_story_seconds == 300
-    assert budget.max_call_seconds == 480
+    assert budget.max_call_seconds == 900
 
 
 def test_unspecified_stays_on_the_baseline_floor() -> None:
@@ -122,9 +123,9 @@ def test_full_story_uses_the_ceiling_and_cannot_pass_it() -> None:
     assert budget.requested_story_seconds is None
     assert budget.max_call_seconds == ABSOLUTE_CALL_CEILING_SECONDS
     assert budget.ceiling_seconds == ABSOLUTE_CALL_CEILING_SECONDS
-    lowered = resolve_call_budget(mode="full", ceiling_seconds=500)
-    assert lowered.max_call_seconds == 500
-    assert lowered.ceiling_seconds == 500
+    lowered = resolve_call_budget(mode="full", ceiling_seconds=910)
+    assert lowered.max_call_seconds == 910
+    assert lowered.ceiling_seconds == 910
 
 
 def test_explicit_ceiling_above_the_hard_cap_is_lowered() -> None:
@@ -138,7 +139,10 @@ def test_routing_duration_feeds_the_call_budget() -> None:
     ten_budget = resolve_call_budget(ten)
     assert ten.mode == "minutes"
     assert ten.target_minutes == 10
-    assert ten_budget.max_call_seconds == 10 * 60 + DEFAULT_QA_MARGIN_SECONDS
+    assert ten_budget.max_call_seconds == min(
+        ABSOLUTE_CALL_CEILING_SECONDS,
+        max(DEFAULT_CALL_FLOOR_SECONDS, 10 * 60 + DEFAULT_QA_MARGIN_SECONDS),
+    )
 
     full = requested_duration("Je veux la version intégrale.")
     assert resolve_call_budget(full).max_call_seconds == ABSOLUTE_CALL_CEILING_SECONDS
@@ -149,7 +153,10 @@ def test_routing_duration_feeds_the_call_budget() -> None:
     assert short_budget.requested_story_seconds == 120
     assert short_budget.max_call_seconds == DEFAULT_CALL_FLOOR_SECONDS
 
-    assert resolve_direct(requested_duration("in 3 minutes")).max_call_seconds == 360
+    assert resolve_direct(requested_duration("in 3 minutes")).max_call_seconds == min(
+        ABSOLUTE_CALL_CEILING_SECONDS,
+        max(DEFAULT_CALL_FLOOR_SECONDS, 3 * 60 + DEFAULT_QA_MARGIN_SECONDS),
+    )
     assert isinstance(ten_budget, CallBudget)
 
 
@@ -182,11 +189,13 @@ def test_ceiling_env_can_lower_but_not_raise(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setenv(CALL_CEILING_SECONDS_ENV, "500")
+    monkeypatch.setenv(CALL_CEILING_SECONDS_ENV, "910")
     lowered = resolve_call_budget(mode="full")
+    fifteen = resolve_call_budget(target_minutes=15)
     ten = resolve_call_budget(target_minutes=10)
-    assert lowered.max_call_seconds == 500
-    assert ten.max_call_seconds == 500
+    assert lowered.max_call_seconds == 910
+    assert fifteen.max_call_seconds == 910
+    assert ten.max_call_seconds == DEFAULT_CALL_FLOOR_SECONDS
     assert ten.max_call_seconds <= ABSOLUTE_CALL_CEILING_SECONDS
 
     monkeypatch.setenv(CALL_CEILING_SECONDS_ENV, "99999")
@@ -239,6 +248,7 @@ def test_explicit_daily_cap_overrides_the_environment(monkeypatch: pytest.Monkey
 def test_kill_switch_stays_a_separate_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KILL_SWITCH", "true")
     assert _call_block_reason(None) == "KILL_SWITCH is enabled"
+    assert resolve_call_budget().max_call_seconds == 900
     budget = resolve_call_budget(mode="full")
     assert budget.max_call_seconds == ABSOLUTE_CALL_CEILING_SECONDS
     monkeypatch.setenv("KILL_SWITCH", "false")

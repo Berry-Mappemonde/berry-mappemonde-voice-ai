@@ -97,6 +97,9 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
         "The official route is 38747 nautical miles.",
         "The crew is 6.",
         "The expedition has 10 legs.",
+        "There are 19 stopovers.",
+        "The departure day is 15.",
+        "The leg is 19 nautical miles.",
         "The embedded NAVIGUIDE film is the 2026 virtual simulation.",
         (
             "In the 2026 virtual simulation, the approach legs add up to "
@@ -121,6 +124,11 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
         ("We counted 424242 dolphins.", "en"),
         ("It is 99 meters deep.", "en"),
         ("The depth is 15.5 meters.", "en"),
+        ("The depth is 19 metres.", "en"),
+        ("The depth is 15 meters.", "en"),
+        ("It is nineteen meters deep.", "en"),
+        ("Le fond est à 19 mètres.", "fr"),
+        ("Le fond est à quinze mètres.", "fr"),
     )
     for text, lang in blocked:
         result = guard_spoken_reply(text, facts, lang=lang)
@@ -136,6 +144,11 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
             assert "journal de bord" in result.text
         else:
             assert result.text == "I don't have that figure in my current logbook."
+        folded = text.casefold()
+        if "metre" in folded or "meter" in folded or "mètre" in folded or "quinze" in folded:
+            assert "19" not in result.text
+            assert "15" not in result.text
+            assert "quinze" not in result.text.casefold()
 
     mixed = guard_spoken_reply(
         "The crew is 6. We counted 424242 dolphins.",

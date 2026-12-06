@@ -76,6 +76,14 @@ def _trim_to_budget(chapters: list[dict], budget: int) -> None:
             del chapters[1]
             continue
         break
+    # The loop above will not drop a chapter's first sentence. A 15 second
+    # cut then stopped at the opening sentence plus the La Rochelle ending
+    # (292 characters, about 19 seconds). Drop unprotected openings until
+    # the budget holds, and keep the ending sentence.
+    _drop_openings_over_budget(chapters, budget)
+    chapters[:] = [
+        chapter for chapter in chapters if str(chapter.get("text") or "").strip()
+    ]
 
 
 def _chapter_has_ending(chapter: dict) -> bool:
@@ -91,6 +99,49 @@ def _drop_index(parts: list[str]) -> int | None:
     if not candidates:
         return None
     return max(candidates, key=lambda index: len(parts[index]))
+
+
+def _drop_openings_over_budget(chapters: list[dict], budget: int) -> None:
+    guard = 0
+    while script_chars(chapters) > budget and guard < 500:
+        guard += 1
+        index = _opening_index(chapters)
+        if index is None:
+            return
+        chapter = chapters[index]
+        parts = sentences(str(chapter.get("text") or ""))
+        if not parts or _protected_sentence(parts[0]):
+            return
+        del parts[0]
+        chapter["text"] = " ".join(parts).strip()
+        if not chapter["text"]:
+            del chapters[index]
+
+
+def _opening_index(chapters: list[dict]) -> int | None:
+    """Index of an unprotected first sentence that can still be deleted.
+
+    Chapters without the La Rochelle ending go first, so a short cut keeps
+    that line. The only remaining sentence is kept when deleting it would
+    leave the script empty.
+    """
+
+    plain: list[int] = []
+    ending: list[int] = []
+    for index, chapter in enumerate(chapters):
+        parts = sentences(str(chapter.get("text") or ""))
+        if not parts or _protected_sentence(parts[0]):
+            continue
+        if len(chapters) == 1 and len(parts) == 1:
+            continue
+        if _chapter_has_ending(chapter):
+            ending.append(index)
+        else:
+            plain.append(index)
+    pool = plain or ending
+    if not pool:
+        return None
+    return max(pool, key=lambda item: len(sentences(str(chapters[item].get("text") or ""))[0]))
 
 
 def _longest_drop(chapters: list[dict]) -> tuple[dict | None, int | None]:

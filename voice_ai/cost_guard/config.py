@@ -21,9 +21,11 @@ USAGE_TRIGGER_PATH = "/twilio/usage-trigger"
 HEALTH_PATH = "/health/cost-guard"
 
 # Baseline hangup when the caller does not name a length. Same default as
-# ``MAX_CALL_SECONDS`` on the Captain process (300 seconds).
+# ``MAX_CALL_SECONDS`` on the Captain process. 900 seconds covers the French
+# film (742 seconds) and stays under the hard ceiling. The cost guard and
+# ``KILL_SWITCH`` are separate gates and can still end the call sooner.
 MAX_CALL_SECONDS_ENV = "MAX_CALL_SECONDS"
-DEFAULT_CALL_FLOOR_SECONDS = 300
+DEFAULT_CALL_FLOOR_SECONDS = 900
 
 # Extra seconds kept after the requested narration for questions.
 CALL_QA_MARGIN_SECONDS_ENV = "VOICE_AI_CALL_QA_MARGIN_SECONDS"

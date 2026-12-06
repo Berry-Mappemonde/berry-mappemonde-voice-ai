@@ -18,13 +18,14 @@ from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import compute_signature
 from voice_ai.narration.controller import LiveNarration
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
+from voice_ai.orchestrator.app import _max_call_seconds
 
 _INBOUND = {"CallSid": "CA999", "From": CALLER_ID}
 _USAGE_TRIGGER = "/twilio/usage-trigger"
 _USAGE = {"TriggerBy": "price", "UsageCategory": "totalprice", "CurrentValue": "10.00"}
 _GOODBYE_EN = "We've reached the call time limit. Goodbye."
 _GOODBYE_FR = "Nous avons atteint la durée maximale de l'appel. Au revoir."
-_DEFAULT_WARNING = "MAX_CALL_SECONDS must be a positive integer, using 300"
+_DEFAULT_WARNING = "MAX_CALL_SECONDS must be a positive integer, using 900"
 _IN_MEMORY_WARNING = "cost guard is in memory and a tripped switch will not survive a restart"
 
 
@@ -269,6 +270,7 @@ def test_web_session_minutes_accumulate_and_end_the_active_call(
 def test_cost_guard_terminates_an_idle_active_socket(
     orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, stop_with: str
 ) -> None:
+    assert _max_call_seconds() == 900
     tokens = CallTokenStore()
     app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
     with TestClient(app) as client, client.websocket_connect(f"/ws?token={tokens.issue()}") as socket:
@@ -287,12 +289,12 @@ def test_cost_guard_terminates_an_idle_active_socket(
 @pytest.mark.parametrize(
     ("configured_limit", "seconds", "scenario", "goodbye"),
     [
-        (None, 300, "idle", _GOODBYE_EN),
-        ("", 300, "idle", _GOODBYE_EN),
-        ("1.5", 300, "idle", _GOODBYE_EN),
-        ("0", 300, "idle", _GOODBYE_EN),
-        ("-1", 300, "idle", _GOODBYE_EN),
-        pytest.param("9" * 310, 300, "idle", _GOODBYE_EN, id="overflow"),
+        (None, 900, "idle", _GOODBYE_EN),
+        ("", 900, "idle", _GOODBYE_EN),
+        ("1.5", 900, "idle", _GOODBYE_EN),
+        ("0", 900, "idle", _GOODBYE_EN),
+        ("-1", 900, "idle", _GOODBYE_EN),
+        pytest.param("9" * 310, 900, "idle", _GOODBYE_EN, id="overflow"),
         ("17", 17, "idle", _GOODBYE_EN),
         ("17", 17, "switch-language", _GOODBYE_FR),
         ("17", 17, "disconnect", None),
@@ -397,7 +399,7 @@ async def test_relay_call_deadline(
     warning_count = caplog.record_tuples.count(
         ("voice_ai.orchestrator.app", logging.WARNING, _DEFAULT_WARNING)
     )
-    assert warning_count == (1 if configured_limit is not None and seconds == 300 else 0)
+    assert warning_count == (1 if configured_limit is not None and seconds == 900 else 0)
     assert outbound[0]["type"] == "websocket.accept"
     if goodbye is None:
         assert len(outbound) == 1

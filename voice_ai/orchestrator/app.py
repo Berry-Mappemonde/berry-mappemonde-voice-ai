@@ -41,7 +41,7 @@ from voice_ai.app.twiml import (
     conversation_relay_websocket_url,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
-from voice_ai.cost_guard.config import STATE_PATH_ENV
+from voice_ai.cost_guard.config import DEFAULT_CALL_FLOOR_SECONDS, STATE_PATH_ENV
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.llm import build_llm_from_env
@@ -54,7 +54,7 @@ from voice_ai.webrtc.router import create_webrtc_router
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
-_DEFAULT_MAX_CALL_SECONDS = 300
+_DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
 
 

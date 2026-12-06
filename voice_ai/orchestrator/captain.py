@@ -7,9 +7,10 @@ otherwise the fallback model. A free question is grounded on the local
 offline pack: BM25 picks the top passages, and the spoken guard keeps only
 verified expedition figures. Email addresses and phone numbers are removed
 before the model sees the turn and before history is stored. Every spoken
-answer goes through the number guard. The live relay is the one speech
-buffer: it holds those tokens in ``SpeechBuffer`` until a word or a clause
-is safe to speak. Caller memory is keyed by a salted SHA-256 digest.
+answer goes through the number guard. While a figure is still open, the
+stream holds that sentence so a blocked number cannot leak its first digit.
+The live relay then passes accepted tokens through ``SpeechBuffer`` until a
+word or a clause is safe to speak. Caller memory is keyed by a salted SHA-256 digest.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from voice_ai.orchestrator.routing import (
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
 from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
 from voice_ai.persona.prompts import normalize_language
+from voice_ai.persona.stream_hold import releasable_prefix
 from voice_ai.resilience import (
     AntiFraudGuard,
     ConversationMemoryStore,
@@ -776,20 +778,23 @@ class CaptainOrchestrator:
                 if token_sink is None:
                     continue
                 raw_so_far = "".join(parts)
+                # ``19`` is already an allowed stopover count, so the guard
+                # would speak it before `` metres`` arrives. Hold the open
+                # figure, and the sentence that contains it, until a following
+                # word closes it or the stream ends. ``SpeechBuffer`` still
+                # holds a word or a figure for TTS after this gate.
+                candidate = releasable_prefix(raw_so_far)
+                if len(candidate) <= len(accepted):
+                    continue
                 guarded_now = guard_spoken_reply(
-                    raw_so_far, spoken_facts, lang=self.language
+                    candidate, spoken_facts, lang=self.language
                 ).text
-                # Hold a partial the guard rewrote. ``38,`` is not yet
-                # ``38,747``; speaking the fallback there would glue the rest
-                # of the number onto the refusal. Accepted provider text goes
-                # straight to the sink. ``SpeechBuffer`` in the relay is the
-                # only place that holds a word or a figure for TTS.
-                if guarded_now == raw_so_far or guarded_now == raw_so_far.strip():
-                    delta = raw_so_far[len(accepted) :]
+                if guarded_now == candidate or guarded_now == candidate.strip():
+                    delta = candidate[len(accepted) :]
                     if delta and not _task_cancelling():
                         await token_sink(delta)
-                    accepted = raw_so_far
-                    sent = raw_so_far
+                    accepted = candidate
+                    sent = candidate
         finally:
             aclose = getattr(stream, "aclose", None)
             if aclose is not None:

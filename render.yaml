@@ -79,7 +79,7 @@ services:
       - key: TWILIO_SMS_DAILY_CAP
         value: "50"
       - key: MAX_CALL_SECONDS
-        value: "300"
+        value: "900"
       - key: SNAPSHOT_DIR
         value: /var/data/snapshots
       - key: VOICE_AI_COST_GUARD_STATE_PATH
