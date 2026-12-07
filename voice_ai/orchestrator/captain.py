@@ -55,6 +55,7 @@ from voice_ai.orchestrator.routing import (
     stop_id,
     story_duration_preference,
     unavailable_topic,
+    wants_callback,
     wants_handoff,
     wants_narration,
     wants_public_link,
@@ -110,6 +111,10 @@ _NO_SMS = {
 _HANDOFF_ACK = {
     "en": "Captain speaking. I will leave a callback note for the crew.",
     "fr": "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage.",
+}
+_CREW_TRANSFER_ACK = {
+    "en": "I'll put you through to the crew.",
+    "fr": "Je vous passe l'équipage.",
 }
 _NO_BROWSER_HANDOFF = {
     "en": "Crew callbacks are unavailable on browser calls.",
@@ -192,6 +197,7 @@ class CaptainTurn:
     start_narration: bool = False
     grounding: RetrievalResult | None = None
     story_duration: str | None = None
+    crew_transfer: bool = False
 
 
 @dataclass
@@ -209,6 +215,7 @@ class _Draft:
     start_narration: bool = False
     grounding: RetrievalResult | None = None
     story_duration: str | None = None
+    crew_transfer: bool = False
 
 
 def _mark(
@@ -431,12 +438,13 @@ class CaptainOrchestrator:
         history_override: list[dict[str, str]] | None = None,
         token_sink: Callable[[str], Awaitable[None]] | None = None,
         commit: bool = True,
+        crew_transfer_available: bool = False,
     ) -> CaptainTurn:
         """Answer one barge-in. A payment request never reaches the model.
 
-        A request for the crew opens a warm ticket and returns a short
-        confirmation, also before the model. Email addresses and phone numbers
-        are redacted on the text the model sees and on the text that is stored.
+        A request for the crew announces a live transfer when the relay can
+        provide one, otherwise it opens a warm ticket. Email addresses and
+        phone numbers are redacted before model input and storage.
         ``commit`` False leaves history to the caller. ``history_override`` is
         the history the model sees, without the current user turn.
         ``token_sink`` receives guarded deltas while the model is streaming.
@@ -469,7 +477,11 @@ class CaptainOrchestrator:
             draft = self._answer_with_tool(tool, text)
         elif wants_handoff(text):
             draft = self._crew_handoff(
-                text, call_id=call_id, sms_to=sms_to, handoff_allowed=handoff_allowed
+                text,
+                call_id=call_id,
+                sms_to=sms_to,
+                handoff_allowed=handoff_allowed,
+                crew_transfer_available=crew_transfer_available,
             )
         elif unavailable_topic(text):
             draft = self._unavailable()
@@ -608,12 +620,21 @@ class CaptainOrchestrator:
         )
 
     def _crew_handoff(
-        self, text: str, *, call_id: str, sms_to: str | None, handoff_allowed: bool
+        self,
+        text: str,
+        *,
+        call_id: str,
+        sms_to: str | None,
+        handoff_allowed: bool,
+        crew_transfer_available: bool,
     ) -> _Draft:
         """Handle a crew request before the model."""
 
         ticket = None
-        if handoff_allowed:
+        crew_transfer = handoff_allowed and crew_transfer_available and not wants_callback(text)
+        if crew_transfer:
+            spoken = _CREW_TRANSFER_ACK[self.language]
+        elif handoff_allowed:
             ticket = self._open_handoff(text, call_id, sms_to)
             spoken = _HANDOFF_ACK[self.language]
             logger.info("crew handoff language=%s", self.language)
@@ -627,6 +648,7 @@ class CaptainOrchestrator:
             transparency=transparency,
             model_transparency=transparency,
             handoff=ticket,
+            crew_transfer=crew_transfer,
         )
 
     def _blocked(self) -> _Draft:
@@ -962,13 +984,24 @@ class CaptainOrchestrator:
     def _open_handoff(self, text: str, call_id: str, sms_to: str | None) -> HandoffTicket | None:
         if not wants_handoff(text):
             return None
+        return self.open_crew_callback(
+            call_id=call_id,
+            language=self.language,
+            summary=redact_stored_text(text),
+            callback_number=sms_to,
+        )
+
+    def open_crew_callback(
+        self, *, call_id: str, language: str, summary: str, callback_number: str | None
+    ) -> HandoffTicket | None:
+        """Record a callback for an already recognized crew request."""
         try:
             return self.handoff.open_ticket(
                 call_id=call_id,
-                language=self.language,
+                language=language,
                 reason="human_requested",
-                summary=redact_stored_text(text),
-                callback_number=sms_to,
+                summary=summary,
+                callback_number=callback_number,
             )
         except (HandoffRejected, ValueError):
             logger.info("handoff ticket was not recorded")
@@ -1038,6 +1071,7 @@ class CaptainOrchestrator:
             start_narration=draft.start_narration,
             grounding=draft.grounding,
             story_duration=draft.story_duration,
+            crew_transfer=draft.crew_transfer,
         )
 
     def _elapsed(self, started: float) -> float:

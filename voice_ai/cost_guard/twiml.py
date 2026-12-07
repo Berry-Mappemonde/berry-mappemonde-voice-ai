@@ -6,6 +6,8 @@ The builder refuses every verb other than Say and Hangup.
 
 from __future__ import annotations
 
+import os
+import re
 from xml.etree import ElementTree
 
 from voice_ai.cost_guard.errors import TwiMLError
@@ -14,6 +16,8 @@ from voice_ai.cost_guard.store import KillSwitchState
 _XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
 FORBIDDEN_TWIML_TAGS = frozenset({"Pay", "Gather", "Dial"})
 _ALLOWED_TAGS = frozenset({"Response", "Say", "Hangup"})
+CREW_DIAL_NUMBER_ENV = "CREW_DIAL_NUMBER"
+_E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 
 UNAVAILABLE_EN = (
     "Captain speaking. I have closed the ship's telephone for the moment. Please call again later."
@@ -66,3 +70,31 @@ def assert_unavailable_twiml(xml: str) -> None:
     for tag in FORBIDDEN_TWIML_TAGS:
         if ("<" + tag.lower()) in lowered:
             raise TwiMLError("unavailable TwiML contains a forbidden verb")
+
+
+def is_e164(value: object) -> bool:
+    return isinstance(value, str) and _E164.fullmatch(value) is not None
+
+
+def configured_crew_dial_number() -> str | None:
+    number = os.environ.get(CREW_DIAL_NUMBER_ENV, "")
+    return number if is_e164(number) else None
+
+
+def assert_crew_dial_twiml(xml: str) -> None:
+    """Allow only one Dial containing the configured Number as its sole noun."""
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise TwiMLError("crew transfer TwiML is not well-formed") from exc
+    if root.tag != "Response" or [child.tag for child in root] != ["Dial"]:
+        raise TwiMLError("crew transfer TwiML has the wrong shape")
+    dial = root[0]
+    if (dial.text or "").strip() or [child.tag for child in dial] != ["Number"]:
+        raise TwiMLError("crew transfer TwiML requires a single Number")
+    noun = dial[0]
+    configured = configured_crew_dial_number()
+    if not configured or noun.text != configured or len(noun) or noun.attrib:
+        raise TwiMLError("crew transfer TwiML requires the configured destination")
+    if (noun.tail or "").strip():
+        raise TwiMLError("crew transfer TwiML contains extra dial text")

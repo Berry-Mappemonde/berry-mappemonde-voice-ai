@@ -98,14 +98,16 @@ _HANDOFF = (
     "i need a human",
     "i want a human",
     "i want un humain",
-    "call me back",
-    "request a callback",
     "passez-moi l'équipage",
     "passez moi l'équipage",
     "parler à l'équipage",
     "parler à un humain",
     "parler à une personne",
     "parler à quelqu'un",
+)
+_CALLBACK = (
+    "call me back",
+    "request a callback",
     "rappelez-moi",
     "rappelez moi",
     "demander un rappel",
@@ -237,7 +239,13 @@ def wants_public_link(text: str) -> bool:
 def wants_handoff(text: str) -> bool:
     """Match explicit requests to reach a person or receive a callback."""
 
-    return _contains(normalize_utterance(text), _HANDOFF)
+    return _contains(normalize_utterance(text), _HANDOFF + _CALLBACK)
+
+
+def wants_callback(text: str) -> bool:
+    """Match a request to be called back instead of transferred now."""
+
+    return _contains(normalize_utterance(text), _CALLBACK)
 
 
 # Shortest standard narration (2, 3, 5, or 10 minutes, or the full voyage).
