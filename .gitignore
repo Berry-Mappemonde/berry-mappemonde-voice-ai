@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.staging.example
 *.pem
 *.key
 secrets/
@@ -22,6 +23,7 @@ htmlcov/
 
 # Runtime data
 snapshots/
+.staging/
 *.log
 
 # OS / editors
