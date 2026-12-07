@@ -23,7 +23,7 @@ from voice_ai.submission.facts import (
 
 VERSION = "va-35"
 PROJECT = "Captain speaking - Berry-Mappemonde Voice AI"
-TRACK = "Track 2: The Voice-First NPC"
+TRACK = "Track 1: The Voice AI Agent"
 LICENSE_ID = "Apache-2.0"
 REPOSITORY = "https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai"
 PHONE_PLACEHOLDER = "{JUDGE_PHONE_NUMBER}"
@@ -409,11 +409,11 @@ def criteria() -> tuple[Criterion, ...]:
             "Innovation/Idea",
             20,
             (
-                "Track 2, the Voice-First NPC: the Captain is the expedition, "
+                "Track 1, The Voice AI Agent: the Captain is the expedition, "
                 "not a support bot on a phone line. The 2026 film is the virtual "
                 "simulation, and a barge-in returns to the same sentence."
             ),
-            ("Track 2", "virtual simulation"),
+            ("Track 1", "virtual simulation"),
         ),
         Criterion(
             "Presentation",
@@ -551,7 +551,7 @@ def _accomplishments() -> str:
         "local snapshots. The number guard drops invented figures. The money gate "
         "never calls the model. Salted caller memory stays off when the salt is "
         "unset. `python -m voice_ai.eval` exits non-zero if a critical row fails, "
-        "and the baseline makes zero network calls. Track 2, the Voice-First NPC, "
+        "and the baseline makes zero network calls. Track 1, The Voice AI Agent, "
         "is the only track in this submission. Tools and the SMS link sit inside "
         "the Captain."
     )

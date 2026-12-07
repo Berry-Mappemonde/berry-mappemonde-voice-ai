@@ -46,7 +46,7 @@ Related notes: [ARCHITECTURE.md](ARCHITECTURE.md), [DEMO-SCRIPT.md](DEMO-SCRIPT.
 | --- | --- |
 | Project | Captain speaking - Berry-Mappemonde Voice AI |
 | Tagline | Captain speaking: phone Berry-Mappemonde, hear the film, and interrupt for the log. |
-| Track | Track 2: The Voice-First NPC |
+| Track | Track 1: The Voice AI Agent |
 | License | Apache-2.0 |
 | Repository | https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai |
 | Built with | Twilio Conversation Relay, Deepgram, ElevenLabs, Gemini |
@@ -79,7 +79,7 @@ The film and the official voyage disagree on purpose. The embedded chapters talk
 
 ### Accomplishments
 
-One FastAPI Captain: signed webhook, per-call WebSocket, barge-in, and an English/French switch. Film narration keeps a cursor. Five tools read local snapshots. The number guard drops invented figures. The money gate never calls the model. Salted caller memory stays off when the salt is unset. `python -m voice_ai.eval` exits non-zero if a critical row fails, and the baseline makes zero network calls. Track 2, the Voice-First NPC, is the only track in this submission. Tools and the SMS link sit inside the Captain.
+One FastAPI Captain: signed webhook, per-call WebSocket, barge-in, and an English/French switch. Film narration keeps a cursor. Five tools read local snapshots. The number guard drops invented figures. The money gate never calls the model. Salted caller memory stays off when the salt is unset. `python -m voice_ai.eval` exits non-zero if a critical row fails, and the baseline makes zero network calls. Track 1, The Voice AI Agent, is the only track in this submission. Tools and the SMS link sit inside the Captain.
 
 ### What we learned
 
@@ -162,7 +162,7 @@ Five criteria, equally weighted. The weight column is 20% on every row, and the 
 | Technological Implementation | 20% | Twilio Conversation Relay in voice_ai/app/twiml.py handles the live call. A barge-in trims history in the per-call orchestrator. Gemini streams from voice_ai/app/llm.py. python -m voice_ai.eval scores that path with a fake model and zero network calls. |
 | Design | 20% | The call opens on "Captain speaking", one idea per sentence, with turn-taking a caller can interrupt. en-US and fr-FR switch together on "Parlez français." A payment request is refused in character before the model is called. |
 | Potential Impact | 20% | Berry-Mappemonde gives expedition followers a phone line for the voyage itself. The caller hears the film and can ask for the weather or the next stop. The demo shows the Captain delivering the log rather than an invented figure. |
-| Innovation/Idea | 20% | Track 2, the Voice-First NPC: the Captain is the expedition, not a support bot on a phone line. The 2026 film is the virtual simulation, and a barge-in returns to the same sentence. |
+| Innovation/Idea | 20% | Track 1, The Voice AI Agent: the Captain is the expedition, not a support bot on a phone line. The 2026 film is the virtual simulation, and a barge-in returns to the same sentence. |
 | Presentation | 20% | The English video is at most 3:00 and shows a live call in the first 15 seconds: film and map, barge-in, the language switch, the payment refusal, and the public SMS. |
 
 ## Expedition facts
