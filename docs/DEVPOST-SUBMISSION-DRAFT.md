@@ -4,7 +4,7 @@
 
 Draft for the Twilio Voice AI Hackathon form, in English. Paste **Inspiration** through **What's next** into Devpost. If the form has no extra fields, put **Safety and guardrails** and **Expedition facts** at the end of "What it does". The **Technical appendix** is for the repository, not for the form.
 
-This draft was checked against the code on `dev/voice-ai` at commit `a14c568`. It does not record a completed live phone call, live film playback, live ElevenLabs utterance, delivered SMS, or browser call. Each of those is marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments.
+This draft was checked against the code on `dev/voice-ai` at commit `34aad8d`. It does not record a completed live phone call, live film playback, live ElevenLabs utterance, delivered SMS, or browser call. Each of those is marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments.
 
 | Field | Draft value |
 |---|---|
@@ -39,7 +39,7 @@ He will not take a payment, a pledge, a card or a donation, by voice or by keypa
 
 On a phone call he can then text you a link to a public Berry-Mappemonde page in your language, and open a callback ticket for the crew. For now that ticket is kept on the server and does not yet reach anyone. The text goes out through Twilio once the account is configured. It can only carry the public pages of berrymappemonde.org, and the number of texts is capped per call and per day. A browser call has no phone number, so there the Captain offers neither a text nor a callback, and says so.
 
-The service also protects its budget. When a spending cap or a daily minutes cap is reached, callers hear a short apology in English and French and the call ends. Each call has a time limit that follows the story length chosen.
+The service also protects its budget. When a spending cap or a daily minutes cap is reached, callers hear a short apology in English and French and the call ends. Each call also has a hard time limit, which is 15 minutes on the deployed settings, long enough for the full story and its questions.
 
 ## How we built it
 
@@ -148,7 +148,7 @@ Not for the Devpost form. File-level detail for the repository and for judges wh
 | Browser calling: `GET /call`, `GET /webrtc/token` | [router.py](../voice_ai/webrtc/router.py), [token.py](../voice_ai/webrtc/token.py), [page.html](../voice_ai/webrtc/page.html) |
 | Gemini, then NIM fallback | [llm.py](../voice_ai/app/llm.py), [config.py](../voice_ai/llm/config.py), [router.py](../voice_ai/llm/router.py), [openai_compat.py](../voice_ai/llm/openai_compat.py) |
 | Canned line when every model fails | [fallback.py](../voice_ai/resilience/fallback.py) |
-| Number guard | [spoken_guard.py](../vendor/naviguide/spoken_guard.py), [guard.py](../voice_ai/persona/guard.py), `SpeechBuffer` in [speech.py](../voice_ai/orchestrator/speech.py) |
+| Number guard | [spoken_guard.py](../vendor/naviguide/spoken_guard.py), [guard.py](../voice_ai/persona/guard.py), [stream_hold.py](../voice_ai/persona/stream_hold.py) (holds an unfinished figure while the model streams), `SpeechBuffer` in [speech.py](../voice_ai/orchestrator/speech.py) |
 | Offline BM25 grounding | [retriever.py](../voice_ai/offline_pack/retriever.py), [knowledge.json](../voice_ai/offline_pack/knowledge.json) |
 | Money refusal text | `MONEY_REFUSAL_EN` and `MONEY_REFUSAL_FR` in [guard.py](../voice_ai/persona/guard.py) |
 | SMS | `TwilioSmsSender`, `MockSmsSender`, `sms_sender_from_env` in [sms.py](../voice_ai/actions/sms.py) |
@@ -159,6 +159,7 @@ Not for the Devpost form. File-level detail for the repository and for judges wh
 | Film framing | [framing.py](../voice_ai/persona/framing.py) |
 | Expedition facts | [expedition.json](../voice_ai/tools/data/expedition.json), [catalog.py](../voice_ai/tools/catalog.py) |
 | Weather worker, Open-Meteo allowlist | [snapshot.py](../voice_ai/worker/snapshot.py) (`assert_public_upstream`) |
+| Container start | [start.sh](../scripts/start.sh) and the [Dockerfile](../Dockerfile): the container starts as root, hands the Render disk at `/var/data` to uid 10001, drops to that user, then runs the weather worker every six hours beside `uvicorn` |
 
 ### What is switched on
 
@@ -171,7 +172,7 @@ State in [render.yaml](../render.yaml) at this commit.
 | NIM fallback | Off: fallback ready, enabled once keys are set | `LLM_CHAIN` with a `nim:<model id>` entry, and `NVIDIA_API_KEY` |
 | `/demo` judge page | Off | `VOICE_AI_ENABLE_DEMO_UI` |
 | Webhook signatures | On | `/twiml` always requires a valid signature. `TWILIO_VALIDATE_SIGNATURES` is true for `/ws` |
-| Call limits | On | `MAX_CALL_SECONDS` 300, `VOICE_AI_COST_CAP_USD` 20, `KILL_SWITCH` false. `DAILY_CALL_MINUTES_CAP` (default 60) and `MAX_CONCURRENT_CALLS` (default 2) are unset, so the defaults apply |
+| Call limits | On | `MAX_CALL_SECONDS` 900, `VOICE_AI_COST_CAP_USD` 20, `KILL_SWITCH` false. `DAILY_CALL_MINUTES_CAP` (default 60) and `MAX_CONCURRENT_CALLS` (default 2) are unset, so the defaults apply |
 
 Limits fixed in code: 3 SMS per call; the daily SMS cap resets at UTC midnight; 5 browser token requests per minute per address; a 3 s first-token timeout per model; a model is skipped for 60 s after 3 consecutive failures. A browser call has no SMS and no crew callback, because its caller id is `client:`.
 
@@ -199,7 +200,7 @@ Q4, the public judge number and the Devpost phone field, stays closed until Q1, 
 | W1 | Bootstrap, vendored guard, package skeleton | Done |
 | W2 | Conversation Relay, one English sentence on a real call | Code done; real call is Q1 `[PENDING LIVE DEMO]` |
 | W3 | Barge-in, `en-US` and `fr-FR`, number guard before audio | Done and covered offline; live prefix fidelity is Q3 |
-| W4 | Chapter cursor and the four snapshot files | Done; weather worker runs every six hours on Render |
+| W4 | Chapter cursor and the four snapshot files | Done; weather worker runs every six hours, started by `scripts/start.sh` |
 | W5 | Browser follows the narration cursor | `/events` stream done; no map page in this repository |
 | W6 | Evaluation grid, SMS link, crew handoff | Scorecard passes; real SMS sender done; handoff is an in-memory ticket |
 | W7 | One orchestrator, freeze on 17 January 2027 | `voice_ai.orchestrator` serves phone and browser; defect fixes only after the freeze |
