@@ -40,6 +40,13 @@ _ISO_DATE = re.compile(
     r"(?![\w-]|[.,][0-9])"
 )
 _FR_A_LA_DATE = re.compile(r"(?<!\w)à\s+la\s+date\s+$", re.IGNORECASE)
+# The text already has an article right before the date, so the date starts at its day.
+_ARTICLE_BEFORE_DATE = {
+    "fr": re.compile(r"(?<!\w)(?:le|du|au|jusqu['’]au)\s+$", re.IGNORECASE),
+    "en": re.compile(r"(?<!\w)the\s+$", re.IGNORECASE),
+}
+# Enough spoken text to hold the longest article, its space and the character before it.
+_SPOKEN_TAIL = 32
 _CLOCK_TIME = re.compile(r"(?<![\w:])([01]?[0-9]|2[0-3]):([0-5][0-9])(?![\w:])")
 _LABELLED_ID = re.compile(
     r"\b(?P<label>argo(?:\s+float)?|id|mmsi|imo|phone(?:\s+number)?|téléphone|identifiant)"
@@ -195,23 +202,29 @@ def _english_ordinal(number: str) -> str:
     return number[:end.start()] + _EN_ORDINALS.get(word, suffix)
 
 
-def _spell_iso_date(match: re.Match[str], lang: str) -> str:
+def _spell_iso_date(match: re.Match[str], lang: str, before: str = "") -> str:
     """Speak a calendar date. A date that does not exist stays as written.
 
-    French reads "le quinze mai", or "du quinze mai" after "à la date".
+    French reads "le quinze mai", or "du quinze mai" after "à la date". When the
+    word before the date is already an article ("le", "du", "au", "jusqu'au",
+    or "the"), the date starts at its day so the article is not said twice.
+    ``before`` is text already spoken just before this text, as in a stream.
     """
 
     try:
         date = datetime.date(int(match["year"]), int(match["month"]), int(match["day"]))
     except ValueError:
         return match[0]
+    has_article = _ARTICLE_BEFORE_DATE[lang].search(before + match.string[:match.start()])
     if lang == "fr":
         article = "du" if _FR_A_LA_DATE.search(match.string, 0, match.start()) else "le"
         day = "premier" if date.day == 1 else _cardinal(date.day, lang)
-        return f"{article} {day} {_FR_MONTHS[date.month - 1]} {_cardinal(date.year, lang)}"
+        spoken = f"{day} {_FR_MONTHS[date.month - 1]} {_cardinal(date.year, lang)}"
+        return spoken if has_article else f"{article} {spoken}"
     day = _english_ordinal(_cardinal(date.day, lang))
     month = _MONTHS[date.month - 1].capitalize()
-    return f"the {day} of {month}, {_english_year(date.year)}"
+    spoken = f"{day} of {month}, {_english_year(date.year)}"
+    return spoken if has_article else f"the {spoken}"
 
 
 def _spell_clock(match: re.Match[str], lang: str) -> str:
@@ -258,8 +271,11 @@ def _spell_number(match: re.Match[str], lang: str) -> str:
     return number
 
 
-def clean_speech(text: str, language: str, *, fragment: bool = False) -> str:
-    """Normalize TTS text without clipping content or closing interim fragments."""
+def clean_speech(text: str, language: str, *, fragment: bool = False, before: str = "") -> str:
+    """Normalize TTS text without clipping content or closing interim fragments.
+
+    ``before`` is cleaned text already spoken just before ``text`` in the same turn.
+    """
 
     lang = normalize_lang(language)
     # Remove URLs before the glossary can introduce spaces inside them.
@@ -287,17 +303,17 @@ def clean_speech(text: str, language: str, *, fragment: bool = False) -> str:
     cleaned = _CLOCK_TIME.sub(lambda match: _spell_clock(match, lang), cleaned)
     if lang == "en":
         cleaned = _EN_DATE.sub(_spell_english_year, cleaned)
-    return _spell_numbers(cleaned, lang)
+    return _spell_numbers(cleaned, lang, before)
 
 
-def _spell_numbers(text: str, lang: str) -> str:
+def _spell_numbers(text: str, lang: str, before: str = "") -> str:
     """Spell numbers outside ISO dates. Each ISO date is spoken whole, or kept if invalid."""
 
     spoken: list[str] = []
     last = 0
     for date in _ISO_DATE.finditer(text):
         spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:date.start()]))
-        spoken.append(_spell_iso_date(date, lang))
+        spoken.append(_spell_iso_date(date, lang, before))
         last = date.end()
     spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:]))
     return "".join(spoken)
@@ -354,6 +370,8 @@ class SpeechBuffer:
         self._language = language
         self._pending = ""
         self._needs_space = False
+        # The end of the cleaned text already spoken, so a date can see its article.
+        self._spoken_tail = ""
         self.received = False
 
     def feed(self, delta: str) -> str:
@@ -370,11 +388,13 @@ class SpeechBuffer:
     def _clean(self, raw: str) -> str:
         if not raw:
             return ""
-        clean = clean_speech(raw, self._language, fragment=True)
+        clean = clean_speech(raw, self._language, fragment=True, before=self._spoken_tail)
         if self._needs_space and raw[0].isspace():
             clean = " " + clean
         if clean.strip() and raw[-1].isspace():
             clean += " "
         if clean:
             self._needs_space = not clean.endswith(" ")
+        # Cleaned text has no markup or links, as in what clean_speech checks for an article.
+        self._spoken_tail = (self._spoken_tail + clean)[-_SPOKEN_TAIL:]
         return clean

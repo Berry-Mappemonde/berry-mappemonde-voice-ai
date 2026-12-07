@@ -68,6 +68,45 @@ from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
         ("en", "Arrival 2027-06-01.", "Arrival the first of June, twenty twenty-seven."),
         ("fr", "Arrivée 2027-06-01.", "Arrivée le premier juin deux mille vingt-sept."),
         ("en", "Leap day 2028-02-29.", "Leap day the twenty-ninth of February, twenty twenty-eight."),
+        # An article already written before the date is kept, and not doubled.
+        ("fr", "Départ le 2027-05-15.", "Départ le quinze mai deux mille vingt-sept."),
+        ("fr", "Le 2027-06-01, départ.", "Le premier juin deux mille vingt-sept, départ."),
+        (
+            "fr",
+            "Valable à la date du 2027-05-15.",
+            "Valable à la date du quinze mai deux mille vingt-sept.",
+        ),
+        ("fr", "Escale au 2027-05-15.", "Escale au quinze mai deux mille vingt-sept."),
+        (
+            "fr",
+            "Escale jusqu'au 2027-05-15.",
+            "Escale jusqu'au quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            "Escale jusqu’au 2027-05-15.",
+            "Escale jusqu’au quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            "En mer depuis le 2027-06-01.",
+            "En mer depuis le premier juin deux mille vingt-sept.",
+        ),
+        ("en", "Leave the 2027-05-15.", "Leave the fifteenth of May, twenty twenty-seven."),
+        ("en", "THE 2027-05-15.", "THE fifteenth of May, twenty twenty-seven."),
+        # Without an article before it, the date still brings its own.
+        ("en", "Leave on 2027-05-15.", "Leave on the fifteenth of May, twenty twenty-seven."),
+        ("en", "2027-05-15 is the day.", "the fifteenth of May, twenty twenty-seven is the day."),
+        ("fr", "2027-06-01 est le jour.", "le premier juin deux mille vingt-sept est le jour."),
+        ("fr", "Départ. 2027-05-15.", "Départ. le quinze mai deux mille vingt-sept."),
+        (
+            "fr",
+            "Du 2027-05-15 au 2027-05-20.",
+            "Du quinze mai deux mille vingt-sept au vingt mai deux mille vingt-sept.",
+        ),
+        # Only a whole word counts: "Ville" ends in "le" and "lathe" in "the".
+        ("fr", "Ville 2027-05-15.", "Ville le quinze mai deux mille vingt-sept."),
+        ("en", "Lathe 2027-05-15.", "Lathe the fifteenth of May, twenty twenty-seven."),
         # A date that does not exist is left exactly as written.
         ("en", "Logged 2027-13-40.", "Logged 2027-13-40."),
         ("fr", "Noté 2027-13-40.", "Noté 2027-13-40."),
@@ -79,4 +118,45 @@ def test_number_speech(language: str, text: str, expected: str) -> None:
 
     buffer = SpeechBuffer(language)
     streamed = "".join(buffer.feed(character) for character in text) + buffer.finish()
+    assert streamed == expected
+
+
+@pytest.mark.parametrize(
+    ("language", "tokens", "expected"),
+    [
+        (
+            "fr",
+            ["**Départ ", "le** ", "2027", "-05", "-15", "."],
+            "Départ le quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            ["À la date **du** ", "2027-05-15."],
+            "À la date du quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            ["Arrivée le" + " " * 40, "2027-05-15."],
+            "Arrivée le quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "en",
+            ["*Departure is the* ", "2027-05-15."],
+            "Departure is the fifteenth of May, twenty twenty-seven.",
+        ),
+        (
+            "en",
+            ["Visit www.example.com/the ", "2027-05-15."],
+            "Visit the fifteenth of May, twenty twenty-seven.",
+        ),
+    ],
+)
+def test_streamed_date_sees_the_article_spoken_before_it(
+    language: str, tokens: list[str], expected: str
+) -> None:
+    # The article arrives in an earlier token, wrapped in markup, spacing or a link.
+    assert clean_speech("".join(tokens), language) == expected
+
+    buffer = SpeechBuffer(language)
+    streamed = "".join(buffer.feed(token) for token in tokens) + buffer.finish()
     assert streamed == expected
