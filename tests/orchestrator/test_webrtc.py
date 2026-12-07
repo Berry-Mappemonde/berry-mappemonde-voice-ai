@@ -518,3 +518,142 @@ def test_signed_reconnect_checks_call_sid_and_keeps_the_original_deadline(
     ):
         pytest.fail("A consumed reconnect token was accepted again")
     assert rejected.value.code == 1008
+
+
+EDGE_IP = "192.0.2.77"
+
+
+async def _pass_turnstile(*_args: object) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("deployment", "cidrs", "warned"),
+    [
+        ("RENDER", "", True),
+        ("APP_ENV", "", True),
+        (None, "", False),
+        ("RENDER", f"{PROXY_IP}/32", False),
+    ],
+)
+def test_deployed_browser_calling_warns_without_trusted_proxies(
+    orchestrator, monkeypatch, caplog, deployment, cidrs, warned
+):
+    if deployment:
+        monkeypatch.setenv(deployment, "true" if deployment == "RENDER" else "production")
+    monkeypatch.setenv("WEBRTC_TRUSTED_PROXY_CIDRS", cidrs)
+    with caplog.at_level("WARNING", logger=webrtc.logger.name):
+        create_captain_app(orchestrator=orchestrator)
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("WEBRTC_TRUSTED_PROXY_CIDRS is empty" in message for message in messages) is warned
+
+
+@pytest.mark.parametrize("trusted", ["", f"{EDGE_IP}/32"])
+def test_untrusted_peer_is_not_logged_off_the_platform_or_once_configured(
+    orchestrator, monkeypatch, caplog, allow_unverified_turnstile, trusted
+):
+    # Without an ingress in front, or once proxies are set, the peer may be a caller.
+    if trusted:
+        monkeypatch.setenv("RENDER", "true")
+        monkeypatch.setenv("WEBRTC_TRUSTED_PROXY_CIDRS", trusted)
+        monkeypatch.setenv("TURNSTILE_SECRET_KEY", "private-challenge-key")
+        monkeypatch.setattr(webrtc, "_verify_turnstile", _pass_turnstile)
+    app = create_captain_app(orchestrator=orchestrator)
+    with caplog.at_level("WARNING", logger=webrtc.logger.name), TestClient(
+        app, client=(FORWARDED_IP, 12345)
+    ) as client:
+        client.get(TOKEN_PATH, headers={**ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.1"})
+    assert not [r for r in caplog.records if "untrusted peer" in r.getMessage()]
+
+
+def test_untrusted_peer_with_forwarded_header_is_logged_once(
+    orchestrator, monkeypatch, caplog, allow_unverified_turnstile
+):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(webrtc, "_verify_turnstile", _pass_turnstile)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "private-challenge-key")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "public-site-key")
+    app = create_captain_app(orchestrator=orchestrator)
+    with caplog.at_level("WARNING", logger=webrtc.logger.name), TestClient(
+        app, client=(PROXY_IP, 12345)
+    ) as client:
+        for index in range(3):
+            headers = {**ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.{index + 1}"}
+            assert client.get(TOKEN_PATH, headers=headers).status_code == 200
+        # No forwarded header: nothing to tell the operator.
+        assert client.get(TOKEN_PATH, headers=ORIGIN_HEADER).status_code == 200
+    logged = [r.getMessage() for r in caplog.records if "untrusted peer" in r.getMessage()]
+    assert len(logged) == 1
+    assert PROXY_IP in logged[0]
+    # The logged address is the proxy, never a forwarded caller address.
+    assert "203.0.113." not in logged[0]
+
+
+def test_untrusted_peer_logging_is_capped(monkeypatch, caplog):
+    peers: set[str] = set()
+    with caplog.at_level("WARNING", logger=webrtc.logger.name):
+        for index in range(webrtc._MAX_LOGGED_PEERS + 4):
+            request = Mock()
+            request.client.host = f"10.0.0.{index + 1}"
+            request.headers.getlist.return_value = ["203.0.113.9"]
+            assert webrtc._client_ip(request, (), peers) == f"10.0.0.{index + 1}"
+    logged = [r for r in caplog.records if "untrusted peer" in r.getMessage()]
+    assert len(logged) == webrtc._MAX_LOGGED_PEERS
+
+
+def test_rate_limit_skips_every_trusted_hop_to_find_the_caller(
+    orchestrator, monkeypatch, allow_unverified_turnstile
+):
+    # The ingress and an edge proxy in front of it are both trusted.
+    monkeypatch.setenv("WEBRTC_TRUSTED_PROXY_CIDRS", f"{PROXY_IP}/32, {EDGE_IP}/32")
+    app = create_captain_app(orchestrator=orchestrator)
+    with TestClient(app, client=(PROXY_IP, 12345)) as client:
+        # A spoofed first entry is ignored: the edge appended the real caller.
+        caller = {**ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.50, {FORWARDED_IP}, {EDGE_IP}"}
+        for _ in range(5):
+            assert client.get(TOKEN_PATH, headers=caller).status_code == 200
+        assert client.get(TOKEN_PATH, headers=caller).status_code == 429
+        # Another caller through the same edge keeps their own limit.
+        other = {**ORIGIN_HEADER, "X-Forwarded-For": f"198.51.100.8, {EDGE_IP}"}
+        assert client.get(TOKEN_PATH, headers=other).status_code == 200
+
+
+def test_forwarded_entries_split_across_headers_read_in_order():
+    trusted = (webrtc.ip_network(f"{PROXY_IP}/32"), webrtc.ip_network(f"{EDGE_IP}/32"))
+    request = Mock()
+    request.client.host = PROXY_IP
+    request.headers.getlist.return_value = [f"203.0.113.50, {FORWARDED_IP}", EDGE_IP]
+    assert webrtc._client_ip(request, trusted) == FORWARDED_IP
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        # The appended entry is the caller unless it sits in a trusted range.
+        ("203.0.113.5", "203.0.113.5"),
+        (" 203.0.113.5 ", "203.0.113.5"),
+        ("203.0.113.5, ::ffff:198.51.100.7", FORWARDED_IP),
+        (f"203.0.113.5, ::ffff:{EDGE_IP}", "203.0.113.5"),
+        (f"203.0.113.5,,{EDGE_IP}", PROXY_IP),
+        ("203.0.113.5,", PROXY_IP),
+        ("", PROXY_IP),
+        ("[2001:db8::1]:443", PROXY_IP),
+        ("2001:db8::1", "2001:db8::1"),
+    ],
+)
+def test_forwarded_entries_resolve_from_the_right(header, expected):
+    trusted = (webrtc.ip_network(f"{PROXY_IP}/32"), webrtc.ip_network(f"{EDGE_IP}/32"))
+    request = Mock()
+    request.client.host = PROXY_IP
+    request.headers.getlist.return_value = [header]
+    assert webrtc._client_ip(request, trusted) == expected
+
+
+def test_forwarded_chain_of_only_trusted_hops_falls_back_to_the_socket_peer():
+    trusted = (webrtc.ip_network(f"{PROXY_IP}/32"), webrtc.ip_network(f"{EDGE_IP}/32"))
+    request = Mock()
+    request.client.host = PROXY_IP
+    request.headers.getlist.return_value = [f"{EDGE_IP}, {PROXY_IP}"]
+    assert webrtc._client_ip(request, trusted) == PROXY_IP
+    request.headers.getlist.return_value = [f"{FORWARDED_IP}, bad, {EDGE_IP}"]
+    assert webrtc._client_ip(request, trusted) == PROXY_IP
