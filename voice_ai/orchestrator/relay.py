@@ -24,7 +24,7 @@ import logging
 import os
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -38,6 +38,7 @@ from voice_ai.app.language import (
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import call_parameters, call_seconds, signed_relay_url
+from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
 from voice_ai.narration.controller import LiveNarration
@@ -66,6 +67,8 @@ _UNAUTHORIZED_CLOSE = 1008
 _GUARD_POLL_SECONDS = 0.25
 _RECONNECT_CLOSE_CODES = frozenset({1006, 1011, 1012, 1013})
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
+CREW_TRANSFER_REASON = "crew-transfer"
+_CREW_ANNOUNCEMENT_SECONDS = 4.0
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,32 @@ class RelayReconnect:
     deadline_at: float
     expires_at: float
     started_at: float | None = None
+
+
+@dataclass(repr=False, slots=True)
+class CrewTransfer:
+    deadline_at: float
+    caller: str
+    called_number: str
+    language: str
+    summary: str
+    callback_number: str | None
+    call_usage: CallUsage
+    expiry_timer: asyncio.TimerHandle = field(init=False)
+    dial_started: bool = False
+
+    @property
+    def expires_at(self) -> float:
+        # Keep the callback context through ringing and result webhook delivery.
+        return self.deadline_at + 60
+
+
+def finish_crew_transfer(crew_transfers: dict[str, CrewTransfer], call_sid: str) -> None:
+    """Release the transfer's usage slot once, on the owning event loop."""
+    transfer = crew_transfers.pop(call_sid, None)
+    if transfer is not None:
+        transfer.expiry_timer.cancel()
+        transfer.call_usage.finish()
 
 
 class CaptainRelaySession:
@@ -89,6 +118,9 @@ class CaptainRelaySession:
         lookahead: LookaheadWindow | None = None,
         words_per_minute: float = DEFAULT_WORDS_PER_MINUTE,
         reconnect: RelayReconnect | None = None,
+        crew_transfers: dict[str, CrewTransfer] | None = None,
+        call_block_reason: Callable[[], str | None] | None = None,
+        call_usage: CallUsage | None = None,
     ) -> None:
         if isinstance(words_per_minute, bool) or not isinstance(words_per_minute, (int, float)):
             raise TypeError("words_per_minute must be a number")
@@ -103,6 +135,11 @@ class CaptainRelaySession:
         # Set by the call loop. Receives a call page ``duration`` value.
         self.on_story_duration: Callable[[str], None] | None = None
         self._reconnect = reconnect
+        self._crew_transfers = crew_transfers
+        self._call_block_reason = call_block_reason
+        self._call_usage = call_usage
+        self._crew_called_number = ""
+        self.transfer_sent = False
         self._stream_task: asyncio.Task[None] | None = None
         self._generation = 0
         self._reply_unsettled = False
@@ -141,6 +178,8 @@ class CaptainRelaySession:
         return True
 
     async def on_message(self, websocket: WebSocket, raw: str) -> None:
+        if self.transfer_sent:
+            return
         try:
             message = json.loads(raw)
         except json.JSONDecodeError:
@@ -186,6 +225,18 @@ class CaptainRelaySession:
         if isinstance(call_sid, str) and call_sid.strip():
             self.call_id = call_sid.strip()
         self.caller_id = _caller_id(message)
+        called = message.get("to")
+        call_type = message.get("callType")
+        phone = call_type == "PSTN" or (call_type is None and is_e164(self.caller_id))
+        if (
+            self._crew_transfers is not None
+            and isinstance(called, str)
+            and is_e164(called)
+            and phone
+            and not self.caller_id.startswith("client:")
+            and message.get("direction", "inbound") == "inbound"
+        ):
+            self._crew_called_number = called
         logger.info("conversation relay setup received")
         parameters = message.get("customParameters")
         if self._reconnect is not None:
@@ -264,6 +315,20 @@ class CaptainRelaySession:
         resume_film: bool,
     ) -> None:
         speech = SpeechBuffer(self.language)
+        callback_number = self.caller_id if _E164.fullmatch(self.caller_id) else None
+        deadline_at = self.deadline_at
+        crew_transfers = self._crew_transfers
+        call_usage = self._call_usage
+        crew_transfer_available = (
+            crew_transfers is not None
+            and call_usage is not None
+            and self.call_id not in crew_transfers
+            and bool(self._crew_called_number)
+            and self.call_id != "call"
+            and deadline_at is not None
+            and deadline_at - asyncio.get_running_loop().time() >= _CREW_ANNOUNCEMENT_SECONDS + 1
+            and (self._call_block_reason is None or self._call_block_reason() is None)
+        )
 
         async def sink(delta: str) -> None:
             self._ensure_current(generation)
@@ -275,16 +340,19 @@ class CaptainRelaySession:
             voice,
             caller_id=self.caller_id,
             call_id=self.call_id,
-            sms_to=self.caller_id if _E164.fullmatch(self.caller_id) else None,
+            sms_to=callback_number,
             history_override=prior,
             token_sink=sink,
             commit=False,
+            crew_transfer_available=crew_transfer_available,
         )
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
         self._ensure_current(generation)
-        extra: dict[str, object] = {"interruptible": False} if turn.money_refused else {}
+        extra: dict[str, object] = (
+            {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}
+        )
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
         if token:
             await self._send_text(websocket, generation, token, **extra)
@@ -294,6 +362,35 @@ class CaptainRelaySession:
             self.orchestrator.history.append({"role": "assistant", "content": stored})
         self.orchestrator.persist_caller(self.caller_id, stored)
         if generation != self._generation:
+            return
+        if turn.crew_transfer:
+            assert deadline_at is not None and crew_transfers is not None and call_usage is not None
+            # ConversationRelay does not report when the announcement finishes playing.
+            await asyncio.sleep(_CREW_ANNOUNCEMENT_SECONDS)
+            self._ensure_current(generation)
+            if self._call_block_reason is not None and self._call_block_reason() is not None:
+                return
+            if self.call_id in crew_transfers:
+                return
+            transfer = CrewTransfer(
+                deadline_at=deadline_at,
+                caller=self.caller_id,
+                called_number=self._crew_called_number,
+                language=turn.language,
+                summary=redact_stored_text(voice),
+                callback_number=callback_number,
+                call_usage=call_usage,
+            )
+            transfer.expiry_timer = asyncio.get_running_loop().call_at(
+                transfer.expires_at, finish_crew_transfer, crew_transfers, self.call_id
+            )
+            # The action webhook can arrive before the relay disconnects.
+            crew_transfers[self.call_id] = transfer
+            self.transfer_sent = True
+            await self._send_json(websocket, {
+                "type": "end",
+                "handoffData": json.dumps({"reasonCode": CREW_TRANSFER_REASON}),
+            })
             return
         if self.orchestrator.narration is not None and (resume_film or turn.start_narration):
             self._reply_unsettled = False
@@ -566,6 +663,7 @@ async def handle_captain_relay(
     call_block_reason: Callable[[], str | None],
     call_usage: CallUsage | None,
     reconnects: dict[str, RelayReconnect],
+    crew_transfers: dict[str, CrewTransfer] | None = None,
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
@@ -594,13 +692,20 @@ async def handle_captain_relay(
     assert call_usage is not None
     if reconnect is not None:
         del reconnects[token]
+    session = None
     try:
         call = orchestrator.fork_call()
         app = websocket.scope.get("app")
         calls = getattr(getattr(app, "state", None), "calls", None)
         if isinstance(calls, list):
             calls.append(call)
-        session = CaptainRelaySession(call, reconnect=reconnect)
+        session = CaptainRelaySession(
+            call,
+            reconnect=reconnect,
+            crew_transfers=crew_transfers,
+            call_block_reason=call_block_reason,
+            call_usage=call_usage,
+        )
         interrupted = False
         try:
             await websocket.accept()
@@ -611,7 +716,8 @@ async def handle_captain_relay(
         finally:
             await session.aclose()
         if (
-            interrupted and session.preferences is not None and session.call_id != "call"
+            interrupted and not session.transfer_sent
+            and session.preferences is not None and session.call_id != "call"
             and session.deadline_at is not None
         ):
             expires_at = min(
@@ -626,7 +732,8 @@ async def handle_captain_relay(
                 session.started_at,
             )
     finally:
-        call_usage.finish()
+        if session is None or not session.transfer_sent:
+            call_usage.finish()
 
 
 async def _run_call(
@@ -697,7 +804,7 @@ async def _run_call(
             with contextlib.suppress(asyncio.CancelledError):
                 await watchdog
 
-    if not deadline.expired():
+    if not deadline.expired() or session.transfer_sent:
         return
     await session._cancel_stream()
     if guard_reason is not None:

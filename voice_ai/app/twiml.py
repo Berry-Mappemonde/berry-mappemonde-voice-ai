@@ -26,6 +26,11 @@ from starlette.requests import Request
 from starlette.websockets import WebSocket
 
 from voice_ai.cost_guard.call_budget import effective_max_call_seconds
+from voice_ai.cost_guard.twiml import (
+    assert_crew_dial_twiml,
+    configured_crew_dial_number,
+    is_e164,
+)
 from voice_ai.voice import profile as voice_profile
 
 WELCOME_GREETING = "Captain speaking"
@@ -39,6 +44,10 @@ _XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
 _SESSION_LANGUAGES = frozenset({"en", "fr"})
 _CALL_MODES = frozenset({"chat", "story"})
 _STORY_DURATIONS = frozenset({"2", "3", "5", "10", "integral"})
+CREW_TRANSFER_ACTION = "/twiml/crew-transfer"
+CREW_DIAL_RESULT_ACTION = "/twiml/crew-transfer/result"
+_CREW_DIAL_TIMEOUT_SECONDS = 20
+_MIN_CREW_CONVERSATION_SECONDS = 30
 
 
 VOICE_ID_EN_ENV = "ELEVENLABS_VOICE_ID_EN"
@@ -187,6 +196,7 @@ def build_captain_twiml(
     lang: str | None = None,
     mode: str | None = None,
     duration: str | None = None,
+    crew_transfer: bool = False,
 ) -> str:
     """Return the live Captain TwiML built from the v4 bilingual voice profile.
 
@@ -213,6 +223,8 @@ def build_captain_twiml(
     attributes["voice"] = primary.voice_attribute()
     response = ElementTree.Element("Response")
     connect = ElementTree.SubElement(response, "Connect")
+    if crew_transfer:
+        connect.set("action", CREW_TRANSFER_ACTION)
     relay = ElementTree.SubElement(connect, "ConversationRelay", attributes)
     for profile in (primary, secondary):
         ElementTree.SubElement(relay, "Language", voice_profile.language_attributes(profile))
@@ -220,6 +232,43 @@ def build_captain_twiml(
         ElementTree.SubElement(relay, "Parameter", {"name": name, "value": value})
     body = ElementTree.tostring(response, encoding="unicode", short_empty_elements=True)
     return _XML_DECLARATION + body
+
+
+def build_crew_dial_twiml(*, caller_id: str, remaining_seconds: int) -> str | None:
+    """Build the only permitted live transfer using the configured destination."""
+    number = configured_crew_dial_number()
+    time_limit = remaining_seconds - _CREW_DIAL_TIMEOUT_SECONDS
+    if number is None or not is_e164(caller_id) or time_limit < _MIN_CREW_CONVERSATION_SECONDS:
+        return None
+    response = ElementTree.Element("Response")
+    crew_dial_element = ElementTree.SubElement(
+        response,
+        "Dial",
+        {
+            "action": CREW_DIAL_RESULT_ACTION,
+            "callerId": caller_id,
+            "timeout": str(_CREW_DIAL_TIMEOUT_SECONDS),
+            "answerOnBridge": "true",
+            "timeLimit": str(time_limit),
+        },
+    )
+    ElementTree.SubElement(crew_dial_element, "Number").text = number
+    xml = _XML_DECLARATION + ElementTree.tostring(response, encoding="unicode")
+    assert_crew_dial_twiml(xml)
+    return xml
+
+
+def build_crew_hangup_twiml(*, callback: bool = False) -> str:
+    response = ElementTree.Element("Response")
+    if callback:
+        ElementTree.SubElement(response, "Say", {"language": "en-US"}).text = (
+            "The crew is unavailable. I'll leave a callback note."
+        )
+        ElementTree.SubElement(response, "Say", {"language": "fr-FR"}).text = (
+            "L'équipage est indisponible. Je laisse une note de rappel."
+        )
+    ElementTree.SubElement(response, "Hangup")
+    return _XML_DECLARATION + ElementTree.tostring(response, encoding="unicode")
 
 
 def captain_twiml_problems() -> list[str]:

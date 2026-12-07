@@ -1,10 +1,10 @@
 """Zero-money-by-phone scan.
 
 The Captain may refuse a payment. The tree may not import a payment SDK, define
-or call a payment-taking function, embed a payment-processor host, or build Pay,
-Gather, or Dial TwiML. Host and verb literals are allowed only inside an explicit
-denylist or guard constant. The refusal functions and a refusal sentence must
-still be present. Nothing here contacts a processor.
+or call a payment-taking function, embed a payment-processor host, or build Pay
+or Gather TwiML. The crew transfer builder has a scoped Dial exception. Host
+and verb literals are allowed inside explicit denylist or guard constants. The
+refusal functions and a refusal sentence must still be present.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from voice_ai.release_check.scan import (
     covered,
     denylist_spans,
     dotted_name,
+    folded_string,
     is_python,
     iter_package_files,
     json_key_allows,
@@ -85,6 +86,8 @@ FORBIDDEN_PAYMENT_HOSTS: tuple[str, ...] = (
 )
 
 FORBIDDEN_TWIML_MARKERS: tuple[str, ...] = ("<Pay", "<Gather", "<Dial")
+_CREW_DIAL_BUILDER = "voice_ai/app/twiml.py"
+_CREW_DIAL_ASSIGNMENT = "crew_dial_element"
 
 _REFUSAL_FUNCTIONS = frozenset({"refuse_money", "is_money_request"})
 _REFUSAL_MARKERS = (
@@ -152,7 +155,7 @@ def check_money(
                 continue
             if counts:
                 defined.update(_function_names(tree))
-            findings.extend(_ast_findings(rel, tree))
+            findings.extend(_ast_findings(rel, tree, text))
             spans = denylist_spans(tree, text, denylist_names)
             findings.extend(_literal_hits(rel, text, spans, denylist_names, allow_json=False))
         else:
@@ -195,8 +198,40 @@ def _function_names(tree: ast.AST) -> set[str]:
     return names
 
 
-def _ast_findings(rel: str, tree: ast.AST) -> list[Finding]:
+def _allowed_crew_dial(rel: str, tree: ast.Module, text: str) -> ast.Call | None:
+    if rel != _CREW_DIAL_BUILDER:
+        return None
+    for builder in tree.body:
+        if not isinstance(builder, ast.FunctionDef) or builder.name != "build_crew_dial_twiml":
+            continue
+        for assignment in builder.body:
+            if (
+                isinstance(assignment, ast.Assign)
+                and isinstance(assignment.value, ast.Call)
+                and len(assignment.targets) == 1
+                and isinstance(assignment.targets[0], ast.Name)
+                and assignment.targets[0].id == _CREW_DIAL_ASSIGNMENT
+                and denylist_spans(assignment, text, frozenset({_CREW_DIAL_ASSIGNMENT}))
+            ):
+                return assignment.value
+    return None
+
+
+def _builds_dial(node: ast.Call, called: str) -> bool:
+    if called in {"Dial", "dial"}:
+        return True
+    if called not in {"Element", "SubElement"}:
+        return False
+    tag_index = 0 if called == "Element" else 1
+    tag = node.args[tag_index] if len(node.args) > tag_index else next(
+        (keyword.value for keyword in node.keywords if keyword.arg == "tag"), None
+    )
+    return tag is not None and (folded_string(tag) or "").casefold() == "dial"
+
+
+def _ast_findings(rel: str, tree: ast.Module, text: str) -> list[Finding]:
     findings: list[Finding] = []
+    allowed_dial = _allowed_crew_dial(rel, tree, text)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -215,6 +250,8 @@ def _ast_findings(rel: str, tree: ast.AST) -> list[Finding]:
                 )
         elif isinstance(node, ast.Call):
             called = _call_tail(node)
+            if node is not allowed_dial and _builds_dial(node, called):
+                findings.append(_at(node, rel, "twiml_payment", "builds Dial TwiML"))
             if called in FORBIDDEN_PAYMENT_CALLS:
                 findings.append(
                     _at(node, rel, "payment_call", f"calls {dotted_name(node.func) or called}")

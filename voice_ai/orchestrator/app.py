@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import math
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -35,20 +37,31 @@ from voice_ai.app.signatures import (
     signed_url_for_request,
 )
 from voice_ai.app.twiml import (
+    CREW_DIAL_RESULT_ACTION,
+    CREW_TRANSFER_ACTION,
     build_captain_twiml,
+    build_crew_dial_twiml,
+    build_crew_hangup_twiml,
     call_parameters_from_request,
     captain_twiml_problems,
     conversation_relay_websocket_url,
 )
 from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
 from voice_ai.cost_guard.config import DEFAULT_CALL_FLOOR_SECONDS, STATE_PATH_ENV
-from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
+from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError, TwiMLError
+from voice_ai.cost_guard.twiml import CREW_DIAL_NUMBER_ENV, configured_crew_dial_number
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
 from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
-from voice_ai.orchestrator.relay import RelayReconnect, handle_captain_relay
+from voice_ai.orchestrator.relay import (
+    CREW_TRANSFER_REASON,
+    CrewTransfer,
+    RelayReconnect,
+    finish_crew_transfer,
+    handle_captain_relay,
+)
 from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
@@ -95,6 +108,9 @@ def create_captain_app(
         return call_usage.admission_block_reason()
 
     _log_twiml_problems()
+    crew_dial_enabled = configured_crew_dial_number() is not None
+    if not crew_dial_enabled and os.environ.get(CREW_DIAL_NUMBER_ENV):
+        logger.warning("%s must be E.164; crew calls will use callback notes", CREW_DIAL_NUMBER_ENV)
 
     if orchestrator is None:
         provider = llm if llm is not None else build_llm_from_env()
@@ -106,10 +122,14 @@ def create_captain_app(
             ground_prompts=True,
         )
     captain = orchestrator
+    crew_transfers: dict[str, CrewTransfer] = {}
+    finish_transfer = partial(finish_crew_transfer, crew_transfers)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         yield
+        for call_sid in list(crew_transfers):
+            finish_transfer(call_sid)
         for call in list(application.state.calls):
             await call.aclose()
         demo = getattr(application.state, "demo_orchestrator", None)
@@ -174,7 +194,7 @@ def create_captain_app(
 
     @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
-        await _require_twilio_signature(request)
+        form = await _require_twilio_signature(request)
         reason = admission_block_reason()
         if reason is not None:
             logger.warning("inbound call refused: %s", reason)
@@ -183,7 +203,16 @@ def create_captain_app(
         token = application.state.tokens.issue()
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
-            xml = build_captain_twiml(websocket_url=websocket_url, **preferences)
+            caller = form.get("From", request.query_params.get("From", ""))
+            xml = build_captain_twiml(
+                websocket_url=websocket_url,
+                crew_transfer=(
+                    crew_dial_enabled
+                    and isinstance(caller, str)
+                    and not caller.startswith("client:")
+                ),
+                **preferences,
+            )
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
             application.state.tokens.consume(token)
             logger.error(
@@ -193,6 +222,69 @@ def create_captain_app(
             )
             return Response(content=unavailable_twiml(), media_type="text/xml")
         return Response(content=xml, media_type="text/xml")
+
+    def find_crew_transfer(form: Mapping[str, object]) -> tuple[str, CrewTransfer] | None:
+        call_sid = form.get("CallSid")
+        if not isinstance(call_sid, str):
+            return None
+        transfer = crew_transfers.get(call_sid)
+        if transfer is None:
+            return None
+        if transfer.expires_at <= asyncio.get_running_loop().time():
+            finish_transfer(call_sid)
+            return None
+        if form.get("To") != transfer.called_number or form.get("From") != transfer.caller:
+            return None
+        return call_sid, transfer
+
+    def crew_callback(call_sid: str, transfer: CrewTransfer) -> Response:
+        captain.open_crew_callback(
+            call_id=call_sid,
+            language=transfer.language,
+            summary=transfer.summary,
+            callback_number=transfer.callback_number,
+        )
+        return Response(content=build_crew_hangup_twiml(callback=True), media_type="text/xml")
+
+    @application.post(CREW_TRANSFER_ACTION)
+    async def crew_transfer_endpoint(request: Request) -> Response:
+        form = await _require_twilio_signature(request)
+        match = find_crew_transfer(form)
+        if call_block_reason() is not None:
+            if match is not None and not match[1].dial_started:
+                finish_transfer(match[0])
+            return Response(content=unavailable_twiml(), media_type="text/xml")
+        if match is None or match[1].dial_started:
+            return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
+        call_sid, transfer = match
+        if form.get("SessionStatus") != "ended" or not _is_crew_handoff(form.get("HandoffData")):
+            finish_transfer(call_sid)
+            return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
+        if transfer.call_usage.minute_block_reason() is not None:
+            finish_transfer(call_sid)
+            return Response(content=unavailable_twiml(), media_type="text/xml")
+        remaining = math.floor(transfer.deadline_at - asyncio.get_running_loop().time())
+        try:
+            xml = build_crew_dial_twiml(caller_id=transfer.called_number, remaining_seconds=remaining)
+        except TwiMLError:
+            logger.error("crew transfer TwiML failed validation")
+            xml = None
+        if xml is None:
+            finish_transfer(call_sid)
+            return crew_callback(call_sid, transfer)
+        transfer.dial_started = True
+        return Response(content=xml, media_type="text/xml")
+
+    @application.post(CREW_DIAL_RESULT_ACTION)
+    async def crew_dial_result_endpoint(request: Request) -> Response:
+        form = await _require_twilio_signature(request)
+        match = find_crew_transfer(form)
+        if match is not None and match[1].dial_started:
+            call_sid, transfer = match
+            finish_transfer(call_sid)
+            if form.get("DialCallStatus") in ("no-answer", "busy", "failed", "canceled"):
+                return crew_callback(call_sid, transfer)
+        return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
 
     @application.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
@@ -204,6 +296,7 @@ def create_captain_app(
             call_block_reason=call_block_reason,
             call_usage=call_usage,
             reconnects=reconnects,
+            crew_transfers=crew_transfers if crew_dial_enabled else None,
         )
 
     return application
@@ -296,7 +389,17 @@ def _form_params(body: bytes) -> dict[str, str | list[str]]:
     return {key: values[0] if len(values) == 1 else values for key, values in grouped.items()}
 
 
-async def _require_twilio_signature(request: Request) -> None:
+def _is_crew_handoff(data: object) -> bool:
+    if not isinstance(data, str):
+        return False
+    try:
+        payload = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(payload, dict) and payload.get("reasonCode") == CREW_TRANSFER_REASON
+
+
+async def _require_twilio_signature(request: Request) -> dict[str, str | list[str]]:
     auth_token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
     if not auth_token:
         logger.warning("rejected twiml webhook: TWILIO_AUTH_TOKEN is unset")
@@ -310,6 +413,7 @@ async def _require_twilio_signature(request: Request) -> None:
     if not signature_is_valid(auth_token, signed_url_for_request(request), params, signature):
         logger.warning("rejected twiml webhook: missing or invalid signature")
         raise HTTPException(status_code=403, detail="Forbidden")
+    return params
 
 
 def _socket_closed(task: asyncio.Task[object]) -> bool:
