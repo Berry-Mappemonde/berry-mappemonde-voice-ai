@@ -432,6 +432,42 @@ _SHORT_PHRASES: tuple[tuple[str, DurationLanguage], ...] = (
     ("brief summary", "en"),
     ("quick version", "en"),
 )
+# Condensed editions the call page offers, in minutes, and its full-film value.
+STORY_EDITION_MINUTES = (2, 3, 5, 10)
+FULL_STORY_DURATION = "integral"
+# Story nouns. A length phrase needs one nearby before it selects an edition.
+_STORY_WORDS = frozenset(
+    {
+        "story",
+        "voyage",
+        "film",
+        "version",
+        "trip",
+        "journey",
+        "expedition",
+        "histoire",
+        "expédition",
+        "récit",
+        "recit",
+    }
+)
+_SHORT_PHRASES_FOLDED = frozenset(normalize_utterance(phrase) for phrase, _ in _SHORT_PHRASES)
+# A telling verb, then the story word within a few words: "tell me the story".
+_TELL_STORY_RE = re.compile(
+    r"(?<![\w])(?:tell|give|play|narrate|read|hear|raconte\w*|donne\w*|joue\w*|lis|lisez)(?:-\w+)*"
+    r"(?: [\w-]+){0,4}? (?:" + "|".join(sorted(_STORY_WORDS)) + r")(?![\w])"
+)
+# Words that may surround a bare length phrase without changing its meaning.
+_STORY_FILLER = frozenset(
+    {
+        "please", "the", "a", "an", "i", "d", "would", "like", "want", "me", "my", "in", "for",
+        "of", "it", "that", "this", "ok", "okay", "yes", "actually", "then", "captain", "hello",
+        "hi", "can", "could", "you", "we", "have", "let", "s", "us", "il", "vous", "te",
+        "plaît", "plait", "la", "le", "l", "un", "une", "de", "du", "en", "je", "j", "veux",
+        "voudrais", "aimerais", "moi", "oui", "alors", "bonjour", "capitaine", "pour", "merci",
+        "thanks", "thank",
+    }
+)
 _EXPLICIT_PRIORITY = 3
 _FULL_PRIORITY = 2
 _SHORT_PRIORITY = 1
@@ -550,6 +586,55 @@ def requested_duration(text: str) -> RequestedDuration:
         return RequestedDuration("unspecified")
     winner = max(hits, key=lambda hit: (hit.end, hit.priority, hit.length))
     return winner.as_duration()
+
+
+def story_duration_preference(text: str, *, full_film_seconds: int) -> str | None:
+    """Return the call page ``duration`` value a spoken story request selects.
+
+    The result is one of the values the call page sends (``2``, ``3``, ``5``,
+    ``10`` or ``integral``), so a spoken request and a page selection load the
+    same edition and resolve the same hangup. ``None`` means the utterance
+    does not ask for the story at a length.
+
+    A length phrase alone is not enough: "ring me back in 5 minutes about
+    the trip" and "is the weather good for the entire trip?" both carry one.
+    The utterance must also ask for the story. That is a narration request,
+    a telling verb close to a story word ("tell me the story in ..."), or
+    little more than the length itself ("the short version, please"). A
+    tool question or a crew request is never a story request.
+
+    Minutes between two editions pick the longest edition that fits. Minutes
+    at or past ``full_film_seconds`` pick the full film.
+    """
+
+    duration = requested_duration(text)
+    if duration.mode == "unspecified" or not _asks_for_story(text, duration):
+        return None
+    if duration.mode == "full":
+        return FULL_STORY_DURATION
+    minutes = duration.target_minutes or SHORT_VERSION_MINUTES
+    if minutes * 60 >= full_film_seconds:
+        return FULL_STORY_DURATION
+    fitting = [edition for edition in STORY_EDITION_MINUTES if edition <= minutes]
+    return str(fitting[-1] if fitting else STORY_EDITION_MINUTES[0])
+
+
+def _asks_for_story(text: str, duration: RequestedDuration) -> bool:
+    if select_tool(text) is not None or wants_handoff(text):
+        return False
+    if wants_narration(text):
+        return True
+    folded = normalize_utterance(text)
+    if _TELL_STORY_RE.search(folded):
+        return True
+    # Otherwise the utterance must be the length and polite filler only.
+    phrase = normalize_utterance(duration.matched_phrase or "")
+    tokens = folded.replace("-", " ").split()
+    named = duration.mode == "full" or phrase in _SHORT_PHRASES_FOLDED
+    named = named or bool(_STORY_WORDS.intersection(tokens))
+    at = folded.rfind(phrase)
+    rest = (folded[:at] + " " + folded[at + len(phrase) :]).replace("-", " ").split()
+    return named and all(token in _STORY_FILLER or token in _STORY_WORDS for token in rest)
 
 
 def _minute_hits(text: str) -> tuple[_DurationHit, ...]:

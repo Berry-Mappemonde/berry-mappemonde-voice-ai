@@ -74,6 +74,7 @@ class RelayReconnect:
     preferences: dict[str, str]
     deadline_at: float
     expires_at: float
+    started_at: float | None = None
 
 
 class CaptainRelaySession:
@@ -98,6 +99,9 @@ class CaptainRelaySession:
         self.caller_id = "anonymous-caller"
         self.preferences: dict[str, str] | None = None
         self.deadline_at = reconnect.deadline_at if reconnect else None
+        self.started_at = reconnect.started_at if reconnect else None
+        # Set by the call loop. Receives a call page ``duration`` value.
+        self.on_story_duration: Callable[[str], None] | None = None
         self._reconnect = reconnect
         self._stream_task: asyncio.Task[None] | None = None
         self._generation = 0
@@ -191,8 +195,8 @@ class CaptainRelaySession:
         if lang := self.preferences.get("lang"):
             # The parent TwiML already selected the same TTS and STT language.
             self.orchestrator.switch_language(lang)
-        if (duration := self.preferences.get("duration")) and duration != "integral":
-            self.orchestrator.set_story_length(int(duration))
+        if duration := self.preferences.get("duration"):
+            self.orchestrator.select_story_duration(duration)
         if _reconnect_requested(message):
             restored = await self.orchestrator.restore_session(self.call_id)
             initial = canonical_language(self.preferences.get("lang")) or "en-US"
@@ -266,6 +270,7 @@ class CaptainRelaySession:
             if token := speech.feed(delta):
                 await self._send_text(websocket, generation, token)
 
+        film = self.orchestrator.narration
         turn = await self.orchestrator.handle_utterance(
             voice,
             caller_id=self.caller_id,
@@ -275,6 +280,9 @@ class CaptainRelaySession:
             token_sink=sink,
             commit=False,
         )
+        narration = self.orchestrator.narration
+        if turn.story_duration is not None:
+            self._story_duration_selected(turn.story_duration, restarted=narration is not film)
         self._ensure_current(generation)
         extra: dict[str, object] = {"interruptible": False} if turn.money_refused else {}
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
@@ -351,6 +359,22 @@ class CaptainRelaySession:
         finally:
             narration.after_sentence = previous
             self._narrating = False
+
+    def _story_duration_selected(self, duration: str, *, restarted: bool) -> None:
+        """Record a spoken story length as if the call page had sent it.
+
+        The Captain has already loaded that edition. Keeping the value in the
+        preferences lets a reconnect load the same edition, and the call loop
+        moves the hangup to match. A newly loaded edition starts at its first
+        sentence, so there is nothing to announce a resume from.
+        """
+
+        if restarted:
+            self._resume_cue = False
+        if self.preferences is not None:
+            self.preferences["duration"] = duration
+        if self.on_story_duration is not None:
+            self.on_story_duration(duration)
 
     def _ensure_current(self, generation: int) -> None:
         if generation != self._generation:
@@ -595,7 +619,11 @@ async def handle_captain_relay(
                 asyncio.get_running_loop().time() + call.sessions.window_seconds,
             )
             reconnects[token] = RelayReconnect(
-                session.call_id, session.preferences, session.deadline_at, expires_at
+                session.call_id,
+                session.preferences,
+                session.deadline_at,
+                expires_at,
+                session.started_at,
             )
     finally:
         call_usage.finish()
@@ -608,12 +636,28 @@ async def _run_call(
     call_block_reason: Callable[[], str | None],
     call_usage: CallUsage,
 ) -> None:
-    started = asyncio.get_running_loop().time()
+    # A reconnect keeps the first socket's start, so a later extension is
+    # still measured from the real beginning of the call.
+    if session.started_at is None:
+        session.started_at = asyncio.get_running_loop().time()
+    started = session.started_at
     reconnecting = session.deadline_at is not None
     if session.deadline_at is None:
         session.deadline_at = started + call_seconds({}, max_call_seconds)
     deadline = asyncio.timeout_at(session.deadline_at)
     guard_reason = None
+
+    def extend_for_story(duration: str) -> None:
+        """Give a spoken story length its hangup. The deadline only moves later."""
+
+        if guard_reason is not None or deadline.expired() or session.deadline_at is None:
+            return
+        selected = started + call_seconds({"duration": duration}, max_call_seconds)
+        if selected > session.deadline_at:
+            session.deadline_at = selected
+            deadline.reschedule(selected)
+
+    session.on_story_duration = extend_for_story
 
     async def watch_limits() -> None:
         nonlocal guard_reason
@@ -647,6 +691,7 @@ async def _run_call(
             if not deadline.expired():
                 raise
     finally:
+        session.on_story_duration = None
         if watchdog is not None:
             watchdog.cancel()
             with contextlib.suppress(asyncio.CancelledError):
