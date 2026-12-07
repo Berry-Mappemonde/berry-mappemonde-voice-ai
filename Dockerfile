@@ -1,8 +1,10 @@
 # Python 3.12 image for the FastAPI voice service and the snapshot worker.
-# The process runs as uid 10001 (captain). Debian already has a system group named voice.
+# The container starts as root so /app/start.sh can chown a Render disk at
+# /var/data, then drops to uid 10001 (captain) before any Python process runs.
+# Debian already has a system group named voice.
 # Render injects PORT; this image does not set it.
 # Only the installable package is copied, into /build, and /build is deleted after install.
-# /app holds no source, so uvicorn imports the installed package. No .env is in the image.
+# /app holds the start script and no application source, so uvicorn imports the installed package. No .env is in the image.
 
 FROM python:3.12-slim-bookworm
 
@@ -25,8 +27,13 @@ RUN pip install --no-cache-dir /build \
 
 WORKDIR /app
 
-USER captain
+COPY scripts/start.sh /app/start.sh
+RUN chmod 755 /app/start.sh
+
+# No USER instruction: the entrypoint starts as root so a root-owned
+# /var/data disk can be chowned. start.sh then drops to UID 10001
+# before starting the worker or uvicorn.
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers"]
+CMD ["/app/start.sh"]
