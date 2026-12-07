@@ -104,6 +104,34 @@ from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
             "Du 2027-05-15 au 2027-05-20.",
             "Du quinze mai deux mille vingt-sept au vingt mai deux mille vingt-sept.",
         ),
+        # "de" and "à" before a date contract with its article: "du", "au".
+        (
+            "fr",
+            "À partir de 2027-05-15.",
+            "À partir du quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            "De 2027-05-15 à 2027-05-20.",
+            "Du quinze mai deux mille vingt-sept au vingt mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            "Ouvert jusqu'à 2027-05-15.",
+            "Ouvert jusqu'au quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            "Ouvert jusqu’à 2027-06-01.",
+            "Ouvert jusqu’au premier juin deux mille vingt-sept.",
+        ),
+        ("fr", "La date de 2027-05-15.", "La date du quinze mai deux mille vingt-sept."),
+        # Not before a valid date, "de" and "à" stay as written.
+        ("fr", "Vent de 12 nœuds.", "Vent de douze nœuds."),
+        ("fr", "Noté de 2027-13-40.", "Noté de 2027-13-40."),
+        ("fr", "Escale à Brest.", "Escale à Brest."),
+        # English text is never contracted.
+        ("en", "From de 2027-05-15.", "From de the fifteenth of May, twenty twenty-seven."),
         # Only a whole word counts: "Ville" ends in "le" and "lathe" in "the".
         ("fr", "Ville 2027-05-15.", "Ville le quinze mai deux mille vingt-sept."),
         ("en", "Lathe 2027-05-15.", "Lathe the fifteenth of May, twenty twenty-seven."),
@@ -138,6 +166,26 @@ def test_number_speech(language: str, text: str, expected: str) -> None:
             "fr",
             ["Arrivée le" + " " * 40, "2027-05-15."],
             "Arrivée le quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            ["À partir de", " 2027", "-05", "-15."],
+            "À partir du quinze mai deux mille vingt-sept.",
+        ),
+        (
+            "fr",
+            ["À partir de", " 2027-05-15 ", "ensuite."],
+            "À partir du quinze mai deux mille vingt-sept ensuite.",
+        ),
+        (
+            "fr",
+            ["À partir de ", "**2027-05-15** ", "ensuite."],
+            "À partir du quinze mai deux mille vingt-sept ensuite.",
+        ),
+        (
+            "fr",
+            ["Ouvert jusqu’à ", "2027-05-15 ", "puis fermé."],
+            "Ouvert jusqu’au quinze mai deux mille vingt-sept puis fermé.",
         ),
         (
             "en",
