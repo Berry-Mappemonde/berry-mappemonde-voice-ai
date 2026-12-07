@@ -4,7 +4,7 @@
 
 Draft for the Twilio Voice AI Hackathon form, in English. Paste **Inspiration** through **What's next** into Devpost. If the form has no extra fields, put **Safety and guardrails** and **Expedition facts** at the end of "What it does". The **Technical appendix** is for the repository, not for the form.
 
-This draft was checked against the code on `dev/voice-ai` at commit `34aad8d`. It does not record a completed live phone call, live film playback, live ElevenLabs utterance, delivered SMS, or browser call. Each of those is marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments.
+This draft was checked against `voice_ai/actions/sms.py`, `voice_ai/orchestrator/app.py`, `voice_ai/orchestrator/captain.py`, `voice_ai/orchestrator/relay.py`, and `render.yaml` in this tree. It does not record a completed live phone call, live film playback, live ElevenLabs utterance, delivered SMS, or browser call. Each of those is marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments. No real SMS is sent until the free Twilio credits are on the account.
 
 | Field | Draft value |
 |---|---|
@@ -37,7 +37,7 @@ He will not take a payment, a pledge, a card or a donation, by voice or by keypa
 
 > I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
 
-On a phone call he can then text you a link to a public Berry-Mappemonde page in your language, and open a callback ticket for the crew. For now that ticket is kept on the server and does not yet reach anyone. The text goes out through Twilio once the account is configured. It can only carry the public pages of berrymappemonde.org, and the number of texts is capped per call and per day. A browser call has no phone number, so there the Captain offers neither a text nor a callback, and says so.
+On a phone call he can text a public Berry-Mappemonde page, and open a callback ticket for the crew. The ticket stays in memory on the server and is not delivered to anyone. The served Captain chooses the text sender at startup from `sms_sender_from_env`. When the account SID, the sender number, and either the auth token or both halves of an API key are set, that sender is `TwilioSmsSender`, which posts to the Twilio Messages API and returns before the POST finishes. When any of those settings is missing, the sender is `MockSmsSender`, which records the same page in memory and opens no connection. `render.yaml` does not cut this choice: those credential keys are `sync: false` placeholders, and `TWILIO_SMS_DAILY_CAP` is the literal `50`. The switches the blueprint does turn off are `WEBRTC_ENABLED` (`false`), `VOICE_AI_ENABLE_DEMO_UI` (`false`), and `autoDeployTrigger` (`off`). None of those three chooses the SMS sender. The sender does not read the Twilio balance. The code queues the POST whenever the credentials are present. No real SMS is sent until the free Twilio credits are on the account. A request for the link sends the expedition page in the call's language. A money refusal sends `/en/` or `/fr/`. The association pages are on the allowlist, and neither of those two paths selects them. Each call can accept at most 3 texts. The daily cap resets at UTC midnight. The Captain says the text is on its way when the sender accepts it, which is before the POST result. A browser call has no phone number, so there he sends neither a text nor a callback, and says so.
 
 The service also protects its budget. When a spending cap or a daily minutes cap is reached, callers hear a short apology in English and French and the call ends. Each call also has a hard time limit, which is 15 minutes on the deployed settings, long enough for the full story and its questions.
 
@@ -77,7 +77,7 @@ Signature checks have to fail closed. A missing Twilio auth token means the call
 - Interrupt the story, ask a question, and resume at the sentence you were hearing, in either language.
 - The story in five lengths and two languages, without a single rewritten figure.
 - No invented numbers, enforced in code, in digits and in words, in English and in French.
-- A money gate that never calls the model, and real text messages limited to public pages, with per-call and daily caps.
+- A money gate that never calls the model. Texts stay on public Berry-Mappemonde pages, with a cap of 3 per call and a daily cap. The served app posts through Twilio only when the account settings are present. No real SMS is sent until the free Twilio credits are on the account.
 - An offline scorecard that fails if a critical rule breaks. It runs with a fake model and makes no network calls, and it passes on this commit.
 - Cost safety built in: a spending cap, a daily minutes cap, a limit on simultaneous calls, and a time limit on every call.
 
@@ -167,14 +167,14 @@ State in [render.yaml](../render.yaml) at this commit.
 
 | Feature | Deployed state | Turned on by |
 |---|---|---|
-| Real SMS | Sends through Twilio when the settings on the right are present; otherwise the in-memory mock | `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_AUTH_TOKEN` or an API key pair. `TWILIO_SMS_DAILY_CAP` is 50 |
+| Real SMS | `create_captain_app` calls `sms_sender_from_env`. `TwilioSmsSender` posts to the Messages API when `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and either `TWILIO_AUTH_TOKEN` or both API key parts are set. Otherwise `MockSmsSender` records the page in memory and opens no connection. The default `CaptainOrchestrator()` and the isolated demo captain stay on the mock even when those settings are set. The sender does not read the balance. The POST is queued whenever the served app has the credentials. No real SMS is sent until the free Twilio credits are on the account | `render.yaml` does not cut this path. The five credential keys are `sync: false`. `TWILIO_SMS_DAILY_CAP` is `50`. The blueprint does turn off `WEBRTC_ENABLED`, `VOICE_AI_ENABLE_DEMO_UI`, and `autoDeployTrigger` |
 | Browser calling | Off | `WEBRTC_ENABLED`, `WEBRTC_ALLOWED_ORIGINS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `TWILIO_TWIML_APP_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` |
 | NIM fallback | Off: fallback ready, enabled once keys are set | `LLM_CHAIN` with a `nim:<model id>` entry, and `NVIDIA_API_KEY` |
 | `/demo` judge page | Off | `VOICE_AI_ENABLE_DEMO_UI` |
 | Webhook signatures | On | `/twiml` always requires a valid signature. `TWILIO_VALIDATE_SIGNATURES` is true for `/ws` |
 | Call limits | On | `MAX_CALL_SECONDS` 900, `VOICE_AI_COST_CAP_USD` 20, `KILL_SWITCH` false. `DAILY_CALL_MINUTES_CAP` (default 60) and `MAX_CONCURRENT_CALLS` (default 2) are unset, so the defaults apply |
 
-Limits fixed in code: 3 SMS per call; the daily SMS cap resets at UTC midnight; 5 browser token requests per minute per address; a 3 s first-token timeout per model; a model is skipped for 60 s after 3 consecutive failures. A browser call has no SMS and no crew callback, because its caller id is `client:`.
+Limits fixed in code: 3 SMS per call; the daily SMS cap resets at UTC midnight and is 50 when `TWILIO_SMS_DAILY_CAP` is unset or unusable; 5 browser token requests per minute per address; a 3 s first-token timeout per model; a model is skipped for 60 s after 3 consecutive failures. A browser call has no SMS and no crew callback, because its caller id is `client:`. A public-link request sends the expedition page. A money refusal sends `/en/` or `/fr/`. The association pages are allowlisted and are not selected by those two paths. The crew ticket does not send an SMS.
 
 ### Offline checks
 
@@ -188,7 +188,7 @@ Limits fixed in code: 3 SMS per call; the daily SMS cap resets at UTC midnight; 
 - Q1 Twilio, a signed Conversation Relay call on the deployed host: `[PENDING LIVE DEMO]`
 - Q2 film, that call playing a chapter framed as the 2026 virtual simulation: `[PENDING LIVE DEMO]`
 - Q3 ElevenLabs, that call spoken with the v4 voice profile, including whether `utteranceUntilInterrupt` matches the played audio: `[PENDING LIVE DEMO]`
-- SMS delivered to a handset through `TwilioSmsSender`: `[PENDING LIVE DEMO]`
+- SMS delivered to a handset through `TwilioSmsSender`: `[PENDING LIVE DEMO]`. No real SMS is sent until the free Twilio credits are on the account. The sender does not read that balance.
 - Browser call through `/call` on the deployed host: `[PENDING LIVE DEMO]`
 
 Q4, the public judge number and the Devpost phone field, stays closed until Q1, Q2 and Q3 are recorded. No live production payment exists on this project, and the cutover does not add one. The release merge into `main` waits until `dev/voice-ai` holds the submitted commit. The order is in [MERGE-AND-RELEASE-RUNBOOK.md](MERGE-AND-RELEASE-RUNBOOK.md).
@@ -202,6 +202,6 @@ Q4, the public judge number and the Devpost phone field, stays closed until Q1, 
 | W3 | Barge-in, `en-US` and `fr-FR`, number guard before audio | Done and covered offline; live prefix fidelity is Q3 |
 | W4 | Chapter cursor and the four snapshot files | Done; weather worker runs every six hours, started by `scripts/start.sh` |
 | W5 | Browser follows the narration cursor | `/events` stream done; no map page in this repository |
-| W6 | Evaluation grid, SMS link, crew handoff | Scorecard passes; real SMS sender done; handoff is an in-memory ticket |
+| W6 | Evaluation grid, SMS link, crew handoff | Scorecard passes. `TwilioSmsSender` and `MockSmsSender` are both in the code. `render.yaml` does not cut the Twilio sender: its credential keys are `sync: false` and the daily cap is `50`. Handoff is an in-memory ticket. No real SMS is sent until the free Twilio credits are on the account |
 | W7 | One orchestrator, freeze on 17 January 2027 | `voice_ai.orchestrator` serves phone and browser; defect fixes only after the freeze |
 | W8 | Devpost text, video of at most 3:00, judge phone line | This draft; video and public number wait on Q1 to Q3; upload target 24 January 2027 |

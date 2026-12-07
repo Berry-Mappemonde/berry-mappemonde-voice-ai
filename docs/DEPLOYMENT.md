@@ -1,6 +1,6 @@
 # Deployment runbook
 
-This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It prepares the names week 6 (SMS and crew handoff) and week 7 (freeze) will need. It does not turn those features on.
+This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It names what week 6 (SMS and crew handoff) and week 7 (freeze) need. Crew handoff is an in-memory ticket. SMS is the code and the blueprint in [SMS](#sms).
 
 No credential belongs in git. `.env.example` and `render.yaml` hold placeholders. Fill live values only in the Render dashboard or a local untracked `.env`.
 
@@ -57,9 +57,9 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 
 | Key | What to enter |
 |---|---|
-| `TWILIO_AUTH_TOKEN` | Auth token of the Twilio account that will sign `POST /twiml` |
-| `TWILIO_ACCOUNT_SID` | Same account. Used for browser access tokens and for configured SMS delivery |
-| `TWILIO_PHONE_NUMBER` | E.164 voice number used as the sender for configured SMS delivery |
+| `TWILIO_AUTH_TOKEN` | Auth token of the Twilio account that signs `POST /twiml`. It is also the Messages password when the API key pair is not both set. See [SMS](#sms) |
+| `TWILIO_ACCOUNT_SID` | Same account. Used for browser access tokens, and in the Messages URL when [SMS](#sms) builds `TwilioSmsSender` |
+| `TWILIO_PHONE_NUMBER` | E.164 `From` number for that sender. If it is missing, [SMS](#sms) stays on the in-memory mock |
 | `TWILIO_TWIML_APP_SID` | SID of the existing TwiML App that points to `POST /twiml`. Required for browser calling |
 | `ELEVENLABS_VOICE_ID_EN` | ElevenLabs **voice id** (not the display name) for the English Captain. 8 to 40 letters or digits |
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
@@ -70,7 +70,7 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
-| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key used to sign browser access tokens and authenticate configured SMS delivery |
+| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key used to sign browser access tokens. When both are set, they authenticate the Messages POST. See [SMS](#sms) |
 | `WEBRTC_ALLOWED_ORIGINS` | Comma-separated exact origins where judges open `/call`, including the scheme and any non-default port. Omit paths and trailing slashes |
 | `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` | Required for browser calls. Set both and authorize the `/call` hostnames in Cloudflare. On existing services, move the secret from `TURNSTILE_SECRET` to `TURNSTILE_SECRET_KEY` before deploying |
 | `WEBRTC_TRUSTED_PROXY_CIDRS` | Comma-separated IP addresses or CIDRs for verified ingress socket peers that append the client address as the last `X-Forwarded-For` entry. With an empty setting or an untrusted peer, the limiter uses the socket IP |
@@ -78,7 +78,7 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
 | `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
-| `TWILIO_SMS_DAILY_CAP` | Integer daily SMS budget. Blueprint default `50` |
+| `TWILIO_SMS_DAILY_CAP` | Daily cap for `TwilioSmsSender` only. The blueprint sets `50`. See [SMS](#sms) |
 | `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
 
 Already set by the blueprint, not secrets:
@@ -132,6 +132,26 @@ The server signs an outgoing-only token for the configured TwiML App. The token 
 Token requests are limited to five per IP in a rolling minute. Configure `WEBRTC_TRUSTED_PROXY_CIDRS` with the service's verified ingress peers so callers behind Render receive individual buckets. Keep Uvicorn's `--no-proxy-headers` flag so the app receives the actual socket peer. Set the public HTTPS origin in `PUBLIC_BASE_URL` so `/ws` can validate Twilio's signature against the external `wss://` URL after TLS termination.
 
 Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page passes `lang`, `mode`, and, for story calls, `duration` through Twilio. The Captain starts with the selected language and either waits for a question or starts the chosen edition of the story. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
+
+### SMS
+
+The served process is `create_captain_app`. It calls `sms_sender_from_env()` in `voice_ai/actions/sms.py` once and keeps that sender for the phone Captain.
+
+`sms_sender_from_env` builds `TwilioSmsSender` only when three things are set: a usable `TWILIO_ACCOUNT_SID` (ASCII letters and digits, length 2 to 64), a non-empty `TWILIO_PHONE_NUMBER`, and a secret. The secret is `TWILIO_API_KEY_SID` plus `TWILIO_API_KEY_SECRET` when both are set. If either half of that pair is missing, and `TWILIO_AUTH_TOKEN` is set, the secret is the auth token with the account SID as the username. Any other case returns `MockSmsSender`, including an account SID that fails the check above.
+
+`MockSmsSender` appends the message to an in-memory list and does not open a connection. `TwilioSmsSender` runs the same acceptance checks, queues a POST on a daemon thread, and returns the delivery without waiting for that POST. The POST goes to `https://api.twilio.com/2010-04-01/Accounts/{AccountSid}/Messages.json` with `To`, `From`, and `Body`, a 10-second timeout, and redirects off. A failed POST is logged as `sms_send_failed` and is not raised. An HTTP error includes the status and Twilio's numeric `code` when the body has one. A transport failure is logged as `twilio_code=transport`. Those lines do not include the destination, the secret, or the body.
+
+Both senders accept only a URL in `ALLOWLISTED_URLS` and a destination in E.164 form. Each call can accept at most 3 messages (`DEFAULT_SMS_PER_CALL`). A rejected URL, destination, or per-call budget is not sent. `TwilioSmsSender` also counts every accepted message toward `TWILIO_SMS_DAILY_CAP`. The code uses 50 when that variable is unset, empty, or not a positive integer, and the count resets at UTC midnight. Past the cap, `send_link` raises `SmsRateLimitError` and queues nothing.
+
+The allowlist is `https://www.berrymappemonde.org/` plus `/en/`, `/fr/`, `/en/association/`, `/fr/association/`, `/en/expedition/`, and `/fr/expedition/`. The body is the English or French `SMS_TEMPLATES` line with that URL filled in.
+
+`voice_ai/orchestrator/relay.py` passes the caller id as the destination only when it is E.164. In `voice_ai/orchestrator/captain.py`, a public-link request sends `allowlisted_url("project", language)`, the expedition page in the call's language. A money refusal sends `allowlisted_url("info", language)`, which is `/en/` or `/fr/`. The association pages stay on the allowlist, and neither of those two paths selects them. A crew request opens an in-memory handoff ticket and does not send an SMS. When `send_link` returns a delivery, the spoken line adds "I am sending the public page by SMS." or "J'envoie la page publique par SMS." That sentence is chosen before the POST result. With no destination, the Captain says he can send the public expedition page when the call has a phone number.
+
+A caller id that starts with `client:` clears the destination, so a browser call does not send. `CaptainOrchestrator()` built without an `sms` argument, and `isolated_demo_captain()`, each construct `MockSmsSender` and do not call the factory, including when the Twilio variables are set.
+
+`render.yaml` does not cut this path. It has no key that forces the mock. `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `TWILIO_API_KEY_SID`, and `TWILIO_API_KEY_SECRET` are `sync: false`, so the committed blueprint holds no values for them. `TWILIO_SMS_DAILY_CAP` is the literal `50`. The keys the blueprint does turn off are `WEBRTC_ENABLED` (`false`), `VOICE_AI_ENABLE_DEMO_UI` (`false`), and `autoDeployTrigger` (`off`). None of those three chooses the SMS sender. Empty credentials on the service mean the process builds `MockSmsSender`. Filled credentials mean it builds `TwilioSmsSender` and queues the Messages POST.
+
+The sender does not read the account balance. The code queues that POST whenever the credentials are present. No real SMS is sent until the free Twilio credits are on the account. Until then, do not expect a text on a handset, and do not send one from this runbook.
 
 ### Snapshot loop on the web service
 
@@ -204,7 +224,7 @@ Walk this before the number is public, and again before any SMS, handoff, or cal
 
 - [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. The process reads it. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
 - [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
-- [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
+- [ ] SMS matches [SMS](#sms). The served app calls the Messages API only when `sms_sender_from_env` builds `TwilioSmsSender`. `render.yaml` does not cut that path: the credential keys are `sync: false`, and `TWILIO_SMS_DAILY_CAP` is `50`. No real SMS is sent until the free Twilio credits are on the account. Do not expect a text after a call before that, and do not send one from this runbook.
 - [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. Clearing the TwiML App's Voice URL immediately stops both phone and browser calls from reaching a bad deploy. Unassigning the phone number stops calls to that number.
 - [ ] The snapshot loop has completed one cycle with boat coordinates set, and `/var/data/snapshots` contains the four snapshot files.
 - [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.
