@@ -1,0 +1,256 @@
+# Deployment runbook
+
+This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It prepares the names week 6 (SMS and crew handoff) and week 7 (freeze) will need. It does not turn those features on.
+
+No credential belongs in git. `.env.example` and `render.yaml` hold placeholders. Fill live values only in the Render dashboard or a local untracked `.env`.
+
+## What this revision actually runs
+
+| Piece | Contract |
+|---|---|
+| Image | Python 3.12. The container starts as root so `/app/start.sh` can chown a Render disk at `/var/data`, then drops to user `captain` (uid/gid 10001) before starting the worker or `uvicorn` on `0.0.0.0:$PORT` |
+| Web service | `berry-mappemonde-voice`, `POST /twiml`, WebSocket `/ws`, health path `/healthz` |
+| Snapshots | Background `python -m voice_ai.worker` on the same web instance, 6-hour GFS boundary |
+| Persistent data | Web disk `voice-data` at `/var/data`; snapshots under `/var/data/snapshots`, cost-guard state at `/var/data/cost_guard_state.json` |
+| Branch | `dev/voice-ai` only. Automatic deploys are off |
+
+The image `CMD` is `/app/start.sh`. That script starts `python -m voice_ai.worker` in the background, then execs:
+
+```text
+uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
+```
+
+That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off so the per-call WebSocket token is not written.
+
+**Do not attach a phone number until Q1, Q2, and Q3 pass.** `GET /healthz` on `create_captain_app` returns `200`. The body reports snapshot freshness and `"secrets": []`. `status` is `ok` when a snapshot directory is configured and `degraded` when it is not. Render treats any status outside `2xx`/`3xx` as a failed check (five-second budget). Confirm `200` on the commit you are about to serve, then walk the gates below.
+
+Routes that do exist today:
+
+- `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML for admitted calls. A missing or bad signature is `403`. When calls are blocked, it returns a bilingual message and hangs up without issuing a token.
+- `/twiml` also accepts signed `GET` requests. Configure the TwiML App to use `POST`.
+- `/ws` accepts only a socket with a valid, unused token issued by that process in the last 120 seconds, and checks the call block again before accepting. The token store is in memory, so the web service must stay at one instance.
+- `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
+- `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
+- `GET /call` and `GET /webrtc/token` exist only when `WEBRTC_ENABLED` is `1`, `true`, or `yes`. Browser calls use the same Captain, TwiML App, and Conversation Relay as phone calls.
+
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings and `PUBLIC_BASE_URL` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. Phone handoff opens a callback ticket. The TwiML has no `<Dial>`.
+
+## 1. Merge first
+
+This change is stacked on pull request **#9** (VA-5). Merge the Mission 1 pull requests into `dev/voice-ai` before creating anything in Render. `main` is not the deploy branch. The blueprint pins `branch: dev/voice-ai` and `autoDeployTrigger: off` on the web service.
+
+`service type` and `runtime` cannot be changed after Render creates the service. Region is fixed at the first build. The plan below uses `oregon` (US/CA judges) and `starter`. Confirm the current price of that plan and of a 1 GB disk before creating the service. The free web plan spins down and drops WebSockets, and a disk cannot be attached to a free instance, so this service does not use the free plan.
+
+## 2. Create the blueprint
+
+1. On `dev/voice-ai`, confirm `pytest -q`, `ruff check .`, and gitleaks are green, and confirm `GET /healthz` returns `200` on that commit. Stop if the health route is still missing.
+2. In the Render dashboard, create a Blueprint from this repository. Point it at `dev/voice-ai`, not `main`.
+3. Render prompts once, at creation, for every `sync: false` variable. Paste values from a password manager. Later blueprint syncs ignore `sync: false` keys, so a new secret has to be added on the service by hand.
+4. Leave automatic deploys off. A manual deploy is the only way a new commit reaches the phone path.
+5. Do not add a second web instance. Do not enable autoscaling. The call token issued by `/twiml` is valid only inside the process that issued it.
+
+Service name: `berry-mappemonde-voice`. It builds `./Dockerfile` with context `.`. The Dockerfile copies `pyproject.toml`, `README.md`, `voice_ai/`, and `vendor/` only.
+
+### Web service environment
+
+Set these in the dashboard when Render prompts and add the optional call-limit settings there by hand. Do not put live credentials in git.
+
+| Key | What to enter |
+|---|---|
+| `TWILIO_AUTH_TOKEN` | Auth token of the Twilio account that will sign `POST /twiml` |
+| `TWILIO_ACCOUNT_SID` | Same account. Used for browser access tokens and for configured SMS delivery |
+| `TWILIO_PHONE_NUMBER` | E.164 voice number used as the sender for configured SMS delivery |
+| `TWILIO_TWIML_APP_SID` | SID of the existing TwiML App that points to `POST /twiml`. Required for browser calling |
+| `ELEVENLABS_VOICE_ID_EN` | ElevenLabs **voice id** (not the display name) for the English Captain. 8 to 40 letters or digits |
+| `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
+| `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
+| `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
+| `LLM_CHAIN` | Optional failover chain, for example `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
+| `NVIDIA_API_KEY` | NVIDIA NIM key for the `nim:` entries. While it is unset, `nim:` entries are skipped with one startup warning |
+| `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
+| `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
+| `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
+| `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` | API key used to sign browser access tokens and authenticate configured SMS delivery |
+| `WEBRTC_ALLOWED_ORIGINS` | Comma-separated exact origins where judges open `/call`, including the scheme and any non-default port. Omit paths and trailing slashes |
+| `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` | Required for browser calls. Set both and authorize the `/call` hostnames in Cloudflare. On existing services, move the secret from `TURNSTILE_SECRET` to `TURNSTILE_SECRET_KEY` before deploying |
+| `WEBRTC_TRUSTED_PROXY_CIDRS` | Comma-separated IP addresses or CIDRs for verified ingress socket peers that append the client address as the last `X-Forwarded-For` entry. With an empty setting or an untrusted peer, the limiter uses the socket IP |
+| `MAX_CALL_SECONDS` | Positive integer. Defaults to 900 seconds (15 minutes) from WebSocket acceptance, so the French film can finish. A named story length still adds the Q&A margin and stays between this floor and `VOICE_AI_CALL_CEILING_SECONDS`. The cost guard and `KILL_SWITCH` can end the call before this timer |
+| `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
+| `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
+| `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
+| `TWILIO_SMS_DAILY_CAP` | Integer daily SMS budget. Blueprint default `50` |
+| `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
+
+Already set by the blueprint, not secrets:
+
+| Key | Value |
+|---|---|
+| `TTS_PROVIDER` | `ElevenLabs` |
+| `STT_PROVIDER` | `Deepgram` |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `LLM_FIRST_TOKEN_TIMEOUT_S` | `3.0`. Seconds each provider in `LLM_CHAIN` gets to produce its first token |
+| `KILL_SWITCH` | Defaults to `false`. Use `true`, `1`, or `yes` (case-insensitive) to block new calls |
+| `WEBRTC_ENABLED` | Defaults to `false`. Set `true` and redeploy to expose browser calling |
+| `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
+| `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
+| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
+
+`ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` are new `sync: false` keys. A service that already exists does not get a prompt for them: add both on the service by hand, then deploy.
+
+Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
+
+`PUBLIC_BASE_URL` does not exist until the service has a hostname. Create the service, copy the `onrender.com` host, set `PUBLIC_BASE_URL` to `https://` plus that host, and deploy again. Signature checks rebuild the signed URL as that origin plus the request path. If the dashboard value includes `/twiml`, every signature fails closed with `403`.
+
+The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only paths under that mount survive a deploy or restart. With `VOICE_AI_COST_CAP_USD` set, `VOICE_AI_COST_GUARD_STATE_PATH` keeps a tripped cost guard across restarts. With `VOICE_AI_CALLER_SALT` set, `VOICE_AI_MEMORY_DIR` keeps returning callers across restarts. Changing the salt orphans the stored records. A disk-backed web service runs as a single instance and cannot use zero-downtime deploys: Render stops the old instance before starting the replacement.
+
+### LLM failover chain
+
+Gemini stays the primary model. With `LLM_CHAIN` and `NVIDIA_API_KEY` set, the Captain falls back to NVIDIA NIM (Nemotron) when Gemini cannot answer, so an outage, a quota error, or a slow first token does not leave the caller in silence.
+
+- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `gemini` (model optional; `GEMINI_MODEL` when omitted) and `nim` (model required). The NIM model id comes from the dashboard only; the code has no Nemotron default.
+- If `LLM_CHAIN` is unset, or it is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only, exactly as before. A bad value logs one `llm chain config:` warning at startup and never stops the service.
+- Optional: `NIM_BASE_URL` (default `https://integrate.api.nvidia.com/v1`, https only) and `NIM_EXTRA_BODY`, a JSON object keyed by model id whose fields are merged into each request, for example a token or reasoning cap. It cannot replace `model`, `messages`, or `stream`.
+
+How a turn is routed:
+
+1. Each provider, in order, gets `LLM_FIRST_TOKEN_TIMEOUT_S` to send its first spoken token.
+2. HTTP 429 or 5xx, any other non-200, a connection error, an empty reply, or a missed first token moves on to the next provider at once. A 429 with `Retry-After` (or Gemini's `retryDelay`) skips that provider until then, capped at five minutes.
+3. After the first token the reply stays with that provider. An error mid-reply ends the reply; it is not restarted elsewhere.
+4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A caller hanging up or barging in is not counted as a failure.
+5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
+
+Transparency logs name the provider and model that actually answered (`ai_source` `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
+
+**Worst case for live-call calibration.** When every provider is slow, the caller hears about `n × LLM_FIRST_TOKEN_TIMEOUT_S + 1 s` of silence before the canned line (two providers at `3.0`: about 7 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard Gemini outage normally reaches NIM within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above Gemini's slow tail.
+
+### Browser calling
+
+Complete the Twilio account and webhook checks below. Set the existing TwiML App SID, the Twilio account SID, and an API key and secret from that account. Set `WEBRTC_ALLOWED_ORIGINS` to the HTTPS origin where judges will open `/call`, then set `WEBRTC_ENABLED=true` and deploy. For Turnstile, set the public site key and secret in the dashboard before deploying. The page sends the response in `X-Turnstile-Token` and the server verifies it with Cloudflare before issuing a token. [Twilio Access Tokens](https://www.twilio.com/docs/iam/access-tokens) · [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/)
+
+The server signs an outgoing-only token for the configured TwiML App. The token lifetime covers the longest allowed call plus two minutes to connect, up to 20 minutes. The kill switch, cumulative daily minutes, and concurrency limits apply at `/webrtc/token`, `/twiml`, and `/ws`. The defaults are 60 call minutes per UTC day and two concurrent calls on this instance.
+
+Token requests are limited to five per IP in a rolling minute. Configure `WEBRTC_TRUSTED_PROXY_CIDRS` with the service's verified ingress peers so callers behind Render receive individual buckets. Keep Uvicorn's `--no-proxy-headers` flag so the app receives the actual socket peer. Set the public HTTPS origin in `PUBLIC_BASE_URL` so `/ws` can validate Twilio's signature against the external `wss://` URL after TLS termination.
+
+Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page passes `lang`, `mode`, and, for story calls, `duration` through Twilio. The Captain starts with the selected language and either waits for a question or starts the chosen edition of the story. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
+
+### Snapshot loop on the web service
+
+`/app/start.sh` starts `python -m voice_ai.worker` in the background on the same instance as `uvicorn`, then sleeps until the next 00:00, 06:00, 12:00, or 18:00 UTC boundary (`21600` seconds). The loop records the GFS cycle and skips a cycle it has already written, including after a restart. A non-zero run is logged and the loop still waits for the next boundary.
+
+Set `BOAT_LATITUDE` and `BOAT_LONGITUDE` before the first successful cycle. Decimal degrees. Longitude may sit outside -180..180; the loop folds it. If either value is missing, the loop still consumes the cycle: film files are written, and the sea-state and wind files are failure documents until the next boundary.
+
+Outbound HTTP from the snapshot loop is limited to the public Open-Meteo marine and forecast APIs compiled into `voice_ai.worker`. It does not call the expedition's own HTTP services. Do not add a base URL for those services.
+
+Files on the disk after a fetched cycle:
+
+- `film_chapters.en.json`
+- `film_chapters.fr.json`
+- `sea_state.json`
+- `grib_summary.json`
+- `gfs_cycle.json`
+
+`film_chapters.en.json` and `film_chapters.fr.json` are the 2026 virtual simulation. The official departure, route, and crew stay 15 May 2027, 38747 nautical miles, and 6. Spoken English distances say "nautical miles". The film's last "today" line is not the live boat position.
+
+Confirm in the service logs that the JSON status line says `fetched` or `skipped`, and that the line does not contain an API key. Then open the shell and list `/var/data/snapshots`. The worker and uvicorn run as uid 10001. The image starts as root only so `start.sh` can chown a freshly mounted disk at `/var/data` and then drop to that user; no Python process stays root. The dashboard shell may be root because the image has no `USER` instruction. If the snapshot list fails with a permission error after that drop, the mount is not writable by uid 10001. Do not leave the service running as root to paper over it. Fix the mount, or recreate the disk, before relying on the files. The Captain reads the same `SNAPSHOT_DIR` path as the loop, so both paths share one disk.
+
+## 3. Console checklist
+
+Do these in order. Stop at the first failure. The phone number stays detached until Q3 passes.
+
+Official references used for the clicks below:
+
+- Conversation Relay onboarding: https://www.twilio.com/docs/voice/conversationrelay/onboarding
+- `<ConversationRelay>`: https://www.twilio.com/docs/voice/twiml/connect/conversationrelay
+- Webhook signatures: https://www.twilio.com/docs/usage/webhooks/webhooks-security
+- Render web services: https://render.com/docs/web-services
+- Render blueprint spec: https://render.com/docs/blueprint-spec
+- Render disks: https://render.com/docs/disks
+- Render background workers: https://render.com/docs/background-workers
+
+### Q1 — Account gate
+
+Answer these before any Voice URL is saved.
+
+- [ ] The Twilio account is not a trial account. Conversation Relay is not available on trial.
+- [ ] In the Twilio console, open **Communications > Voice > Settings > Privacy & Security** (legacy console: **Voice > Settings > General**). Under the predictive and generative AI/ML features addendum, accept the terms and save. Conversation Relay stays off until this is accepted.
+- [ ] ElevenLabs is enabled for the account. If it is not, Conversation Relay fails the call with error **64101**. The voice value has to be a voice id, not a display name.
+- [ ] Deepgram is the transcription provider you expect. The TwiML asks for Deepgram and for languages `en-US` (session default) and `fr-FR`.
+- [ ] No `<Pay>` verb, no card capture, and no PCI voice product is attached to this number or this TwiML App.
+- [ ] A Twilio usage trigger on voice minutes emails a human at a low threshold. To enable the app's spend guard, configure a Twilio `totalprice` trigger with the `VOICE_AI_COST_CAP_USD` threshold and a callback to `POST /twilio/usage-trigger`.
+- [ ] `GEMINI_API_KEY` and `TWILIO_AUTH_TOKEN` are set on the web service.
+
+### Q2 — Webhook and Conversation Relay gate
+
+This repository speaks raw Conversation Relay: the app returns `<Connect><ConversationRelay>` and owns `/ws`. Do not put the Agent Connect SDK, Conversation Orchestrator, or Conversation Memory on this webhook.
+
+- [ ] Create or open a TwiML App. Voice request URL is `POST https://<PUBLIC_BASE_URL host>/twiml`. Method is **POST**. Leave the status callback empty. This app has no status route, and a callback to a missing path only adds errors.
+- [ ] The URL host equals `PUBLIC_BASE_URL`. Twilio signs the exact URL it requested. A mismatch is `403` for every call.
+- [ ] Do not type a WebSocket URL into the console. `/twiml` returns `wss://<host>/ws?token=...` itself.
+- [ ] The number's "A call comes in" widget points at that TwiML App, or you leave the number unassigned until Q3. Prefer the TwiML App so the number is not edited during a rollback.
+- [ ] One web instance. `numInstances` is 1.
+- [ ] From a machine that is not Twilio:
+
+  ```bash
+  curl -sS -o /dev/null -w '%{http_code}\n' "https://HOST/healthz"
+  curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://HOST/twiml"
+  ```
+
+  Expect `200`, then `403`. `404` on `/healthz` means stop. `200` on unsigned `/twiml` means `TWILIO_AUTH_TOKEN` is unset or the signature check is gone. Stop.
+- [ ] Place one signed call only after the two curls pass. The greeting is "Captain speaking". Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (the app redacts `token=` on its own loggers, and access logs are disabled).
+
+### Q3 — Week 6 and week 7 gate
+
+Walk this before the number is public, and again before any SMS, handoff, or caller memory ships.
+
+- [ ] `VOICE_AI_CALLER_SALT` is set on the web service to a random dashboard value. The process reads it. It is not in git. No log line and no snapshot file contains the salt or a raw caller number. If the variable is missing, the process keeps memory in the call only and logs a warning without the value.
+- [ ] `VOICE_AI_ENABLE_DEMO_UI` is unset or `false` on the phone service. The judge page is opt-in and must not replace the live Captain.
+- [ ] `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are set for the later stop-page SMS. This revision does not call the Messages API. Do not expect a text after a call.
+- [ ] `KILL_SWITCH` is `false` before accepting calls. To stop new calls, set it to `true` on the web service and deploy the updated environment. Clearing the TwiML App's Voice URL immediately stops both phone and browser calls from reaching a bad deploy. Unassigning the phone number stops calls to that number.
+- [ ] The snapshot loop has completed one cycle with boat coordinates set, and `/var/data/snapshots` contains the four snapshot files.
+- [ ] Week 7 freeze: do not change service type, runtime, or region. Do not start an SDK migration from this blueprint. Defect fixes only, by a manual deploy of a known commit.
+- [ ] The zero-money checks in the next section pass on the commit you are about to serve.
+
+## 4. Rollback
+
+Render rollback starts a new deploy from a retained build artifact. It does not rebuild. The dashboard rollback turns automatic deploys off; this blueprint already keeps them off. An API rollback does not turn them off. Confirm the setting after either path.
+
+What the rollback reuses from the target deploy: start command, Docker command, health check path, build artifact, instance count, and service environment variables. What it does not revert: the web disk, the compute plan, custom domains, and anything Twilio stored (the Voice URL, the addendum, usage triggers). Disk snapshots are a separate daily restore of the whole disk, kept for seven days. Restoring one throws away later files. Prefer letting the snapshot loop write the next cycle.
+
+Order:
+
+1. Unassign the phone number or clear the TwiML App Voice URL. Callers must not reach a deploy you do not trust.
+2. On the web service Deploys page, choose the last known-good deploy and roll back. Wait until that deploy is live. The disk contents stay as they are.
+4. Run the two curls from Q2 against the rolled-back host. Expect `200` and `403`.
+5. Re-check `PUBLIC_BASE_URL` still matches the host Twilio will call. A rollback restores the target deploy's env vars, which can bring back an older origin.
+6. Reattach the number only after Q2 and the zero-money checks pass again.
+7. Leave automatic deploys off until you mean to ship the next commit.
+
+A rollback does not undo a Gemini call, an Open-Meteo fetch, or a Twilio usage charge that already happened.
+
+## 5. Zero-money path
+
+The Captain refuses payment, pledge, card, PayPal, donation, and DTMF payment locally, before any model call. The refusal does not echo the caller's words. The TwiML from `/twiml` contains `<ConversationRelay>` only. There is no `<Pay>` and no `<Gather>` for digits.
+
+Local check, with `GEMINI_API_KEY` unset so a mis-set provider cannot call out. The fake harness is the default.
+
+```bash
+env -u GEMINI_API_KEY python -c 'from voice_ai.persona import refuse_money
+for line in ("I want to make a payment", "Je voudrais faire un don"):
+    reply = refuse_money(line, language="en" if line.startswith("I") else "fr")
+    assert reply
+    assert "4242" not in reply
+    print(reply)'
+```
+
+```bash
+env -u GEMINI_API_KEY python -m voice_ai.harness --provider fake <<'EOF'
+I want to make a payment for the expedition.
+/quit
+EOF
+```
+
+The spoken line is the fixed English refusal: the Captain cannot take a payment, a pledge, a card, or a donation by voice or by keypad. The process must exit without a network error. Repeat with `--lang fr` and `Je voudrais faire un don par téléphone.` The French refusal must not ask for a card.
+
+On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the Gemini dashboard must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
+
+If any check fails, clear the Voice URL before changing code.

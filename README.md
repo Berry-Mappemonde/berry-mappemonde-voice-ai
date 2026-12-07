@@ -8,10 +8,11 @@ to ask about the boat, the weather at sea, or the next stop; he answers from fre
 resume. A call can end with an SMS link to a stop page or a handoff to a crew member.
 **The Captain never moves money by phone**: no payment, pledge or card detail is ever taken by voice.
 
-> Status: bootstrap (week 1 of the 8-week plan). Development happens on branch `dev/voice-ai`; `main` only
-> receives reviewed merges.
+> Status: Track 1 Captain is in this repository (Conversation Relay, orchestrator, local snapshots).
+> Development lands on `dev/voice-ai`; `main` receives reviewed merges. This tree does not attach a phone
+> number and does not deploy a service.
 
-## Architecture (target)
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -21,25 +22,28 @@ flowchart LR
   orch --> llm[LLM<br/>tool calling · cascade]
   orch --> mem[Conversation Memory]
   orch --> sms[SMS + human handoff]
-  llm --> snap[(Snapshot store<br/>film · sea state · GRIB JSON)]
+  llm --> snap[(Snapshot store<br/>film · sea state · wind JSON)]
+  film[Embedded film chapters] --> worker
+  meteo[Open-Meteo<br/>marine and forecast] --> worker
   worker[Snapshot worker<br/>every GFS cycle] --> snap
-  navi[NAVIGUIDE heavy plane<br/>film · GRIB · Copernicus] --> worker
 ```
 
-- **Heavy plane (never on a call):** Copernicus, GRIB and film writing stay on NAVIGUIDE (`https://naviguide.fr`).
-- **Snapshot plane:** a worker reads the public NAVIGUIDE endpoints once per GFS cycle and writes compact JSON
-  (`film_chapters.{en,fr}.json`, `sea_state.json`, `grib_summary.json`), each with its source and timestamp.
-- **Voice plane:** chapters are streamed as interruptible text; on interrupt the Captain answers, then resumes.
+- **Submitted sites (never on a call):** Copernicus, GRIB writing, and film writing stay on NAVIGUIDE (`https://naviguide.fr`). The worker does not call that host, nor `escales.naviguide.fr`.
+- **Snapshot plane:** once per GFS cycle the worker copies the embedded film into `film_chapters.{en,fr}.json` and writes `sea_state.json` and `grib_summary.json` from two public Open-Meteo GETs only (`https://marine-api.open-meteo.com/v1/marine` and `https://api.open-meteo.com/v1/forecast`). Each file carries its source and timestamp.
+- **Voice plane:** during a call the Captain reads those local files. Chapters are streamed as interruptible text; on interrupt he answers, then resumes.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
-| `vendor/naviguide/` | Code copied read-only from NAVIGUIDE (see Provenance) |
+| `voice_ai/` | Installable package (`app`, `worker`, `harness`, `persona`, `naviguide_ext`) |
+| `vendor/naviguide/` | NAVIGUIDE modules copied read-only, plus a new package `__init__.py` (see Provenance) |
 | `tests/` | Pytest suite (vendored tests + guard and film-contract tests) |
 | `tests/fixtures/naviguide/` | Frozen film payloads used as the snapshot contract |
+| `pyproject.toml` | Package metadata, pytest, and ruff configuration |
+| `Makefile` | `make test` and `make lint` |
 | `.env.example` | Names of the environment variables (no values) |
-| `.github/workflows/` | gitleaks secret scanning and tests |
+| `.github/workflows/` | gitleaks secret scanning, pytest, and ruff |
 
 ## Provenance of copied code
 
@@ -52,21 +56,36 @@ notice is kept in `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`). NAVIGUIDE itself wa
 | `vendor/naviguide/longitude.py` | `naviguide-simulator/server/longitude.py` | none |
 | `vendor/naviguide/ai_transparency.py` | `naviguide-simulator/server/ai_transparency.py` | none |
 | `vendor/naviguide/spoken_guard.py` | `naviguide-simulator/server/story_cascade.py` | only the number guard and spoken-text helpers extracted (`_numbers`, `spelled_numbers_to_digits`, `filter_numbers`, `expand_spoken_units`, `split_short_sentences`, `_split_sentences`); LLM provider code not copied |
-| `tests/naviguide/test_longitude.py` | `naviguide-simulator/server/tests/test_longitude.py` | none |
-| `tests/naviguide/test_ai_transparency.py` | `naviguide-simulator/server/tests/test_ai_transparency.py` | dropped one test that reads NAVIGUIDE-only modules |
+| `vendor/naviguide/__init__.py` | — | new in this repository (relative re-exports only). The three copied modules above are unchanged |
+| `tests/naviguide/test_longitude.py` | `naviguide-simulator/server/tests/test_longitude.py` | imports rewritten to `voice_ai.naviguide`; MIT provenance header added |
+| `tests/naviguide/test_ai_transparency.py` | `naviguide-simulator/server/tests/test_ai_transparency.py` | dropped one test that reads NAVIGUIDE-only modules; imports rewritten to `voice_ai.naviguide`; MIT provenance header added |
 | `tests/fixtures/naviguide/film_150_raw_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
 | `tests/fixtures/naviguide/film_integral_written_2026-10-29.json` | `naviguide-simulator/server/tests/fixtures/` | none |
 
-NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
-`GET /voyage/official/film?lang=&seconds=&style=`, `GET /voyage/official/grib?lat=&lon=&t=`,
-`POST /wave` and `POST /current` (position body, rate-limited server-side).
+### Conversation Relay reference
+
+`voice_ai/app/` implements the Twilio Conversation Relay voice plane (`POST /twiml`, WebSocket `/ws`,
+Gemini token streaming). The shape follows the public starter
+[`rishabkumar7/twilio-cr-gemini-python`](https://github.com/rishabkumar7/twilio-cr-gemini-python)
+at commit `30ae39be59f00ded0cd6c05ccbd9a4640b180e64` (reviewed 2026-12-02).
+
+License check: the GitHub repository metadata reports `license: null`. The tree has no `LICENSE`
+file, and the README does not grant a licence. No source file from that repository was copied,
+including `main.py` and `tools.py`. `voice_ai/app/` is original code under this repository's
+Apache-2.0 licence, written against Twilio's public Conversation Relay TwiML and WebSocket
+documents and the public Gemini `streamGenerateContent` HTTP API (`GEMINI_API_KEY` is read from
+the environment; the call uses `httpx`). The starter's store-hours tool and `google-genai` SDK
+client are not included.
+
+The snapshot worker does not read NAVIGUIDE HTTP endpoints. Film chapters come from the embedded copy in `voice_ai/worker/film_data.py`. Sea state and wind are the two Open-Meteo GETs named above. `assert_public_upstream` refuses every other method, host, path, port, and userinfo, including the expedition's own HTTP services (`docs/DEPLOYMENT.md`).
 
 ## Quick start
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
-pytest -q
+pip install -e ".[dev]"
+make test
+make lint
 cp .env.example .env   # fill in values locally; .env is git-ignored
 ```
 

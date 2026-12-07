@@ -1,0 +1,361 @@
+"""FastAPI voice plane for the unified Captain.
+
+``GET /healthz`` reports snapshot freshness and no secrets.
+``GET /events`` and ``WebSocket /events`` stream map-sync events.
+``GET /events?once=true`` sends the events already published and then closes.
+``POST /twiml`` and ``WebSocket /ws`` are Conversation Relay.
+
+Run with ``uvicorn voice_ai.orchestrator.app:create_captain_app --factory
+--host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from functools import partial
+from pathlib import Path
+from urllib.parse import parse_qsl
+
+from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.requests import Request
+from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
+
+from voice_ai.actions.sms import sms_sender_from_env
+from voice_ai.app.llm import LLMProvider
+from voice_ai.app.relay import CallTokenStore
+from voice_ai.app.signatures import (
+    install_secret_redaction,
+    signature_is_valid,
+    signed_url_for_request,
+)
+from voice_ai.app.twiml import (
+    build_captain_twiml,
+    call_parameters_from_request,
+    captain_twiml_problems,
+    conversation_relay_websocket_url,
+)
+from voice_ai.cost_guard import KillSwitchStore, build_router, unavailable_twiml
+from voice_ai.cost_guard.config import DEFAULT_CALL_FLOOR_SECONDS, STATE_PATH_ENV
+from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError
+from voice_ai.cost_guard.usage import CallUsage
+from voice_ai.llm import build_llm_from_env
+from voice_ai.narration import encode_sse, encode_websocket
+from voice_ai.offline_pack import OfflineKnowledgeRetriever
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.relay import RelayReconnect, handle_captain_relay
+from voice_ai.webrtc.router import create_webrtc_router
+
+logger = logging.getLogger(__name__)
+install_secret_redaction(logger)
+
+_DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
+
+
+def create_captain_app(
+    *,
+    orchestrator: CaptainOrchestrator | None = None,
+    llm: LLMProvider | None = None,
+    snapshot_dir: str | Path | None = None,
+    tokens: CallTokenStore | None = None,
+    enable_demo_ui: bool | None = None,
+    cost_guard: KillSwitchStore | None = None,
+    call_usage: CallUsage | None = None,
+) -> FastAPI:
+    """Build the Captain app. Tests pass an orchestrator and never open the network.
+
+    ``enable_demo_ui`` mounts ``/demo`` on a separate fake-model captain.
+    ``None`` reads ``VOICE_AI_ENABLE_DEMO_UI`` (default off). The phone routes
+    keep the captain built here, including its provider and caller salt.
+    Free questions on that captain are grounded with the local BM25 pack.
+    """
+
+    max_call_seconds = _max_call_seconds()
+    if cost_guard is None:
+        cost_guard = _configured_cost_guard()
+    if call_usage is None:
+        try:
+            call_usage = CallUsage.from_env()
+        except CostGuardConfigError as exc:
+            logger.warning("call usage configuration is unusable (%s)", exc)
+    call_block_reason = partial(_call_block_reason, cost_guard)
+
+    def admission_block_reason() -> str | None:
+        reason = call_block_reason()
+        if reason is not None:
+            return reason
+        if call_usage is None:
+            return "call usage is unconfigured"
+        return call_usage.admission_block_reason()
+
+    _log_twiml_problems()
+
+    if orchestrator is None:
+        provider = llm if llm is not None else build_llm_from_env()
+        orchestrator = CaptainOrchestrator(
+            snapshot_dir=snapshot_dir,
+            llm=provider,
+            sms=sms_sender_from_env(),
+            retriever=OfflineKnowledgeRetriever(),
+            ground_prompts=True,
+        )
+    captain = orchestrator
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        yield
+        for call in list(application.state.calls):
+            await call.aclose()
+        demo = getattr(application.state, "demo_orchestrator", None)
+        if demo is not None:
+            await demo.aclose()
+        await application.state.orchestrator.aclose()
+
+    application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
+    application.state.orchestrator = captain
+    application.state.calls = []
+    application.state.tokens = tokens if tokens is not None else CallTokenStore()
+    application.state.demo_orchestrator = None
+    reconnects: dict[str, RelayReconnect] = {}
+    application.include_router(build_router(cost_guard))
+    application.include_router(
+        create_webrtc_router(admission_block_reason, max_call_seconds=max_call_seconds)
+    )
+    if demo_ui_requested(enable_demo_ui):
+        _mount_isolated_demo(application)
+
+    @application.get("/healthz")
+    def healthz() -> JSONResponse:
+        report = captain.health()
+        return JSONResponse(report, status_code=200 if report["status"] == "ok" else 503)
+
+    @application.get("/events")
+    async def events(once: bool = False) -> StreamingResponse:
+        async def frames() -> AsyncIterator[str]:
+            for event in captain.recent_events:
+                yield encode_sse(event)
+            if once:
+                return
+            queue = captain.bus.subscribe()
+            try:
+                while True:
+                    event = await queue.get()
+                    if event is None:
+                        return
+                    yield encode_sse(event)
+            finally:
+                captain.bus.unsubscribe(queue)
+
+        return StreamingResponse(
+            frames(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @application.websocket("/events")
+    async def events_ws(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            for event in captain.recent_events:
+                await websocket.send_text(encode_websocket(event))
+        except (WebSocketDisconnect, RuntimeError):
+            return
+        queue = captain.bus.subscribe()
+        try:
+            await _pump_events(websocket, queue)
+        finally:
+            captain.bus.unsubscribe(queue)
+
+    @application.api_route("/twiml", methods=["GET", "POST"])
+    async def twiml_endpoint(request: Request) -> Response:
+        await _require_twilio_signature(request)
+        reason = admission_block_reason()
+        if reason is not None:
+            logger.warning("inbound call refused: %s", reason)
+            return Response(content=unavailable_twiml(), media_type="text/xml")
+        preferences = await call_parameters_from_request(request)
+        token = application.state.tokens.issue()
+        try:
+            websocket_url = conversation_relay_websocket_url(request, token)
+            xml = build_captain_twiml(websocket_url=websocket_url, **preferences)
+        except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
+            application.state.tokens.consume(token)
+            logger.error(
+                "inbound call refused: captain twiml could not be built (%s: %s)",
+                type(exc).__name__,
+                exc,
+            )
+            return Response(content=unavailable_twiml(), media_type="text/xml")
+        return Response(content=xml, media_type="text/xml")
+
+    @application.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await handle_captain_relay(
+            websocket,
+            orchestrator=captain,
+            tokens=application.state.tokens,
+            max_call_seconds=max_call_seconds,
+            call_block_reason=call_block_reason,
+            call_usage=call_usage,
+            reconnects=reconnects,
+        )
+
+    return application
+
+
+def _max_call_seconds() -> float:
+    raw = os.environ.get("MAX_CALL_SECONDS")
+    if raw is None:
+        return _DEFAULT_MAX_CALL_SECONDS
+    try:
+        seconds = float(int(raw))
+        if seconds > 0:
+            return seconds
+    except (ValueError, OverflowError):
+        pass
+    logger.warning("MAX_CALL_SECONDS must be a positive integer, using %s", _DEFAULT_MAX_CALL_SECONDS)
+    return _DEFAULT_MAX_CALL_SECONDS
+
+
+def _configured_cost_guard() -> KillSwitchStore | None:
+    try:
+        store = KillSwitchStore.from_env()
+    except CostGuardConfigError as exc:
+        logger.warning("cost guard configuration is unusable (%s)", exc)
+        return None
+    if not os.environ.get(STATE_PATH_ENV, "").strip():
+        logger.warning("cost guard is in memory and a tripped switch will not survive a restart")
+    return store
+
+
+def _call_block_reason(cost_guard: KillSwitchStore | None) -> str | None:
+    if os.environ.get("KILL_SWITCH", "").strip().casefold() in _TRUTHY_ENV_VALUES:
+        return "KILL_SWITCH is enabled"
+    if cost_guard is None:
+        return "cost guard is unconfigured"
+    try:
+        state = cost_guard.status()
+        if state.active:
+            return "cost guard is latched"
+        if state.cap_usd == 0:
+            return "cost guard cap is zero"
+    except CostGuardStateError:
+        return "cost guard state is unreadable"
+    return None
+
+
+def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
+    """True when ``/demo`` should be mounted beside the live Captain.
+
+    An explicit bool wins. Otherwise ``VOICE_AI_ENABLE_DEMO_UI`` must be
+    ``1``, ``true``, or ``yes``. Unset, ``false``, and every other value stay off.
+    """
+
+    if enable_demo_ui is not None:
+        return bool(enable_demo_ui)
+    raw = os.environ.get("VOICE_AI_ENABLE_DEMO_UI", "")
+    return raw.strip().casefold() in _TRUTHY_ENV_VALUES
+
+
+def _log_twiml_problems() -> None:
+    """Log one error naming every bad voice or ``PUBLIC_BASE_URL`` setting."""
+
+    problems = captain_twiml_problems()
+    if problems:
+        logger.error(
+            "captain twiml is misconfigured; fix before taking calls: %s",
+            "; ".join(problems),
+        )
+
+
+def _mount_isolated_demo(application: FastAPI) -> None:
+    """Mount ``/demo`` on its own fake-model captain.
+
+    The live orchestrator on ``application.state`` is not replaced. Phone
+    routes keep that captain's provider and ``VOICE_AI_CALLER_SALT``.
+    """
+
+    from voice_ai.demo_ui.app import isolated_demo_captain
+    from voice_ai.demo_ui.router import create_demo_router
+
+    demo = isolated_demo_captain()
+    application.state.demo_orchestrator = demo
+    application.include_router(create_demo_router(orchestrator=demo))
+
+
+def _form_params(body: bytes) -> dict[str, str | list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for key, value in parse_qsl(body.decode("utf-8"), keep_blank_values=True):
+        grouped.setdefault(key, []).append(value)
+    return {key: values[0] if len(values) == 1 else values for key, values in grouped.items()}
+
+
+async def _require_twilio_signature(request: Request) -> None:
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    if not auth_token:
+        logger.warning("rejected twiml webhook: TWILIO_AUTH_TOKEN is unset")
+        raise HTTPException(status_code=403, detail="Forbidden")
+    signature = request.headers.get("x-twilio-signature")
+    try:
+        params = _form_params(await request.body())
+    except UnicodeError:
+        logger.warning("rejected twiml webhook: unreadable form body")
+        raise HTTPException(status_code=403, detail="Forbidden") from None
+    if not signature_is_valid(auth_token, signed_url_for_request(request), params, signature):
+        logger.warning("rejected twiml webhook: missing or invalid signature")
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+
+def _socket_closed(task: asyncio.Task[object]) -> bool:
+    """True when a websocket receive task observed a disconnect."""
+
+    if task.cancelled():
+        return True
+    error = task.exception()
+    if isinstance(error, (WebSocketDisconnect, WebSocketDisconnected)):
+        return True
+    if error is not None:
+        raise error
+    message = task.result()
+    return isinstance(message, dict) and message.get("type") == "websocket.disconnect"
+
+
+async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> None:
+    """Forward live events until the socket closes or the bus closes."""
+
+    pending: set[asyncio.Task[object]] = set()
+    try:
+        while True:
+            incoming: asyncio.Task[object] = asyncio.create_task(websocket.receive())
+            queued: asyncio.Task[object] = asyncio.create_task(queue.get())
+            pending = {incoming, queued}
+            done, _waiting = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            if incoming not in done:
+                incoming.cancel()
+            if queued not in done:
+                queued.cancel()
+            if incoming in done and _socket_closed(incoming):
+                return
+            if incoming in done and queued not in done:
+                continue
+            if queued in done:
+                event = queued.result()
+                if event is None:
+                    return
+                await websocket.send_text(encode_websocket(event))
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError,
+                WebSocketDisconnect,
+                WebSocketDisconnected,
+            ):
+                await task

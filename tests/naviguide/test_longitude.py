@@ -1,3 +1,4 @@
+# Provenance: copied from NAVIGUIDE naviguide-simulator/server/tests/test_longitude.py at commit a4100faa under the MIT License; see vendor/naviguide/LICENSE-NAVIGUIDE-MIT.
 """Contrat du module unique des longitudes (server/longitude.py)."""
 from __future__ import annotations
 
@@ -5,7 +6,7 @@ import math
 
 import pytest
 
-from longitude import (
+from voice_ai.naviguide.longitude import (
     delta_lon,
     interp_lon_shortest,
     lon_east_of,
@@ -75,7 +76,7 @@ def test_interp_lon_shortest_crosses_antimeridian_without_crossing_globe():
     # Mata-Utu (-176) → Nouméa (+166) : 18° vers l'ouest, pas 342° vers l'est.
     mid = interp_lon_shortest(-176.0, 166.0, 0.5)
     assert mid == pytest.approx(175.0)
-    for k in range(0, 11):
+    for k in range(11):
         lon = interp_lon_shortest(-180.0, 179.85, k / 10)
         assert -180.0 <= lon <= 180.0
         assert abs(delta_lon(-180.0, lon)) <= 0.15 + 1e-9

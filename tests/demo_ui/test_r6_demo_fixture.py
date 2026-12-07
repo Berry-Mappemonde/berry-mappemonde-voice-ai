@@ -1,0 +1,137 @@
+"""The packaged /demo film is the 2027 route, with a separate 2026 simulation."""
+
+from __future__ import annotations
+
+import itertools
+import json
+
+import pytest
+from starlette.testclient import TestClient
+
+from voice_ai.demo_ui.app import create_demo_app, packaged_snapshot_dir
+from voice_ai.narration.anchors import ms, sentence_starts, sentences
+from voice_ai.persona.film import FilmNarration
+from voice_ai.persona.framing import frame_spoken_film
+
+PACKAGED = packaged_snapshot_dir()
+_FORBIDDEN = ("naviguide.fr", "escales.naviguide.fr", "blueintelligence.online")
+_LEG_IDS = tuple(f"leg-{index}" for index in range(10))
+
+
+@pytest.fixture
+def demo_app(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SNAPSHOT_DIR", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("VOICE_AI_CALLER_SALT", raising=False)
+    return create_demo_app()
+
+
+def _document(name: str) -> dict:
+    return json.loads((PACKAGED / name).read_text(encoding="utf-8"))
+
+
+def _chapters(name: str) -> list[dict]:
+    payload = _document(name)["payload"]
+    chapters = payload["chapters"]
+    assert isinstance(chapters, list)
+    return chapters
+
+
+def test_packaged_files_state_the_official_2027_route() -> None:
+    for name in ("film_chapters.en.json", "film_chapters.fr.json"):
+        text = (PACKAGED / name).read_text(encoding="utf-8")
+        lowered = text.lower()
+        for host in _FORBIDDEN:
+            assert host not in lowered
+        assert "http://" not in lowered
+        assert "https://" not in lowered
+        document = json.loads(text)
+        payload = document["payload"]
+        assert document["stale"] is False
+        assert payload["departure_date"] == "2027-05-15"
+        assert payload["route_nm"] == 38747
+        assert payload["official_legs"] == 10
+        assert payload["crew_count"] == 6
+        assert payload["simulation_year"] == 2026
+        assert payload["simulated_approach_nm"] == 39384
+        assert payload["simulated_approach_is_official_route"] is False
+        assert "15 May 2026" not in text
+        assert "15 mai 2026" not in text
+        assert "2026-05-15" not in text
+        assert len(payload["chapters"]) == 10
+        assert [chapter["id"] for chapter in payload["chapters"]] == list(_LEG_IDS)
+
+
+def test_spoken_lines_keep_the_simulation_apart_from_the_route() -> None:
+    english = " ".join(chapter["text"] for chapter in _chapters("film_chapters.en.json"))
+    french = " ".join(chapter["text"] for chapter in _chapters("film_chapters.fr.json"))
+    assert "2027-05-15" in english
+    assert "38,747 nautical miles" in english
+    assert "10 official legs" in english
+    assert "crew of 6" in english
+    assert "2026 virtual simulation" in english
+    assert "39,384 nautical miles" in english
+    assert "not the official route" in english
+    assert "2027-05-15" in french
+    assert "38 747 milles nautiques" in french
+    assert "10 étapes officielles" in french
+    assert "équipage de 6" in french
+    assert "simulation virtuelle de 2026" in french
+    assert "39 384 milles nautiques" in french
+    assert "n'est pas la route officielle" in french
+    assert "route officielle fait 39384" not in french
+    assert "official route is 39384" not in english
+    assert "official route is 39,384" not in english
+
+
+def test_chapter_anchors_are_monotonic_and_match_spoken_sentences() -> None:
+    previous = None
+    for name, language in (("film_chapters.en.json", "en"), ("film_chapters.fr.json", "fr")):
+        document = _document(name)
+        film = FilmNarration.from_payload(document["payload"], language=language)
+        spoken: dict[str, list[str]] = {}
+        for line in film:
+            spoken.setdefault(line.chapter_id, []).append(line.text)
+        assert film.chapter_ids == _LEG_IDS
+        for chapter in document["payload"]["chapters"]:
+            text = chapter["text"]
+            parts = sentences(text)
+            assert chapter["sentenceCharIdx"] == sentence_starts(text, parts)
+            assert len(spoken[chapter["id"]]) == len(parts)
+            for part in parts:
+                assert len(part) <= 160
+                assert frame_spoken_film(part, language) == part
+            indexes = [int(anchor["charIdx"]) for anchor in chapter["anchors"]]
+            instants = [ms(anchor["t"]) for anchor in chapter["anchors"]]
+            assert all(instant is not None for instant in instants)
+            assert all(left < right for left, right in itertools.pairwise(indexes))
+            assert instants == sorted(instants)
+            assert ms(chapter["tA"]) == instants[0]
+            assert ms(chapter["tB"]) == instants[-1]
+            if previous is not None:
+                assert instants[0] >= previous
+            previous = instants[-1]
+        previous = None
+
+
+def test_events_open_on_the_official_departure(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        response = client.post("/demo/run/captain-speaking")
+        events = client.get("/events", params={"once": "true"})
+    assert response.status_code == 200
+    body = response.json()
+    started = next(event for event in body["events"] if event["type"] == "chapter_started")
+    assert started["chapter_id"] == "leg-0"
+    assert started["sentence_index"] == 0
+    assert started["charIdx"] == 0
+    assert started["t"] == "2027-05-15T08:00:00Z"
+    clocks = [ms(event["t"]) for event in body["events"] if event.get("t")]
+    assert clocks
+    assert clocks == sorted(clocks)
+    assert "event: chapter_started" in events.text
+    assert "2027-05-15T08:00:00Z" in events.text
+    assert '"charIdx":0' in events.text.replace(" ", "")
+    for host in _FORBIDDEN:
+        assert host not in events.text
+        assert host not in response.text

@@ -1,0 +1,5 @@
+# Empreintes historiques sur feat/tiered-llm (36d11c2) : clés factices de test LLM.
+# À retirer après suppression de la branche feat/tiered-llm / fermeture de la PR #58.
+36d11c20241b3782e1fadae65e180751d5379eb1:tests/llm/test_config.py:generic-api-key:21
+36d11c20241b3782e1fadae65e180751d5379eb1:tests/llm/test_openai_compat.py:generic-api-key:25
+36d11c20241b3782e1fadae65e180751d5379eb1:tests/llm/test_router.py:generic-api-key:26

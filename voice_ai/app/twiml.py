@@ -1,0 +1,345 @@
+"""Build Conversation Relay TwiML for the Captain.
+
+ElevenLabs speaks, Deepgram transcribes. The session starts in ``en-US`` and
+offers ``fr-FR``. The WebSocket URL carries a per-call token issued by ``/twiml``.
+
+``/twiml`` accepts an optional ``lang`` query or form value (``en``, ``en-US``,
+``fr``, ``fr-FR``, any case). A recognized value selects that welcome line and
+makes it the primary ``<Language>``. Omitted, blank, and unrecognized values
+keep the existing English document.
+
+``build_captain_twiml`` is the live Captain document: ElevenLabs v4 bilingual
+voices from ``ELEVENLABS_VOICE_ID_EN`` / ``ELEVENLABS_VOICE_ID_FR``, Deepgram
+``nova-3-general``, and the maritime STT hints (see ``voice_ai.voice.profile``).
+``build_conversation_relay_twiml`` is the older raw-voice-id document.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from collections.abc import Mapping
+from urllib.parse import parse_qsl, quote, urlsplit
+from xml.etree import ElementTree
+
+from starlette.requests import Request
+from starlette.websockets import WebSocket
+
+from voice_ai.cost_guard.call_budget import effective_max_call_seconds
+from voice_ai.voice import profile as voice_profile
+
+WELCOME_GREETING = "Captain speaking"
+WELCOME_GREETING_EN = "Captain speaking. Welcome aboard Berry-Mappemonde."
+WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
+TTS_PROVIDER = "ElevenLabs"
+STT_PROVIDER = "Deepgram"
+PRIMARY_LANGUAGE = "en-US"
+SECONDARY_LANGUAGE = "fr-FR"
+_XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
+_SESSION_LANGUAGES = frozenset({"en", "fr"})
+_CALL_MODES = frozenset({"chat", "story"})
+_STORY_DURATIONS = frozenset({"2", "3", "5", "10", "integral"})
+
+
+VOICE_ID_EN_ENV = "ELEVENLABS_VOICE_ID_EN"
+VOICE_ID_FR_ENV = "ELEVENLABS_VOICE_ID_FR"
+LEGACY_VOICE_ID_ENV = "ELEVENLABS_VOICE_ID"
+PUBLIC_BASE_URL_ENV = "PUBLIC_BASE_URL"
+_VOICE_SETTING_ENVS = (
+    ("ELEVENLABS_STABILITY", "stability"),
+    ("ELEVENLABS_SIMILARITY", "similarity"),
+    ("ELEVENLABS_SPEED", "speed"),
+)
+
+
+def conversation_relay_websocket_url(request: Request, token: str) -> str:
+    """Return ``ws(s)://<public host>/ws?token=...`` for this call."""
+    configured = _env(PUBLIC_BASE_URL_ENV)
+    if configured:
+        return _configured_websocket_url(configured, token)
+    safe_token = quote(token, safe="")
+    scheme = "wss" if request.url.scheme == "https" else "ws"
+    return f"{scheme}://{request.url.netloc}/ws?token={safe_token}"
+
+
+def _configured_websocket_url(configured: str, token: str) -> str:
+    return f"{_configured_websocket_endpoint(configured)}?token={quote(token, safe='')}"
+
+
+def _configured_websocket_endpoint(configured: str) -> str:
+    base = configured.rstrip("/")
+    if "://" not in base:
+        base = f"https://{base}"
+    parsed = urlsplit(base)
+    scheme = "wss" if parsed.scheme == "https" else "ws"
+    prefix = parsed.path.rstrip("/")
+    return f"{scheme}://{parsed.netloc}{prefix}/ws"
+
+
+def signed_relay_url(websocket: WebSocket) -> str:
+    """Use the configured public endpoint and preserve the exact signed query."""
+    configured = _env(PUBLIC_BASE_URL_ENV)
+    if not configured:
+        return str(websocket.url)
+    endpoint = _configured_websocket_endpoint(configured)
+    query = websocket.url.query
+    return f"{endpoint}?{query}" if query else endpoint
+
+
+def load_captain_voices() -> voice_profile.BilingualCaptainVoices:
+    """Load the v4 bilingual profiles.
+
+    English: ``ELEVENLABS_VOICE_ID_EN``, else ``ELEVENLABS_VOICE_ID``.
+    French: ``ELEVENLABS_VOICE_ID_FR``, else the English voice id above, so a
+    configured English voice is never paired with the French placeholder.
+    """
+    voices = voice_profile.load_bilingual_voices()
+    english_id = _env(VOICE_ID_EN_ENV) or _env(LEGACY_VOICE_ID_ENV)
+    english = voices.english
+    if english_id and not _env(VOICE_ID_EN_ENV):
+        english = dataclasses.replace(english, voice_id=english_id)
+    french = voices.french
+    if english_id and not _env(VOICE_ID_FR_ENV):
+        french = dataclasses.replace(french, voice_id=english_id)
+    return voice_profile.BilingualCaptainVoices(english=english, french=french)
+
+
+def resolve_twiml_lang(lang: str | None) -> str | None:
+    """Return ``en`` or ``fr`` for a ``/twiml`` ``lang`` value.
+
+    Surrounding whitespace is ignored. ``en-US``, ``FR-fr``, ``fr_FR``, and any
+    case are accepted. ``None``, a blank value, and any other tag return
+    ``None``, which keeps the existing ``en-US`` document.
+    """
+    if not isinstance(lang, str):
+        return None
+    token = lang.strip().replace("_", "-")
+    if not token:
+        return None
+    primary = token.split("-", 1)[0].casefold()
+    if primary in _SESSION_LANGUAGES:
+        return primary
+    return None
+
+
+def _first_form_field(body: bytes, name: str) -> str | None:
+    try:
+        text = body.decode("utf-8")
+    except UnicodeError:
+        return None
+    for key, value in parse_qsl(text, keep_blank_values=True):
+        if key == name:
+            return value
+    return None
+
+
+async def lang_from_request(request: Request) -> str | None:
+    """Read ``lang`` from the query string, otherwise from the form body.
+
+    A non-blank query value wins, including when it is unrecognized. A blank
+    query value falls through to the form. The return value is ``en``, ``fr``,
+    or ``None`` for the existing English document.
+    """
+    query = request.query_params.get("lang")
+    if isinstance(query, str) and query.strip():
+        return resolve_twiml_lang(query)
+    return resolve_twiml_lang(_first_form_field(await request.body(), "lang"))
+
+
+def call_parameters(values: Mapping[str, object]) -> dict[str, str]:
+    """Normalize the supported preferences and discard unrelated parameters."""
+    params = {}
+    lang = values.get("lang")
+    if isinstance(lang, str) and (language := resolve_twiml_lang(lang)):
+        params["lang"] = language
+    mode = values.get("mode")
+    if isinstance(mode, str) and mode in _CALL_MODES:
+        params["mode"] = mode
+    duration = values.get("duration")
+    if mode == "story" and isinstance(duration, str) and duration in _STORY_DURATIONS:
+        params["duration"] = duration
+    return params
+
+
+async def call_parameters_from_request(request: Request) -> dict[str, str]:
+    """Read call preferences from query values and form fields."""
+    body = await request.body()
+    values = {}
+    for key in ("lang", "mode", "duration"):
+        query = request.query_params.get(key)
+        values[key] = query if query and query.strip() else _first_form_field(body, key)
+    return call_parameters(values)
+
+
+def call_seconds(params: Mapping[str, str], baseline: float) -> int:
+    """Resolve the same hangup budget for the WebRTC page and the relay."""
+    duration = params.get("duration")
+    if duration == "integral":
+        return effective_max_call_seconds(mode="full", floor_seconds=int(baseline))
+    if duration is not None:
+        return effective_max_call_seconds(target_minutes=int(duration), floor_seconds=int(baseline))
+    return effective_max_call_seconds(floor_seconds=int(baseline))
+
+
+def build_captain_twiml(
+    *,
+    websocket_url: str,
+    lang: str | None = None,
+    mode: str | None = None,
+    duration: str | None = None,
+) -> str:
+    """Return the live Captain TwiML built from the v4 bilingual voice profile.
+
+    A recognized ``lang`` selects that welcome line, the primary
+    ``<ConversationRelay>`` language, and the primary ``<Language>``. The other
+    language stays on the following ``<Language>`` element. The validated call
+    preferences are forwarded in Twilio's ``setup.customParameters``.
+    """
+    profiles = load_captain_voices()
+    params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
+    code = params.get("lang")
+    if code == "fr":
+        primary, secondary = profiles.french, profiles.english
+        greeting = WELCOME_GREETING_FR
+    else:
+        primary, secondary = profiles.english, profiles.french
+        greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
+    attributes = voice_profile.conversation_relay_attributes(
+        websocket_url=websocket_url,
+        profiles=profiles,
+        welcome_greeting=greeting,
+    )
+    attributes["language"] = primary.locale
+    attributes["voice"] = primary.voice_attribute()
+    response = ElementTree.Element("Response")
+    connect = ElementTree.SubElement(response, "Connect")
+    relay = ElementTree.SubElement(connect, "ConversationRelay", attributes)
+    for profile in (primary, secondary):
+        ElementTree.SubElement(relay, "Language", voice_profile.language_attributes(profile))
+    for name, value in params.items():
+        ElementTree.SubElement(relay, "Parameter", {"name": name, "value": value})
+    body = ElementTree.tostring(response, encoding="unicode", short_empty_elements=True)
+    return _XML_DECLARATION + body
+
+
+def captain_twiml_problems() -> list[str]:
+    """Name every setting that would break or degrade the live Captain TwiML.
+
+    Messages name the setting and never include its value. An empty list means
+    ``build_captain_twiml`` succeeds with the current environment.
+    """
+    problems: list[str] = []
+    for name in (VOICE_ID_EN_ENV, VOICE_ID_FR_ENV, LEGACY_VOICE_ID_ENV):
+        raw = _env(name)
+        if raw and not _is_voice_id(raw):
+            problems.append(f"{name} is not an ElevenLabs voice id (8 to 40 letters or digits)")
+    if not _env(VOICE_ID_EN_ENV) and not _env(LEGACY_VOICE_ID_ENV):
+        problems.append(
+            f"{VOICE_ID_EN_ENV} and {LEGACY_VOICE_ID_ENV} are both unset, "
+            "so calls would use a placeholder voice"
+        )
+    model = _env("ELEVENLABS_MODEL").casefold() or voice_profile.DEFAULT_MODEL
+    if model not in voice_profile.V4_MODELS:
+        problems.append("ELEVENLABS_MODEL must be v4 or v4_turbo")
+    for name, field in _VOICE_SETTING_ENVS:
+        raw = _env(name)
+        if not raw:
+            continue
+        try:
+            settings = voice_profile.VoiceSettings(**{field: float(raw)})
+        except (TypeError, ValueError):
+            problems.append(f"{name} is not a number inside the Conversation Relay range")
+            continue
+        if field == "speed" and abs(settings.speed - 1.0) > 1e-9:
+            problems.append(f"{name} must be 1.0 for ElevenLabs v4")
+    problems.extend(_public_base_url_problems())
+    if not problems:
+        try:
+            build_captain_twiml(websocket_url="wss://voice.invalid/ws?token=probe")
+        except (TypeError, ValueError) as exc:
+            problems.append(f"the ElevenLabs voice profile cannot be built ({exc})")
+    return problems
+
+
+def _public_base_url_problems() -> list[str]:
+    configured = _env(PUBLIC_BASE_URL_ENV)
+    if not configured:
+        return [f"{PUBLIC_BASE_URL_ENV} is unset; Twilio needs an https:// origin"]
+    placeholder = voice_profile.BilingualCaptainVoices(
+        english=voice_profile.CaptainVoiceProfile(
+            lang="en", voice_id=voice_profile.PLACEHOLDER_VOICE_ID_EN
+        ),
+        french=voice_profile.CaptainVoiceProfile(
+            lang="fr", voice_id=voice_profile.PLACEHOLDER_VOICE_ID_FR
+        ),
+    )
+    try:
+        voice_profile.conversation_relay_attributes(
+            websocket_url=_configured_websocket_url(configured, "probe"),
+            profiles=placeholder,
+        )
+    except (TypeError, ValueError):
+        return [f"{PUBLIC_BASE_URL_ENV} must be an https:// origin with a host and no credentials"]
+    return []
+
+
+def _is_voice_id(value: str) -> bool:
+    try:
+        voice_profile.CaptainVoiceProfile(lang="en", voice_id=value)
+    except ValueError:
+        return False
+    return True
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def build_conversation_relay_twiml(
+    *,
+    websocket_url: str,
+    voice_id: str | None = None,
+    lang: str | None = None,
+) -> str:
+    """Return TwiML that connects the call to ``websocket_url``.
+
+    This is the older single-voice document. A recognized ``lang`` selects the
+    welcome line and which language is primary. Omitted, blank, and unrecognized
+    values keep ``en-US`` and ``Captain speaking``.
+    """
+    code = resolve_twiml_lang(lang)
+    if code == "fr":
+        greeting = WELCOME_GREETING_FR
+        primary = SECONDARY_LANGUAGE
+        secondary = PRIMARY_LANGUAGE
+    elif code == "en":
+        greeting = WELCOME_GREETING_EN
+        primary = PRIMARY_LANGUAGE
+        secondary = SECONDARY_LANGUAGE
+    else:
+        greeting = WELCOME_GREETING
+        primary = PRIMARY_LANGUAGE
+        secondary = SECONDARY_LANGUAGE
+    response = ElementTree.Element("Response")
+    connect = ElementTree.SubElement(response, "Connect")
+    attributes = {
+        "url": websocket_url,
+        "welcomeGreeting": greeting,
+        "language": primary,
+        "ttsProvider": TTS_PROVIDER,
+        "transcriptionProvider": STT_PROVIDER,
+        "applicationReconnect": "true",
+    }
+    if voice_id:
+        attributes["voice"] = voice_id
+    relay = ElementTree.SubElement(connect, "ConversationRelay", attributes)
+    language = {
+        "code": secondary,
+        "ttsProvider": TTS_PROVIDER,
+        "transcriptionProvider": STT_PROVIDER,
+    }
+    if voice_id:
+        language["voice"] = voice_id
+    ElementTree.SubElement(relay, "Language", language)
+    body = ElementTree.tostring(response, encoding="unicode", short_empty_elements=True)
+    return _XML_DECLARATION + body

@@ -1,5 +1,11 @@
+# Provenance: copied from NAVIGUIDE naviguide-simulator/server/tests/test_ai_transparency.py at commit a4100faa under the MIT License; see vendor/naviguide/LICENSE-NAVIGUIDE-MIT.
 """Machine-readable flags on language-model payloads."""
-from ai_transparency import enrich_llm_payload, is_ai_generated_source, text_is_ai_generated, transparency_fields
+from voice_ai.naviguide.ai_transparency import (
+    enrich_llm_payload,
+    is_ai_generated_source,
+    text_is_ai_generated,
+    transparency_fields,
+)
 
 
 def test_is_ai_generated_source():

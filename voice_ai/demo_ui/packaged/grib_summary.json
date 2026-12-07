@@ -1,0 +1,20 @@
+{
+  "source": "embedded:voice_ai.demo_ui.snapshots",
+  "fetched_at": "2026-12-02T06:00:00Z",
+  "cycle": "2026-12-02T06:00:00Z",
+  "stale": false,
+  "payload": {
+    "provider": "local-snapshot",
+    "position": {
+      "latitude": 14.6,
+      "longitude": -61.05
+    },
+    "wind": {
+      "speed_kn": 12,
+      "direction_deg": 40,
+      "gusts_kn": 16
+    },
+    "pressure_hpa": 1013,
+    "precipitation_mm": 0
+  }
+}

@@ -1,0 +1,97 @@
+# Berry-Mappemonde Voice AI blueprint.
+# Secrets are sync: false placeholders. Nothing in this file is a credential.
+# Create services only from branch dev/voice-ai, after Mission 1 is merged.
+# Service type and runtime cannot be changed after the first create.
+
+previews:
+  generation: "off"
+
+services:
+  - type: web
+    name: berry-mappemonde-voice
+    runtime: docker
+    plan: starter
+    region: oregon
+    branch: dev/voice-ai
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /healthz
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # dockerCommand is omitted on purpose. Render wraps the value in its own
+    # quotes, so a quoted sh -c '…' form is treated as one command name and
+    # the container exits 127. The image CMD (/app/start.sh) starts the
+    # snapshot worker and uvicorn.
+    disk:
+      name: voice-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: TWILIO_TWIML_APP_SID
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: WEBRTC_ENABLED
+        value: "false"
+      - key: WEBRTC_ALLOWED_ORIGINS
+        sync: false
+      - key: WEBRTC_TRUSTED_PROXY_CIDRS
+        sync: false
+      - key: TURNSTILE_SITE_KEY
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID_EN
+        sync: false
+      - key: ELEVENLABS_VOICE_ID_FR
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        value: JBFqnCBsd6RMkjVDRZzb
+      - key: TTS_PROVIDER
+        value: ElevenLabs
+      - key: STT_PROVIDER
+        value: Deepgram
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: LLM_CHAIN
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: LLM_FIRST_TOKEN_TIMEOUT_S
+        value: "3.0"
+      - key: PUBLIC_BASE_URL
+        value: https://berry-mappemonde-voice-9xwe.onrender.com
+      - key: VOICE_AI_CALLER_SALT
+        generateValue: true
+      - key: VOICE_AI_COST_CAP_USD
+        value: "20"
+      - key: VOICE_AI_ENABLE_DEMO_UI
+        value: "false"
+      - key: TWILIO_VALIDATE_SIGNATURES
+        value: "true"
+      - key: TWILIO_SMS_DAILY_CAP
+        value: "50"
+      - key: MAX_CALL_SECONDS
+        value: "900"
+      - key: SNAPSHOT_DIR
+        value: /var/data/snapshots
+      - key: VOICE_AI_COST_GUARD_STATE_PATH
+        value: /var/data/cost_guard_state.json
+      - key: VOICE_AI_MEMORY_DIR
+        value: /var/data/memory
+      - key: BOAT_LATITUDE
+        value: "43.5528"
+      - key: BOAT_LONGITUDE
+        value: "7.0174"
+      - key: KILL_SWITCH
+        value: "false"
