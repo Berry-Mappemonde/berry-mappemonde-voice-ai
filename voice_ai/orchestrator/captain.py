@@ -41,6 +41,7 @@ from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
 from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
@@ -49,8 +50,10 @@ from voice_ai.offline_pack import OfflineKnowledgeRetriever, RetrievalResult
 from voice_ai.orchestrator.films import open_narration_directory
 from voice_ai.orchestrator.health import health_report
 from voice_ai.orchestrator.routing import (
+    FULL_STORY_DURATION,
     select_tool,
     stop_id,
+    story_duration_preference,
     unavailable_topic,
     wants_handoff,
     wants_narration,
@@ -188,6 +191,7 @@ class CaptainTurn:
     detour: DetourTurn | None
     start_narration: bool = False
     grounding: RetrievalResult | None = None
+    story_duration: str | None = None
 
 
 @dataclass
@@ -204,6 +208,7 @@ class _Draft:
     filler: str | None = None
     start_narration: bool = False
     grounding: RetrievalResult | None = None
+    story_duration: str | None = None
 
 
 def _mark(
@@ -375,10 +380,25 @@ class CaptainOrchestrator:
             return MONEY_HISTORY_PLACEHOLDER
         return redact_stored_text(text)
 
-    def set_story_length(self, minutes: int) -> None:
-        """Load a condensed edition before the call begins narrating."""
+    def set_story_length(self, minutes: int | None) -> None:
+        """Load a condensed edition, or the full film for ``None``."""
         self._story_minutes = minutes
         self.narration = self._open_narration(self.language)
+
+    def select_story_duration(self, duration: str) -> None:
+        """Apply a call page ``duration`` value: minutes, or ``integral``.
+
+        The edition already loaded is kept, with its cursor, unless it has
+        finished. A different length starts that edition from the beginning.
+        """
+        minutes = None if duration == FULL_STORY_DURATION else int(duration)
+        if (
+            minutes == self._story_minutes
+            and self.narration is not None
+            and self.narration.state is not NarrationState.COMPLETED
+        ):
+            return
+        self.set_story_length(minutes)
 
     def switch_language(self, language: str) -> NarrationCursor | None:
         """Keep the narration cursor and speak the other local film."""
@@ -436,8 +456,15 @@ class CaptainOrchestrator:
             draft = self._blocked()
         elif _language_only(text):
             draft = self._language_ack(text)
-        elif wants_narration(text):
+        elif (
+            duration := story_duration_preference(
+                text, full_film_seconds=FULL_NARRATION_SECONDS
+            )
+        ) is not None or wants_narration(text):
+            if duration is not None:
+                self.select_story_duration(duration)
             draft = self._narration_ack()
+            draft.story_duration = duration
         elif (tool := select_tool(text)) is not None:
             draft = self._answer_with_tool(tool, text)
         elif wants_handoff(text):
@@ -1010,6 +1037,7 @@ class CaptainOrchestrator:
             detour=detour,
             start_narration=draft.start_narration,
             grounding=draft.grounding,
+            story_duration=draft.story_duration,
         )
 
     def _elapsed(self, started: float) -> float:
