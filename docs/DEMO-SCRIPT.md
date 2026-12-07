@@ -17,7 +17,7 @@ that is not on the snapshot shown on screen.
 | Item | Value |
 |---|---|
 | Length | 3:00, hard stop. Live audio in the first 15 seconds. |
-| Track | Track 2, Voice-First NPC. The tools are part of the Captain, which is the VA-7 recommendation. |
+| Track | Track 1, The Voice AI Agent. The tools are part of the Captain. |
 | Call | US or CA Twilio number, Conversation Relay, `en-US` then `fr-FR`. |
 | Screen | Phone or softphone on the left. Map on the right, subscribed to `voice_ai.narration` (`chapter_started`, `narration_interrupted`, `chapter_resumed`). Snapshot JSON visible for the weather beat, so a judge can see the figure the Captain speaks. |
 | Captain | ElevenLabs voice from `ELEVENLABS_VOICE_ID`. Deepgram transcription. No payment verb in the TwiML. |
@@ -135,7 +135,7 @@ be retried. Do not plan a transport change after the feature freeze on
 - [ ] Public GitHub repository `Berry-Mappemonde/berry-mappemonde-voice-ai`. Default branch judges can clone is the reviewed `dev/voice-ai` merge, not an unmerged stack branch.
 - [ ] License in the repo root: Apache-2.0. Vendored NAVIGUIDE MIT notice kept at `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`.
 - [ ] The voice plane is new work after 1 December 2026. The vendored helpers are the copied MIT modules listed in `README.md`, not the submission by themselves.
-- [ ] English Devpost text: short description, the "Captain speaking" story, Track 2, and a one-paragraph note that tools and the SMS link sit inside the character. Link this file, [ARCHITECTURE.md](ARCHITECTURE.md), and [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md).
+- [ ] English Devpost text: short description, the "Captain speaking" story, Track 1, and a one-paragraph note that tools and the SMS link sit inside the character. Link this file, [ARCHITECTURE.md](ARCHITECTURE.md), and [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md).
 - [ ] Video at or under 3:00. Live call inside the first 15 seconds. The five beats above are visible: film plus map, barge-in, English-to-French switch, payment refusal, allowlisted SMS.
 - [ ] Captions in English for the French half, so the refusal and the SMS are readable with the sound off.
 - [ ] Phone number on the Devpost page, able to receive judge calls through 16 February 2027. Trial-account limits are cleared before that number is published.
@@ -145,7 +145,7 @@ be retried. Do not plan a transport change after the feature freeze on
 - [ ] Runtime independence holds on the deployed host: film from the embedded chapters, weather from the Open-Meteo snapshot files, zero HTTP to `naviguide.fr`, `escales.naviguide.fr`, and `blueintelligence.online`. See C7 in the safety note.
 - [ ] The deployed call refuses payment, pledge, card, PayPal, donation, and DTMF before any model call, in English and in French, and the refusal is not interruptible.
 - [ ] SMS sends only `ALLOWLISTED_URLS` on `https://www.berrymappemonde.org`. The demo link is the expedition page in the call's language.
-- [ ] One track selected. VA-7 recommends Track 2. Do not also submit the same build as Track 1.
+- [ ] One track selected. The locked track is Track 1 (The Voice AI Agent). Do not also submit the same build on a second track.
 - [ ] One promo code per entrant, if a code is still required. The request form cited in VA-7 closes 22 January 2027, 12:00 PT. Codes are not fulfilled from 23 December 2026 through 4 January 2027.
 - [ ] Architecture write-up attached or linked: [ARCHITECTURE.md](ARCHITECTURE.md), including the diagram and the pointer to the TAC versus Conversation Relay spike.
 - [ ] Safety write-up linked: [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md), so a judge can match each on-camera refusal to a test.
