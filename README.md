@@ -36,14 +36,25 @@ flowchart LR
 
 | Path | Content |
 |---|---|
-| `voice_ai/` | Installable package (`app`, `worker`, `harness`, `persona`, `naviguide_ext`) |
-| `vendor/naviguide/` | NAVIGUIDE modules copied read-only, plus a new package `__init__.py` (see Provenance) |
-| `tests/` | Pytest suite (vendored tests + guard and film-contract tests) |
+| `docs/` | Runbook, Devpost draft, and the other notes in this tree |
+| `scripts/` | `start.sh`, the image command |
+| `.github/` | GitHub Actions. The only subdirectory is `workflows/` |
+| `.github/workflows/` | gitleaks secret scanning, pytest, and ruff |
+| `vendor/` | Third-party tree. The only subdirectory is `naviguide/` |
+| `vendor/naviguide/` | NAVIGUIDE modules copied read-only, plus a new package `__init__.py` (see Provenance). Installed as the `voice_ai.naviguide` package |
+| `voice_ai/` | Installable packages from `pyproject.toml`. `voice_ai.naviguide` is mapped to `vendor/naviguide/` and has no directory under `voice_ai/`. Package directories: `voice_ai/actions/`, `voice_ai/app/`, `voice_ai/audio_sim/`, `voice_ai/chaos/`, `voice_ai/compliance/`, `voice_ai/cost_guard/`, `voice_ai/demo_ui/`, `voice_ai/dtmf_menu/`, `voice_ai/eval/`, `voice_ai/harness/`, `voice_ai/integrator/`, `voice_ai/llm/`, `voice_ai/load/`, `voice_ai/narration/`, `voice_ai/narrative/`, `voice_ai/naviguide_ext/`, `voice_ai/observability/`, `voice_ai/offline_pack/`, `voice_ai/orchestrator/`, `voice_ai/outreach/`, `voice_ai/persona/`, `voice_ai/release_check/`, `voice_ai/resilience/`, `voice_ai/security/`, `voice_ai/speech_qa/`, `voice_ai/submission/`, `voice_ai/tools/`, `voice_ai/twilio_config/`, `voice_ai/upstream/`, `voice_ai/voice/`, `voice_ai/webrtc/`, `voice_ai/worker/`. Directories that are not separate packages: `voice_ai/demo_ui/packaged/`, `voice_ai/harness/fixtures/`, `voice_ai/submission/pack/`, `voice_ai/tools/data/` |
+| `tests/` | Pytest suite. Directories: `tests/actions/`, `tests/app/`, `tests/audio_sim/`, `tests/chaos/`, `tests/compliance/`, `tests/cost_guard/`, `tests/demo_ui/`, `tests/dtmf_menu/`, `tests/e2e/`, `tests/eval/`, `tests/fixtures/`, `tests/harness/`, `tests/integrator/`, `tests/llm/`, `tests/narration/`, `tests/narrative/`, `tests/naviguide/`, `tests/naviguide_ext/`, `tests/observability/`, `tests/offline_pack/`, `tests/orchestrator/`, `tests/outreach/`, `tests/persona/`, `tests/release_check/`, `tests/resilience/`, `tests/security/`, `tests/speech_qa/`, `tests/submission/`, `tests/tools/`, `tests/twilio_config/`, `tests/upstream/`, `tests/voice/`, `tests/worker/` |
+| `tests/fixtures/` | The only subdirectory is `naviguide/` |
 | `tests/fixtures/naviguide/` | Frozen film payloads used as the snapshot contract |
+| `tests/narration/fixtures/` | Film-chapter fixtures for narration tests |
+| `tests/narrative/fixtures/` | Stock film fixtures for narrative tests |
+| `tests/persona/fixtures/` | Film-chapter fixture for persona tests |
+| `tests/tools/fixtures/` | Subdirectories `tests/tools/fixtures/broken/`, `tests/tools/fixtures/fresh/`, and `tests/tools/fixtures/stale/` |
+| `tests/upstream/fixtures/` | Recorded Open-Meteo responses |
+| `tests/worker/fixtures/` | Recorded forecast and marine responses |
 | `pyproject.toml` | Package metadata, pytest, and ruff configuration |
 | `Makefile` | `make test` and `make lint` |
 | `.env.example` | Names of the environment variables (no values) |
-| `.github/workflows/` | gitleaks secret scanning, pytest, and ruff |
 
 ## Provenance of copied code
 
