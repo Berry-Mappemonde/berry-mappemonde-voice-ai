@@ -4,6 +4,7 @@
 > **Decision Date:** December 2, 2026 (archived December 5, 2026)
 > **Outcome:** Raw Twilio `<ConversationRelay>` retained and implemented on `dev/voice-ai`.
 > **Verification Note:** Live PSTN/WebRTC hypotheses below (time-to-first-audio, FR/EN `utteranceUntilInterrupt` barge-in precision, and WebSocket reconnection behavior) remain marked as unverified pending live Twilio credit activation.
+> **Submission track:** The locked track for this repository is **Track 1 (The Voice AI Agent)**.
 
 Spike notes for Clément's **8 December 2026** decision (Q2): which voice stack Berry-Mappemonde's Captain should build on for the Twilio Voice AI Hackathon.
 
@@ -233,7 +234,7 @@ Judging criteria that this choice is aimed at:
 
 - **Technological implementation** — Conversation Relay, real barge-in, a measured time-to-first-safe-sentence, a non-trivial state machine. Agent Connect is listed as recommended. Ask on 8 Dec whether a raw Conversation Relay project is scored below an SDK project when both are legal entries. See the fallback.
 - **Design** — turn-taking, a stable voice per language, a no-money line that is not cut off, errors that do not drop the call (`64107` does not end the session; ten consecutive bad frames do).
-- **Potential impact / innovation** — a sailing-film narrator with live sea-state answers is the Track 2 Voice-First NPC ("a persona that reacts to the caller"). The snapshot tools and the SMS link are Track 1 behaviors inside that character. The rules say pick one track. **Recommendation:** submit as **Track 2**, and describe the tools as part of the character. Revisit only if office hours say the tools would score higher in Track 1.
+- **Potential impact / innovation** — a sailing-film narrator with live sea-state answers is a persona that reacts to the caller. The snapshot tools and the SMS link are Track 1 behaviors inside that character. The rules say pick one track. **Recommendation:** submit as **Track 1 (The Voice AI Agent)**, and describe the tools as part of the character.
 - **Presentation** — the demo is the interrupt-and-resume, not the architecture diagram. The diagram is the optional architecture write-up.
 
 Captain constraints, and which stack they bind to:
@@ -273,7 +274,7 @@ Submission constraints that are easy to miss: the project must be new or signifi
 Tuesday 8 December 2026, 15:00–16:00 ET. Ask these. Do not guess them in code before the answers.
 
 1. **Scoring.** Does "Agent Connect (recommended)" lower the technological-implementation score of a raw Conversation Relay project that still uses `<ConversationRelay>`, handles interrupts, and measures time-to-first-token? If yes, take the fallback the same week, not in W7.
-2. **Track.** Confirm Track 2 (Voice-First NPC) is the right single track when the character also sends an SMS and reads sea-state snapshots.
+2. **Track.** Confirm Track 1 (The Voice AI Agent) is the right single track when the character also sends an SMS and reads sea-state snapshots.
 3. **Account.** Is the Berry Twilio account already off trial, with the Conversation Relay AI/ML addendum accepted, and ElevenLabs enabled? Rules: Conversation Relay is absent on trial; promo requests close 22 January 2027 12:00 PT; no fulfillment 23 December–4 January.
 4. **`utteranceUntilInterrupt` fidelity** on ElevenLabs `en-US` and `fr-FR` for a sentence that contains an expanded number ("12 nautical miles"). Is it a prefix of what we sent? What arrives if the caller interrupts during the first word?
 5. **Playback vs `last`.** On ElevenLabs, does the caller hear audio before the `last: true` frame? Voice Insights "First Token Received" is the measurement to record on that call.
