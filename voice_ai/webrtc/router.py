@@ -29,6 +29,8 @@ _WINDOW_SECONDS = 60
 _MAX_ACTIVE_IPS = 4096
 _SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 _TURNSTILE_ACTION = "webrtc-call"
+# Distinct untrusted peers that sent X-Forwarded-For and were logged, so the log stays short.
+_MAX_LOGGED_PEERS = 8
 
 
 def create_webrtc_router(
@@ -49,6 +51,14 @@ def create_webrtc_router(
     deployed = _setting("RENDER") == "true" or _setting("APP_ENV").casefold() == "production"
     allow_unverified = not deployed and _setting("WEBRTC_ALLOW_UNVERIFIED_TURNSTILE") == "1"
     trusted_proxies = _trusted_proxies()
+    if deployed and not trusted_proxies:
+        logger.warning(
+            "WEBRTC_TRUSTED_PROXY_CIDRS is empty: browser callers behind the platform ingress "
+            "share one limit of %s token requests a minute",
+            _REQUEST_LIMIT,
+        )
+    # Only behind the platform ingress is the socket peer a proxy, not a caller.
+    logged_peers: set[str] | None = set() if deployed and not trusted_proxies else None
     ttl = voice_token_ttl(max_call_seconds)
     attempts: dict[str, deque[float]] = {}
     next_cleanup = 0.0
@@ -78,7 +88,7 @@ def create_webrtc_router(
         if origin is None or origin not in allowed_origins:
             raise HTTPException(403, "Origin is not allowed", headers=_NO_STORE)
 
-        client_ip = _client_ip(request, trusted_proxies)
+        client_ip = _client_ip(request, trusted_proxies, logged_peers)
         now = monotonic()
         cutoff = now - _WINDOW_SECONDS
         if now >= next_cleanup:
@@ -149,19 +159,53 @@ def _trusted_proxies() -> tuple[IPv4Network | IPv6Network, ...]:
         return ()
 
 
-def _client_ip(request: Request, trusted_proxies: tuple[IPv4Network | IPv6Network, ...]) -> str:
+def _client_ip(
+    request: Request,
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...],
+    logged_peers: set[str] | None = None,
+) -> str:
     try:
         peer = _normalized_ip(request.client.host if request.client else "")
     except ValueError:
         raise HTTPException(400, "Client address is unavailable", headers=_NO_STORE) from None
-    # The configured ingress must append the socket client as the final entry.
-    forwarded = request.headers.getlist("x-forwarded-for")
-    if forwarded and any(peer in network for network in trusted_proxies):
+    forwarded = [
+        entry.strip()
+        for header in request.headers.getlist("x-forwarded-for")
+        for entry in header.split(",")
+    ]
+    if not forwarded:
+        return str(peer)
+    if not _is_trusted(peer, trusted_proxies):
+        if (
+            logged_peers is not None
+            and len(logged_peers) < _MAX_LOGGED_PEERS
+            and str(peer) not in logged_peers
+        ):
+            logged_peers.add(str(peer))
+            # The peer is the proxy in front of the app, not the caller.
+            logger.warning(
+                "browser token request with X-Forwarded-For from untrusted peer %s; "
+                "if this is the platform ingress, add it to WEBRTC_TRUSTED_PROXY_CIDRS",
+                peer,
+            )
+        return str(peer)
+    # Each trusted hop appends the address it received from. Walk back from the
+    # right past trusted hops; the first other address is the caller.
+    for entry in reversed(forwarded):
         try:
-            return str(_normalized_ip(forwarded[-1].rsplit(",", 1)[-1].strip()))
+            address = _normalized_ip(entry)
         except ValueError:
-            pass
+            return str(peer)
+        if not _is_trusted(address, trusted_proxies):
+            return str(address)
     return str(peer)
+
+
+def _is_trusted(
+    address: IPv4Address | IPv6Address,
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...],
+) -> bool:
+    return any(address in network for network in trusted_proxies)
 
 
 def _normalized_ip(value: str) -> IPv4Address | IPv6Address:
