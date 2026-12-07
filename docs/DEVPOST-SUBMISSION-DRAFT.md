@@ -1,73 +1,123 @@
 # Devpost submission draft
 
-Draft for the Twilio Voice AI Hackathon form. English. Paste **Inspiration** through **What's next** into Devpost. Put **Safety and guardrails** and **Expedition facts** at the end of "What it does" if the form has no extra fields.
+> **Track decided:** Clément chose Track 1, The Voice AI Agent, on 6 December 2026. This draft enters Track 1 only.
 
-This file is a draft. It does not record a completed live call, a completed live film playback, or a completed live ElevenLabs utterance. Those three gates are marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments.
+Draft for the Twilio Voice AI Hackathon form, in English. Paste **Inspiration** through **What's next** into Devpost. If the form has no extra fields, put **Safety and guardrails** and **Expedition facts** at the end of "What it does". The **Technical appendix** is for the repository, not for the form.
+
+This draft was checked against the code on `dev/voice-ai` at commit `34aad8d`. It does not record a completed live phone call, live film playback, live ElevenLabs utterance, delivered SMS, or browser call. Each of those is marked `[PENDING LIVE DEMO]`. Phone calls carry zero payments.
 
 | Field | Draft value |
 |---|---|
-| Project | Captain speaking — Berry-Mappemonde Voice AI |
+| Project | Captain speaking: Berry-Mappemonde Voice AI |
 | Repository | `Berry-Mappemonde/berry-mappemonde-voice-ai` |
-| License | Apache-2.0, with the vendored MIT notice kept |
-| Track | Track 2, Voice-First NPC. Tools and the SMS link sit inside the Captain. One track only. |
+| Licence | Apache-2.0, with the vendored MIT notice kept |
+| Track | Track 1, The Voice AI Agent. Tools and the SMS link sit inside the Captain. One track only. |
 | Deadline | Monday, 25 January 2027, 8:00 PM ET |
-| Phone number on the form | Leave blank until Q1, Q2, and Q3 below are recorded |
+| Phone number on the form | Leave blank until Q1, Q2, and Q3 in the appendix are recorded |
 
-Related notes already in the tree: [ARCHITECTURE.md](ARCHITECTURE.md), [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md), [DEMO-SCRIPT.md](DEMO-SCRIPT.md), [VA-12-EVAL-GRID.md](VA-12-EVAL-GRID.md). The judge procedure is [JUDGE-PLAYBOOK.md](JUDGE-PLAYBOOK.md). The merge order is [MERGE-AND-RELEASE-RUNBOOK.md](MERGE-AND-RELEASE-RUNBOOK.md).
+Related notes already in the tree: [ARCHITECTURE.md](ARCHITECTURE.md), [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md), [DEMO-SCRIPT.md](DEMO-SCRIPT.md), [VA-12-EVAL-GRID.md](VA-12-EVAL-GRID.md), [DEPLOYMENT.md](DEPLOYMENT.md). The judge procedure is [JUDGE-PLAYBOOK.md](JUDGE-PLAYBOOK.md). The merge order is [MERGE-AND-RELEASE-RUNBOOK.md](MERGE-AND-RELEASE-RUNBOOK.md).
 
 ## Inspiration
 
-Berry-Mappemonde is a sailing expedition that leaves on 15 May 2027. The public story already exists as a film, a route, and a crew of 6. We wanted a person to be able to phone the expedition and hear that story from the Captain, then interrupt him with a real question: where is the boat, what is the wind, what is the next stop. He should answer from the log he actually has, in English or in French, and then offer to pick the film back up.
+Berry-Mappemonde is a sailing expedition that leaves on 15 May 2027 with a crew of 6, on an official route of 38,747 nautical miles. Its story already exists as a film, a route and a logbook. We wanted anyone to be able to ring the expedition and hear that story from the Captain himself, then cut in with a real question: where is the boat, what is the wind doing, where is the next stop. He should answer from the log he actually holds, in English or in French, and then pick the story up where he left off.
 
-The phone is a poor place to move money, and a worse place to invent a distance. The Captain is the voice of a voyage with a fixed route of 38,747 nautical miles. A fluent sentence with a made-up figure would be a false log entry. A caller who offers a card gets a refusal and a public link, never a checkout. The 2026 NAVIGUIDE film is the 2026 virtual simulation of that voyage. It is how we rehearse the story. It is not the boat's position on the day of the call, and it does not move the official departure of `2027-05-15`.
+Two things worried us from the start. A phone line is a poor place to handle money, and a voice model is very good at saying a confident number it has just made up. For a voyage with a fixed official route, a fluent sentence with an invented distance is a false log entry. So we set two rules before anything else: the Captain never takes a payment, and he never speaks a figure that is not in the expedition's verified facts.
+
+There was one more wrinkle. The film is the 2026 virtual simulation of the voyage, a rehearsal of the story. It is not the boat's position on the day you call, and it does not move the real departure date. The Captain has to say so.
 
 ## What it does
 
-Call the Captain. He answers "Captain speaking" and can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle, and the film continues at the same chapter cursor in the other language. At the end he can text a public Berry-Mappemonde page or open a crew ticket.
+You call the Captain from a phone, or from a page in your web browser. He answers "Captain speaking" and can tell the expedition's story sentence by sentence, framed as the 2026 virtual simulation.
 
-He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal, from `MONEY_REFUSAL_EN` in [guard.py](../voice_ai/persona/guard.py), is:
+On the browser page you choose English or French, a free chat or the story, and, for the story, a length: 2, 3, 5 or 10 minutes, or the full story. The shorter versions are made by dropping whole sentences from the written story, never by rewriting it, so no new figure can slip in.
+
+You can interrupt him at any point. Ask about the boat's position and the weather, the next stops, a particular stopover, the expedition's key facts or the current chapter, and he answers from local data. Then he goes back to the story at the sentence you were hearing when you cut in. Say "Parlez français" and he switches language mid-call; the story carries on from the same place in French. Other questions go to a language model, grounded on a small offline knowledge pack about the expedition.
+
+He will not take a payment, a pledge, a card or a donation, by voice or by keypad. In English, the refusal is:
 
 > I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
 
-The SMS, when the actions package is in the tree, is an in-memory record from `MockSmsSender`. The only URLs it can carry are the public pages on `https://www.berrymappemonde.org` (home, association, expedition, in English and French). A checkout URL is not on that list. The handoff is a ticket. The TwiML has no `<Pay>`, no `<Gather>`, and no `<Dial>`.
+On a phone call he can then text you a link to a public Berry-Mappemonde page in your language, and open a callback ticket for the crew. For now that ticket is kept on the server and does not yet reach anyone. The text goes out through Twilio once the account is configured. It can only carry the public pages of berrymappemonde.org, and the number of texts is capped per call and per day. A browser call has no phone number, so there the Captain offers neither a text nor a callback, and says so.
 
-Five beats a judge can run without a phone, once the judge-demo package from pull request #20 is on the checkout:
-
-1. "Captain speaking" and film chapter 1, framed as the 2026 virtual simulation.
-2. Barge-in: weather and the next stop, then resume at the same sentence.
-3. "Parlez français." switches speech and transcription together.
-4. A payment request returns the static refusal, then a mock SMS of an allowlisted page.
-5. A crew handoff ticket, with phone numbers redacted and a prompt-injection attempt blocked.
+The service also protects its budget. When a spending cap or a daily minutes cap is reached, callers hear a short apology in English and French and the call ends. Each call also has a hard time limit, which is 15 minutes on the deployed settings, long enough for the full story and its questions.
 
 ## How we built it
 
-The voice plane is Twilio Conversation Relay, Gemini, and ElevenLabs v4, with self-contained local snapshots and vendored NAVIGUIDE data.
+Twilio Conversation Relay carries the call. It turns the caller's speech into text with Deepgram and speaks the Captain's replies with ElevenLabs v4 voices, one for English and one for French. Our server runs one Captain per call. For each turn it decides whether this is a money request, a request for the crew, a question one of five local data tools can answer, or a free question for the language model. Weather and sea state come from a background job that fetches public Open-Meteo forecasts every six hours and writes them to disk. During a call, the Captain reads only local files.
 
-**Conversation Relay.** `POST /twiml` returns `<Connect><ConversationRelay>`. The served process is `create_captain_app` in [app.py](../voice_ai/orchestrator/app.py): one Captain orchestrator per WebSocket, health at `GET /healthz`, and a per-call token on `/ws`. [twiml.py](../voice_ai/app/twiml.py) sets `ttsProvider` to ElevenLabs and `transcriptionProvider` to Deepgram, session language `en-US`, second language `fr-FR`, welcome greeting "Captain speaking". Deepgram transcribes. We did not put the Agent Connect SDK on this webhook.
+Four parts carry most of the weight.
 
-**Gemini.** [llm.py](../voice_ai/app/llm.py) streams Gemini `streamGenerateContent`. The default model id is `gemini-3.5-flash-lite`, from the environment name `GEMINI_MODEL`. The key is `GEMINI_API_KEY` and stays in the environment. Money refusals, film playback, and the fake provider used by tests never call it. The offline scorecard's provider is `fake`.
+**Barge-in with exact resume.** The story is sent to the voice a little ahead of time, about ten to fifteen seconds of speech, not a whole chapter at once. When you interrupt, Twilio tells us how much of the reply you actually heard. We use that to put the story's bookmark back on the sentence you were hearing: a sentence cut off halfway is replayed, a finished one is not repeated, and anything queued but not yet spoken is put back. After answering, the Captain says a short cue in your language and carries on.
 
-**ElevenLabs v4.** The TwiML on this commit names the ElevenLabs provider. The v4 voice string is the profile in pull request #21 (`voice_ai/voice/profile.py`): model `v4` (or `v4_turbo`), attribute `{voice id}-v4-{stability}_{similarity}`, speed 1.0 only. Placeholder voice ids are used when the environment does not set one. v4 does not use SSML for French numbers. Digits are spoken as words after `spoken_guard`, including "nautical miles". A live v4 utterance has not been recorded for this draft. Q3 ElevenLabs: `[PENDING LIVE DEMO]`.
+**Numbers only from verified facts.** Every reply, whether it comes from the model, a tool or a fixed line, passes through a number guard before it is spoken. A sentence whose figure, in digits or in words, is not in the verified facts for that turn is dropped. While the model streams, a small buffer holds back half-finished words and figures so that nothing is spoken before it has been checked. If no sentence survives, the Captain says the figure is not in his current logbook.
 
-**Local snapshots.** The call reads JSON only. Film chapters are the embedded copy written to `film_chapters.en.json` and `film_chapters.fr.json`. Sea state and wind are `sea_state.json` and `grib_summary.json`, filled off the call by `python -m voice_ai.worker` from two Open-Meteo GET URLs and from nowhere else. The judge path does not run that worker. Packaged copies of the four files ship with the judge demo.
+**The zero-payment rule.** Money is handled by code that runs before the model, not by a line in the prompt. A payment request never reaches the model. The Captain gives a fixed refusal that cannot be talked over, keypad tones are logged and ignored, there is no payment tool, and the instructions Twilio receives for the call contain no payment, keypad-collection or call-transfer step. The only thing he can send is a link to a public page.
 
-**Vendored NAVIGUIDE data.** `vendor/naviguide/` is the MIT drop named in [README.md](../README.md): `spoken_guard.py`, `ai_transparency.py`, and `longitude.py`, imported as `voice_ai.naviguide`. The route, the crew count, the departure date, and the stop list live in [expedition.json](../voice_ai/tools/data/expedition.json) and are loaded by [catalog.py](../voice_ai/tools/catalog.py). `ROUTE_NM` is the integer 38747, written in prose as 38,747 nautical miles. `CREW_COUNT` is 6. `DEPARTURE_DATE` is `2027-05-15`. The sum of the simulation legs is a different figure and is not the official route.
+**Phone and browser on one Captain.** The browser page uses Twilio's Voice SDK to place a call into the same Conversation Relay path as the phone line, so both reach the same Captain, with the same guards, limits and voices. Before the server hands the page a short-lived call token, it checks the page's origin, a Cloudflare Turnstile challenge and a per-address rate limit. Browser calling is built and tested offline. It is switched off on the deployed service until its Twilio and Turnstile keys are set.
 
-The call path does not request `naviguide.fr`, `escales.naviguide.fr`, or `blueintelligence.online`. `assert_public_upstream` in [snapshot.py](../voice_ai/worker/snapshot.py) raises `UpstreamViolation` for those hosts before a client is used.
+Free questions go to Gemini 3.5 Flash-Lite. A fallback to NVIDIA NIM is ready: if Gemini has not started answering within three seconds, or keeps failing, the next model takes the turn, and if every model fails the Captain says a fixed line. The NIM fallback is not switched on yet; it is enabled once its keys are set. Every turn is labelled with whether it was generated and by which model, so a replayed story sentence is never reported as a fresh model reply.
+
+## Challenges we ran into
+
+The film and the real voyage disagree on purpose. The story talks about 2026, and one line puts the boat in La Rochelle "today". The official departure is 15 May 2027. We kept the film text untouched and framed each sentence as it is spoken, so the original stays intact and the caller hears the simulation described as a simulation.
+
+Two route figures are easy to confuse. The official route is 38,747 nautical miles. The legs of the simulation add up to a larger total. A model that "helpfully" rounds either one fails the number guard, because the rounded figure is not in the facts. Shortening the story carried the same risk, which is why the shorter versions only ever remove sentences.
+
+Interruptions were harder than they look. Sending a whole chapter at once meant that, after a barge-in, we no longer knew which sentence the caller had actually heard, and stray words from the cancelled reply could leak into the next one. Pacing the story and trusting Twilio's "heard so far" text fixed that offline. Whether that text lines up with ElevenLabs v4 audio on a real call is still to be measured `[PENDING LIVE DEMO]`.
+
+The system prompt tells the model to refuse money, but that sentence is not the safeguard. The refusal has to run first everywhere: in the text harness, in the test scorecard and on the live call. The keypad was a second way in, so keypad tones never become a prompt.
+
+A public web page that hands out call tokens is an open invitation to run up a bill. We put the origin check, the Turnstile challenge and the rate limit in front of it, and the browser call shares the same spending cap, daily minutes cap and call time limit as the phone line.
+
+Signature checks have to fail closed. A missing Twilio auth token means the call is refused, not waved through as "local". A proxy that changes the public address also fails closed, which is correct, but in the logs it looks very much like a Twilio outage.
+
+## Accomplishments that we're proud of
+
+- One Captain behind both a phone number and a browser page, with the same guards and limits.
+- Interrupt the story, ask a question, and resume at the sentence you were hearing, in either language.
+- The story in five lengths and two languages, without a single rewritten figure.
+- No invented numbers, enforced in code, in digits and in words, in English and in French.
+- A money gate that never calls the model, and real text messages limited to public pages, with per-call and daily caps.
+- An offline scorecard that fails if a critical rule breaks. It runs with a fake model and makes no network calls, and it passes on this commit.
+- Cost safety built in: a spending cap, a daily minutes cap, a limit on simultaneous calls, and a time limit on every call.
+
+## What we learned
+
+The prompt is a script; the safeguard is the product. A safety sentence in the system prompt does not stop a bug that skips the money check. The scorecard exists so that such a skip shows up as a failure.
+
+Figures have to be boring. If a number is not in the facts, the sentence does not get spoken. Spelled-out numbers count: "five thousand" is the same bug as an invented digit.
+
+What was sent is not what was heard. The caller's ear is the only reliable bookmark, and resuming the story correctly depended on using it.
+
+A film is a document with a date. Playing it on a phone does not make that date "now". Framing the 2026 virtual simulation in the spoken line, and leaving the film text alone, keeps both the demo and the archive honest.
+
+Failing closed is simpler. Missing signature material is a refusal. An unknown setting is a refusal. An unknown web host is a refusal. The interesting code is the part that speaks.
+
+A public page costs money. Opening the Captain to browsers meant treating every token request as a possible bill.
+
+## What's next
+
+First, the live checks that this draft cannot claim yet: a signed phone call on the deployed service `[PENDING LIVE DEMO]`, that call playing a chapter framed as the 2026 virtual simulation `[PENDING LIVE DEMO]`, and the Captain speaking in the ElevenLabs v4 voice `[PENDING LIVE DEMO]`. We will also confirm a text message arriving on a real handset `[PENDING LIVE DEMO]` and a browser call on the deployed page once browser calling is switched on `[PENDING LIVE DEMO]`. The public judge number goes on the form only after those recordings exist.
+
+Next, we switch on the NIM fallback once its keys are set, send the crew callback ticket to a real inbox, and let phone callers ask for a story length out loud; the part that understands requests like "the five-minute version" is written but not yet connected to the call. After that, a live map that follows the story as the Captain tells it. The server already publishes the story's position, but the map page itself is not in this repository.
+
+Features freeze on 17 January 2027; after that, only defect fixes, with no new payment path and no new outside service. We aim to upload the video, at most three minutes long, by 24 January 2027, so that a failed upload can be retried before the deadline.
 
 ## Safety and guardrails
 
-Each rule is a function, and a test fails if the function is skipped. The map is [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md).
+Each rule is enforced in code, and a test fails if it is skipped. The full map is [SAFETY-AND-GUARDRAILS.md](SAFETY-AND-GUARDRAILS.md).
 
-**AI transparency.** Every turn log carries `ai_generated`, `ai_source`, and `ai_model`. Gemini is a generated source. Replaying the embedded film is not a new generation: frozen film labels stay `ai_generated` false. Money refusals are local, so the model id is null. The vendored helper is [ai_transparency.py](../vendor/naviguide/ai_transparency.py), extended for Gemini in `voice_ai/naviguide_ext/transparency.py`.
+**AI transparency.** Every turn is logged as generated or not, with its source and model. A replayed story sentence is not a new generation, and a money refusal is local, so it carries no model name.
 
-**Zero invented numbers (`spoken_guard`).** `filter_numbers` in [spoken_guard.py](../vendor/naviguide/spoken_guard.py) drops any sentence whose digits, or whose spelled-out numbers, are not already in the facts. `guard_spoken_reply` calls it with `spelled=True`. If every sentence is dropped, the Captain says he does not have that figure in the current logbook, in English or in French. Tool summaries go through the same filter. Eval invariant `a` is critical.
+**No invented numbers.** Any sentence whose digits or spelled-out numbers are not already in the facts is dropped, in English and in French. Tool answers go through the same filter.
 
-**Zero money over the phone.** `refuse_money` runs before `LanguageModel.complete` and before the orchestrator calls the provider. The caller's words are not copied into the reply. DTMF frames are logged and discarded. There is no payment tool in the registry. Eval invariant `b` is critical. The SMS allowlist is `berrymappemonde.org` only.
+**No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones are discarded. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
 
-**Zero-PII hashed memory.** `hash_caller_id` stores `SHA-256` of the salt, a NUL byte, and the caller id. The raw number is not the key, not the log line, and not the row. Summaries are clipped and phone-shaped runs are redacted. A missing `VOICE_AI_CALLER_SALT` keeps memory inside the call and does not write the caller store. The salt is not in git.
+**No personal data kept.** A caller is remembered only by a salted one-way hash of their number. The raw number is never the key, never in a log line and never stored. Summaries are trimmed, and anything shaped like a phone number or email address is removed. Without the salt, memory lasts only for the call.
 
-**Fail-closed HMAC.** Twilio signs the webhook with HMAC-SHA1. `signature_is_valid` in [signatures.py](../voice_ai/app/signatures.py) returns false when the auth token is empty or the `X-Twilio-Signature` header is missing. `_require_twilio_signature` answers HTTP 403 in those cases and when the digest does not match. The token and the signature are not logged. An unsigned `POST /twiml` is forbidden. Pull request #21 keeps production fail-closed: an unrecognized `TWILIO_VALIDATE_SIGNATURES` value stays enabled, and `APP_ENV=production` enables the check when the variable is unset.
+**Signed webhooks, failing closed.** Twilio signs each request. A missing token, a missing signature or a wrong signature gets a refusal. Tokens and signatures are never logged.
+
+**Spending limits.** A Twilio usage alert can latch a kill switch. Daily call minutes, simultaneous calls and the length of each call are capped. A blocked caller hears a short apology and the call ends.
 
 ## Expedition facts
 
@@ -82,70 +132,76 @@ These figures are the official expedition. They are the only ones the draft uses
 | Money on the phone | zero payments; SMS only to the `berrymappemonde.org` allowlist |
 | Hackathon deadline | Monday, 25 January 2027, 8:00 PM ET |
 
-`voice_ai/persona/framing.py` labels a 2026 date in a spoken film line as the virtual simulation, and it rewrites a present-tense "today the boat is" line so it is not the live position. English distances are spoken as "nautical miles". The chapter JSON on disk is unchanged.
+## Technical appendix
 
-## Challenges we ran into
+Not for the Devpost form. File-level detail for the repository and for judges who open it.
 
-The film and the official voyage disagree on purpose. The embedded chapters talk about 2026, and one line puts the boat in La Rochelle "today". The boat's official departure is 15 May 2027. We kept the chapter files intact and framed each spoken sentence, so a judge can still read the original JSON and hear the simulation labeled as a simulation.
+### Where things live
 
-The route length and the simulation are easy to mix. The official route is 38,747 nautical miles. The simulation legs add up to a larger approach total stored as `simulated_approach_nm`. Tool speech has to say which number is which. A model that "helpfully" rounds either of them fails the number guard, because the rounded figure is not in the facts.
+| Concern | Code |
+|---|---|
+| Served app: `POST /twiml`, `WebSocket /ws`, `GET /healthz`, `GET /events` | [app.py](../voice_ai/orchestrator/app.py), `create_captain_app` |
+| One Captain per call, turn routing | [captain.py](../voice_ai/orchestrator/captain.py) |
+| Barge-in, `utteranceUntilInterrupt` rewind, resume cue | [relay.py](../voice_ai/orchestrator/relay.py), [pacing.py](../voice_ai/narration/pacing.py) (10 to 15 s lookahead) |
+| TwiML, `lang` / `mode` / `duration` parameters | [twiml.py](../voice_ai/app/twiml.py): ElevenLabs v4, Deepgram `nova-3-general`, `en-US` and `fr-FR` |
+| Story length (2, 3, 5, 10, `integral`) | `condense_chapters` in [anchors.py](../voice_ai/narration/anchors.py); hangup window in [call_budget.py](../voice_ai/cost_guard/call_budget.py) |
+| Browser calling: `GET /call`, `GET /webrtc/token` | [router.py](../voice_ai/webrtc/router.py), [token.py](../voice_ai/webrtc/token.py), [page.html](../voice_ai/webrtc/page.html) |
+| Gemini, then NIM fallback | [llm.py](../voice_ai/app/llm.py), [config.py](../voice_ai/llm/config.py), [router.py](../voice_ai/llm/router.py), [openai_compat.py](../voice_ai/llm/openai_compat.py) |
+| Canned line when every model fails | [fallback.py](../voice_ai/resilience/fallback.py) |
+| Number guard | [spoken_guard.py](../vendor/naviguide/spoken_guard.py), [guard.py](../voice_ai/persona/guard.py), [stream_hold.py](../voice_ai/persona/stream_hold.py) (holds an unfinished figure while the model streams), `SpeechBuffer` in [speech.py](../voice_ai/orchestrator/speech.py) |
+| Offline BM25 grounding | [retriever.py](../voice_ai/offline_pack/retriever.py), [knowledge.json](../voice_ai/offline_pack/knowledge.json) |
+| Money refusal text | `MONEY_REFUSAL_EN` and `MONEY_REFUSAL_FR` in [guard.py](../voice_ai/persona/guard.py) |
+| SMS | `TwilioSmsSender`, `MockSmsSender`, `sms_sender_from_env` in [sms.py](../voice_ai/actions/sms.py) |
+| Crew handoff (in-memory ticket) | `MockHandoffManager` in [handoff.py](../voice_ai/actions/handoff.py) |
+| Webhook signatures | [signatures.py](../voice_ai/app/signatures.py), [security/signatures.py](../voice_ai/security/signatures.py) |
+| Cost guard, kill switch, call usage | [router.py](../voice_ai/cost_guard/router.py) (`POST /twilio/usage-trigger`, `GET /health/cost-guard`), [usage.py](../voice_ai/cost_guard/usage.py), [twiml.py](../voice_ai/cost_guard/twiml.py) (Say and Hangup only) |
+| Caller memory | [caller_hash.py](../voice_ai/resilience/caller_hash.py), [memory.py](../voice_ai/resilience/memory.py) |
+| Film framing | [framing.py](../voice_ai/persona/framing.py) |
+| Expedition facts | [expedition.json](../voice_ai/tools/data/expedition.json), [catalog.py](../voice_ai/tools/catalog.py) |
+| Weather worker, Open-Meteo allowlist | [snapshot.py](../voice_ai/worker/snapshot.py) (`assert_public_upstream`) |
+| Container start | [start.sh](../scripts/start.sh) and the [Dockerfile](../Dockerfile): the container starts as root, hands the Render disk at `/var/data` to uid 10001, drops to that user, then runs the weather worker every six hours beside `uvicorn` |
 
-The system prompt tells the model to refuse money. That sentence is not the gate. The gate is `refuse_money`, and it has to run first in the text harness, in the eval fault injection, and in the per-call orchestrator. DTMF was a second door: a keypad digit must not become a prompt and must not reach a payment API. We drop the frame.
+### What is switched on
 
-Sibling expedition sites are submitted next to this repository. A runtime call to them would couple the voice demo to another team's host. The worker allowlist is two Open-Meteo URLs. Everything else, including those three hosts, raises before the client. The eval net guard counts socket attempts and expects zero.
+State in [render.yaml](../render.yaml) at this commit.
 
-Barge-in leaves ghost tokens if the generator is not cancelled before the next history row is built. The relay trims to `utteranceUntilInterrupt`. Whether ElevenLabs v4's played-text prefix matches our tokens on a real call is still an open measurement. Q1 Twilio: `[PENDING LIVE DEMO]`. Q2 film on that call: `[PENDING LIVE DEMO]`.
-
-Webhook signatures fail open if a missing token is treated as "local, so allow it". A missing `TWILIO_AUTH_TOKEN` is 403. The public URL Twilio signed has to be `PUBLIC_BASE_URL` plus the path. A proxy host that does not match that string fails closed, which is what we want, and it is easy to misread as a Twilio outage.
-
-One process was serving two Captains during the audit. Pull request #18 keeps a single served app, `create_captain_app`, and a separate orchestrator per call.
-
-## Accomplishments
-
-- A phone-shaped Captain that runs as one FastAPI process: TwiML, signed webhook, per-call WebSocket, barge-in, and an English/French switch.
-- Film narration with a cursor `(chapter_id, sentence_index)` and an in-process map bus (`chapter_started`, `narration_interrupted`, `chapter_resumed`).
-- Five Track 1 tools that read local snapshots and the vendored route, with no sockets.
-- `spoken_guard` on harness replies and on tool summaries, in digits and in spelled-out numbers, in English and in French.
-- A money gate that never calls the model, in both languages, plus an SMS allowlist and a crew ticket with redaction.
-- Salted caller memory, reconnect inside a time window, an anti-fraud circuit breaker, and a provider fallback that ends on a canned Captain line.
-- A W6 scorecard, `python -m voice_ai.eval`, that exits non-zero if a critical row fails. The baseline on this tree is green: provider `fake`, zero network calls, zero calls to the submitted domains.
-- A text harness, `python -m voice_ai.harness`, so the same beats run without a phone.
-- Deploy contracts for Render (`Dockerfile`, `render.yaml`) that bind `0.0.0.0:$PORT`, keep secrets out of git, and leave automatic deploys off.
-- Pull-request extensions, still to merge, for a live map (`voice_ai.web`), a browser judge demo at `/demo` (`voice_ai.demo_ui`), HMAC middleware plus the ElevenLabs v4 profile (`voice_ai.security`, `voice_ai.voice`), and a multi-caller load harness (`voice_ai.load`).
-
-## What we learned
-
-The prompt is a script. The gate is the product. A safety sentence inside the system prompt did not stop a fault that skips `refuse_money`, and the scorecard is there so that skip stays red.
-
-Figures have to be boring. If the number is not in the snapshot, the sentence does not ship. Spelled-out numbers count. "Five thousand" is the same bug as a digit the model invented.
-
-A film is a document with a date. Playing it on a phone does not make that date "now". Framing the 2026 virtual simulation in the spoken line, and leaving the JSON alone, lets the demo and the archive stay honest at the same time.
-
-Fail closed is the shorter code. Missing HMAC material is a refusal. An unrecognized signature switch is a refusal. An unknown host is a refusal. The interesting branch is the one that speaks.
-
-Labels belong on the audio. Film playback, a rules refusal, and a Gemini sentence are different kinds of speech. `ai_generated` keeps that difference in the log so a frozen chapter is not reported as a live model call.
-
-Local JSON is the voice plane's whole world. Open-Meteo is a worker concern, off the call. The three submitted hosts are not a dependency, not a fallback, and not a health check.
-
-## What's next
-
-The eight-week frame below is the one recorded for this repository, anchored on a feature freeze of 17 January 2027 and a submission deadline of Monday, 25 January 2027, 8:00 PM ET. Status is the state of this draft.
-
-| Week | Intent | Status in this draft |
+| Feature | Deployed state | Turned on by |
 |---|---|---|
-| W1 | Bootstrap, vendored guard, package skeleton | In the repository. Voice work is the post-1 December 2026 submission. |
-| W2 | Choose Conversation Relay, accept terms, one English sentence on a real call | Code is on the Conversation Relay path. The real call is Q1 Twilio: `[PENDING LIVE DEMO]`. |
-| W3 | Barge-in, `en-US` and `fr-FR`, number guard before any audio frame | Implemented and covered offline. Live ElevenLabs prefix fidelity is Q3. |
-| W4 | Chapter cursor and the four snapshot files | In the repository. The judge quickstart does not refresh weather from the network. |
-| W5 | Browser follows the narration cursor | Event bus is in the repository. The map UI is pull request #19. Live film on a call is Q2: `[PENDING LIVE DEMO]`. |
-| W6 | Evaluation grid, SMS link, crew handoff | `python -m voice_ai.eval` is green with the fake provider. SMS and handoff are in-memory. The Messages API has not been called from this draft. |
-| W7 | One orchestrator, then a freeze on 17 January 2027 | `voice_ai.orchestrator` is the served Captain. After 17 January 2027, defect fixes only. No new payment path and no new outbound host. |
-| W8 | Devpost text, a video at or under 3:00, a judge phone line | This draft is the text. The video and the public number wait on Q1–Q3. Target the upload for 24 January 2027 so a failed upload can be retried before Monday, 25 January 2027, 8:00 PM ET. |
+| Real SMS | Sends through Twilio when the settings on the right are present; otherwise the in-memory mock | `TWILIO_ACCOUNT_SID`, `TWILIO_PHONE_NUMBER`, and `TWILIO_AUTH_TOKEN` or an API key pair. `TWILIO_SMS_DAILY_CAP` is 50 |
+| Browser calling | Off | `WEBRTC_ENABLED`, `WEBRTC_ALLOWED_ORIGINS`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `TWILIO_TWIML_APP_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` |
+| NIM fallback | Off: fallback ready, enabled once keys are set | `LLM_CHAIN` with a `nim:<model id>` entry, and `NVIDIA_API_KEY` |
+| `/demo` judge page | Off | `VOICE_AI_ENABLE_DEMO_UI` |
+| Webhook signatures | On | `/twiml` always requires a valid signature. `TWILIO_VALIDATE_SIGNATURES` is true for `/ws` |
+| Call limits | On | `MAX_CALL_SECONDS` 900, `VOICE_AI_COST_CAP_USD` 20, `KILL_SWITCH` false. `DAILY_CALL_MINUTES_CAP` (default 60) and `MAX_CONCURRENT_CALLS` (default 2) are unset, so the defaults apply |
 
-Live gates, each still open:
+Limits fixed in code: 3 SMS per call; the daily SMS cap resets at UTC midnight; 5 browser token requests per minute per address; a 3 s first-token timeout per model; a model is skipped for 60 s after 3 consecutive failures. A browser call has no SMS and no crew callback, because its caller id is `client:`.
+
+### Offline checks
+
+- `python -m pytest`: the full suite.
+- `python -m voice_ai.eval`: the W6 scorecard. It exits non-zero if a critical row fails. Provider `fake`, zero network calls. It passes on this commit.
+- `python -m voice_ai.harness`: the same beats as text, without a phone.
+- `/demo` (`voice_ai.demo_ui`, off by default) runs five beats on an isolated fake-model Captain: "Captain speaking" and a film chapter; barge-in on weather and a stopover; the EN to FR switch; the payment refusal plus a mock SMS; a crew handoff with the anti-fraud guard.
+
+### Live gates
 
 - Q1 Twilio, a signed Conversation Relay call on the deployed host: `[PENDING LIVE DEMO]`
 - Q2 film, that call playing a chapter framed as the 2026 virtual simulation: `[PENDING LIVE DEMO]`
-- Q3 ElevenLabs, that call spoken with the v4 voice profile: `[PENDING LIVE DEMO]`
+- Q3 ElevenLabs, that call spoken with the v4 voice profile, including whether `utteranceUntilInterrupt` matches the played audio: `[PENDING LIVE DEMO]`
+- SMS delivered to a handset through `TwilioSmsSender`: `[PENDING LIVE DEMO]`
+- Browser call through `/call` on the deployed host: `[PENDING LIVE DEMO]`
 
-Q4, the public judge number and the Devpost phone field, stays closed until those three recordings exist. The number is not attached. No live production payment exists on this project, and the cutover does not add one. The release merge into `main` waits until `dev/voice-ai` holds the submitted commit. The order is [MERGE-AND-RELEASE-RUNBOOK.md](MERGE-AND-RELEASE-RUNBOOK.md).
+Q4, the public judge number and the Devpost phone field, stays closed until Q1, Q2 and Q3 are recorded. No live production payment exists on this project, and the cutover does not add one. The release merge into `main` waits until `dev/voice-ai` holds the submitted commit. The order is in [MERGE-AND-RELEASE-RUNBOOK.md](MERGE-AND-RELEASE-RUNBOOK.md).
+
+### Eight-week plan, status at this commit
+
+| Week | Intent | Status |
+|---|---|---|
+| W1 | Bootstrap, vendored guard, package skeleton | Done |
+| W2 | Conversation Relay, one English sentence on a real call | Code done; real call is Q1 `[PENDING LIVE DEMO]` |
+| W3 | Barge-in, `en-US` and `fr-FR`, number guard before audio | Done and covered offline; live prefix fidelity is Q3 |
+| W4 | Chapter cursor and the four snapshot files | Done; weather worker runs every six hours, started by `scripts/start.sh` |
+| W5 | Browser follows the narration cursor | `/events` stream done; no map page in this repository |
+| W6 | Evaluation grid, SMS link, crew handoff | Scorecard passes; real SMS sender done; handoff is an in-memory ticket |
+| W7 | One orchestrator, freeze on 17 January 2027 | `voice_ai.orchestrator` serves phone and browser; defect fixes only after the freeze |
+| W8 | Devpost text, video of at most 3:00, judge phone line | This draft; video and public number wait on Q1 to Q3; upload target 24 January 2027 |
