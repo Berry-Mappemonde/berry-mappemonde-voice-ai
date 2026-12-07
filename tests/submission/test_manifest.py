@@ -108,7 +108,7 @@ def test_markdown_is_the_copy_paste_and_names_no_forbidden_host() -> None:
     ):
         assert heading in text
     assert TAGLINE in text
-    assert "Track 2: The Voice-First NPC" in text
+    assert "Track 1: The Voice AI Agent" in text
     assert "first 15 seconds" in text
     assert "3:00" in text
     assert "without placing a call" in text
