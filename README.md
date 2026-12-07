@@ -8,10 +8,11 @@ to ask about the boat, the weather at sea, or the next stop; he answers from fre
 resume. A call can end with an SMS link to a stop page or a handoff to a crew member.
 **The Captain never moves money by phone**: no payment, pledge or card detail is ever taken by voice.
 
-> Status: bootstrap (week 1 of the 8-week plan). Development happens on branch `dev/voice-ai`; `main` only
-> receives reviewed merges.
+> Status: Track 1 Captain is in this repository (Conversation Relay, orchestrator, local snapshots).
+> Development lands on `dev/voice-ai`; `main` receives reviewed merges. This tree does not attach a phone
+> number and does not deploy a service.
 
-## Architecture (target)
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -21,15 +22,15 @@ flowchart LR
   orch --> llm[LLM<br/>tool calling · cascade]
   orch --> mem[Conversation Memory]
   orch --> sms[SMS + human handoff]
-  llm --> snap[(Snapshot store<br/>film · sea state · GRIB JSON)]
+  llm --> snap[(Snapshot store<br/>film · sea state · wind JSON)]
+  film[Embedded film chapters] --> worker
+  meteo[Open-Meteo<br/>marine and forecast] --> worker
   worker[Snapshot worker<br/>every GFS cycle] --> snap
-  navi[NAVIGUIDE heavy plane<br/>film · GRIB · Copernicus] --> worker
 ```
 
-- **Heavy plane (never on a call):** Copernicus, GRIB and film writing stay on NAVIGUIDE (`https://naviguide.fr`).
-- **Snapshot plane:** a worker reads the public NAVIGUIDE endpoints once per GFS cycle and writes compact JSON
-  (`film_chapters.{en,fr}.json`, `sea_state.json`, `grib_summary.json`), each with its source and timestamp.
-- **Voice plane:** chapters are streamed as interruptible text; on interrupt the Captain answers, then resumes.
+- **Submitted sites (never on a call):** Copernicus, GRIB writing, and film writing stay on NAVIGUIDE (`https://naviguide.fr`). The worker does not call that host, nor `escales.naviguide.fr`.
+- **Snapshot plane:** once per GFS cycle the worker copies the embedded film into `film_chapters.{en,fr}.json` and writes `sea_state.json` and `grib_summary.json` from two public Open-Meteo GETs only (`https://marine-api.open-meteo.com/v1/marine` and `https://api.open-meteo.com/v1/forecast`). Each file carries its source and timestamp.
+- **Voice plane:** during a call the Captain reads those local files. Chapters are streamed as interruptible text; on interrupt he answers, then resumes.
 
 ## Repository layout
 
@@ -76,9 +77,7 @@ documents and the public Gemini `streamGenerateContent` HTTP API (`GEMINI_API_KE
 the environment; the call uses `httpx`). The starter's store-hours tool and `google-genai` SDK
 client are not included.
 
-NAVIGUIDE endpoints the snapshot worker will read (public, GET-first):
-`GET /voyage/official/film?lang=&seconds=&style=`, `GET /voyage/official/grib?lat=&lon=&t=`,
-`POST /wave` and `POST /current` (position body, rate-limited server-side).
+The snapshot worker does not read NAVIGUIDE HTTP endpoints. Film chapters come from the embedded copy in `voice_ai/worker/film_data.py`. Sea state and wind are the two Open-Meteo GETs named above. `assert_public_upstream` refuses every other method, host, path, port, and userinfo, including the expedition's own HTTP services (`docs/DEPLOYMENT.md`).
 
 ## Quick start
 
