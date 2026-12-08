@@ -45,6 +45,9 @@ _ARTICLE_BEFORE_DATE = {
     "fr": re.compile(r"(?<!\w)(?:le|du|au|jusqu['’]au)\s+$", re.IGNORECASE),
     "en": re.compile(r"(?<!\w)the\s+$", re.IGNORECASE),
 }
+# French contracts "de le" to "du" and "à le" to "au": "à partir du quinze mai".
+_FR_PREPOSITION_BEFORE_DATE = re.compile(r"(?<!\w)(de|à|jusqu['’]à)(\s+)$", re.IGNORECASE)
+_FR_CONTRACTED = {"de": "du", "à": "au"}
 # Enough spoken text to hold the longest article, its space and the character before it.
 _SPOKEN_TAIL = 32
 _CLOCK_TIME = re.compile(r"(?<![\w:])([01]?[0-9]|2[0-3]):([0-5][0-9])(?![\w:])")
@@ -85,6 +88,8 @@ _BEFORE_NUMBER = {
     "beaufort", "scale", "force", "bft", "bf",
     "argo", "float", "id", "mmsi", "imo", "phone", "number", "téléphone", "identifiant",
     "date", *_MONTHS,
+    # Held with a date after them, so French can say "du" or "au" for "de le" or "à le".
+    "de", "à", "jusqu'à", "jusqu’à",
 }
 
 _SMALL = {
@@ -202,20 +207,24 @@ def _english_ordinal(number: str) -> str:
     return number[:end.start()] + _EN_ORDINALS.get(word, suffix)
 
 
-def _spell_iso_date(match: re.Match[str], lang: str, before: str = "") -> str:
+def _spell_iso_date(
+    match: re.Match[str], lang: str, before: str = "", *, contracted: bool = False
+) -> str:
     """Speak a calendar date. A date that does not exist stays as written.
 
     French reads "le quinze mai", or "du quinze mai" after "à la date". When the
     word before the date is already an article ("le", "du", "au", "jusqu'au",
     or "the"), the date starts at its day so the article is not said twice.
     ``before`` is text already spoken just before this text, as in a stream.
+    ``contracted`` means the caller already turned "de" or "à" into "du" or "au".
     """
 
-    try:
-        date = datetime.date(int(match["year"]), int(match["month"]), int(match["day"]))
-    except ValueError:
+    date = _calendar_date(match)
+    if date is None:
         return match[0]
-    has_article = _ARTICLE_BEFORE_DATE[lang].search(before + match.string[:match.start()])
+    has_article = contracted or _ARTICLE_BEFORE_DATE[lang].search(
+        before + match.string[:match.start()]
+    )
     if lang == "fr":
         article = "du" if _FR_A_LA_DATE.search(match.string, 0, match.start()) else "le"
         day = "premier" if date.day == 1 else _cardinal(date.day, lang)
@@ -225,6 +234,29 @@ def _spell_iso_date(match: re.Match[str], lang: str, before: str = "") -> str:
     month = _MONTHS[date.month - 1].capitalize()
     spoken = f"{day} of {month}, {_english_year(date.year)}"
     return spoken if has_article else f"the {spoken}"
+
+
+def _calendar_date(match: re.Match[str]) -> datetime.date | None:
+    try:
+        return datetime.date(int(match["year"]), int(match["month"]), int(match["day"]))
+    except ValueError:
+        return None
+
+
+def _contract_before_date(text: str) -> str | None:
+    """Return French text ending in "de"/"à" with that word contracted, or None."""
+
+    preposition = _FR_PREPOSITION_BEFORE_DATE.search(text)
+    if preposition is None:
+        return None
+    word = preposition[1]
+    base = word[-1:].casefold() if word.casefold().startswith("jusqu") else word.casefold()
+    contracted = _FR_CONTRACTED[base]
+    if word.casefold().startswith("jusqu"):
+        contracted = word[:-1] + contracted
+    elif word[0].isupper():
+        contracted = contracted.capitalize()
+    return text[:preposition.start()] + contracted + preposition[2]
 
 
 def _spell_clock(match: re.Match[str], lang: str) -> str:
@@ -312,8 +344,14 @@ def _spell_numbers(text: str, lang: str, before: str = "") -> str:
     spoken: list[str] = []
     last = 0
     for date in _ISO_DATE.finditer(text):
-        spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:date.start()]))
-        spoken.append(_spell_iso_date(date, lang, before))
+        segment = text[last:date.start()]
+        contracted = None
+        if lang == "fr" and _calendar_date(date) is not None:
+            contracted = _contract_before_date(segment)
+        if contracted is not None:
+            segment = contracted
+        spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), segment))
+        spoken.append(_spell_iso_date(date, lang, before, contracted=contracted is not None))
         last = date.end()
     spoken.append(_NUMBERS[lang].sub(lambda m: _spell_number(m, lang), text[last:]))
     return "".join(spoken)
@@ -334,7 +372,7 @@ def _ready_prefix(text: str) -> int:
         word = boundary[1].strip('([{"“‘*_`').casefold()
         following = _WORD.match(text, boundary.end())
         complete = following is not None and following.end() < len(text)
-        next_piece = following.group().casefold() if following else ""
+        next_piece = following.group().casefold().lstrip("*_`") if following else ""
         next_word = next_piece.rstrip('.,;:!?)]}"”*_\x60')
         figure = (
             _FIGURE_PART.fullmatch(boundary[1])
