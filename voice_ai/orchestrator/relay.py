@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -51,6 +52,7 @@ from voice_ai.narration.pacing import (
     Sleeper,
     estimate_spoken_seconds,
     match_utterance,
+    normalize_spoken,
     place_names,
     resume_announcement,
 )
@@ -59,6 +61,7 @@ from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_tex
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona.film import SpokenLine
 from voice_ai.security.signatures import signature_is_valid, signatures_required
+from voice_ai.voice.glossary import normalize_lang
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -300,6 +303,10 @@ class CaptainRelaySession:
         was_narrating = self._narrating
         await self._cancel_stream()
         heard = _spoken_until_interrupt(message)
+        try:
+            _log_speech_timing(message, heard, self.language, narrating=was_narrating)
+        except Exception:
+            logger.debug("speech timing was not logged", exc_info=True)
         self._trim_interrupted_reply(heard)
         if was_narrating:
             self._rewind_narration(heard)
@@ -614,6 +621,39 @@ def _spoken_until_interrupt(message: Mapping[str, object]) -> str:
     if not isinstance(utterance, str):
         return ""
     return utterance.strip()
+
+
+def _log_speech_timing(
+    message: Mapping[str, object], heard: str, language: str, *, narrating: bool
+) -> None:
+    """Log how fast the real voice spoke, as counts only, never the words.
+
+    ``python -m voice_ai.speech_timing`` reads these lines back and compares
+    them with the rates the story editions and the pacer assume.
+    """
+
+    duration = message.get("durationUntilInterruptMs")
+    if isinstance(duration, bool) or not isinstance(duration, (int, float, str)):
+        return
+    try:
+        milliseconds = float(duration)
+    except (ValueError, OverflowError):
+        return
+    words = len(normalize_spoken(heard).split())
+    if not words or not math.isfinite(milliseconds) or milliseconds <= 0:
+        return
+    try:
+        lang = normalize_lang(language)
+    except (TypeError, ValueError):
+        return
+    logger.info(
+        "speech timing lang=%s narrating=%d chars=%d words=%d ms=%d",
+        lang,
+        int(narrating),
+        len(heard),
+        words,
+        round(milliseconds),
+    )
 
 
 def _chunk_for_line(

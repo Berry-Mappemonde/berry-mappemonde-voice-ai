@@ -51,6 +51,7 @@ packages = [
     "voice_ai.resilience",
     "voice_ai.security",
     "voice_ai.speech_qa",
+    "voice_ai.speech_timing",
     "voice_ai.submission",
     "voice_ai.tools",
     "voice_ai.twilio_config",
