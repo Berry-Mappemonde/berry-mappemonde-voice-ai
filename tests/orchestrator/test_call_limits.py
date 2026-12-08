@@ -188,7 +188,8 @@ def test_websocket_refuses_an_issued_token_when_switch_trips(
         ):
             pytest.fail("blocked call was accepted")
         assert closed.value.code == 1008
-        assert app.state.calls == []
+        # Main captain remains at index 0; no forked call was added
+        assert len(app.state.calls) == 1
 
 
 @pytest.mark.parametrize(
