@@ -164,6 +164,32 @@ def test_events_websocket_replays_map_sync(
         assert frame["lang"] == "en"
 
 
+def test_events_socket_treats_starlette_disconnect_as_closed() -> None:
+    """Starlette 1.10 raises WebSocketDisconnected when a send hits a closed socket."""
+
+    from starlette.websockets import WebSocketDisconnected
+
+    from voice_ai.orchestrator.app import _socket_closed
+
+    async def dropped() -> None:
+        raise WebSocketDisconnected()
+
+    async def other() -> None:
+        raise RuntimeError("boom")
+
+    async def closed(coro) -> bool:
+        task = asyncio.create_task(coro())
+        try:
+            await task
+        except (WebSocketDisconnected, RuntimeError):
+            pass
+        return _socket_closed(task)
+
+    assert asyncio.run(closed(dropped)) is True
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(closed(other))
+
+
 def test_two_sockets_do_not_share_language_or_history(
     client: TestClient,
     orchestrator: CaptainOrchestrator,

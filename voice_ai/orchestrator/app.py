@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import LLMProvider
@@ -468,7 +468,7 @@ def _socket_closed(task: asyncio.Task[object]) -> bool:
     if task.cancelled():
         return True
     error = task.exception()
-    if isinstance(error, WebSocketDisconnect):
+    if isinstance(error, (WebSocketDisconnect, WebSocketDisconnected)):
         return True
     if error is not None:
         raise error
@@ -506,5 +506,6 @@ async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> No
             with contextlib.suppress(
                 asyncio.CancelledError,
                 WebSocketDisconnect,
+                WebSocketDisconnected,
             ):
                 await task
