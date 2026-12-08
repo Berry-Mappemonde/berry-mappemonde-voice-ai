@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import LLMProvider
@@ -250,6 +250,7 @@ def create_captain_app(
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
             caller = form.get("From", request.query_params.get("From", ""))
+            called = form.get("To", request.query_params.get("To", ""))
             xml = build_captain_twiml(
                 websocket_url=websocket_url,
                 crew_transfer=(
@@ -257,6 +258,8 @@ def create_captain_app(
                     and isinstance(caller, str)
                     and not caller.startswith("client:")
                 ),
+                called=called if isinstance(called, str) else None,
+                caller=caller if isinstance(caller, str) else None,
                 **preferences,
             )
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
@@ -468,7 +471,7 @@ def _socket_closed(task: asyncio.Task[object]) -> bool:
     if task.cancelled():
         return True
     error = task.exception()
-    if isinstance(error, WebSocketDisconnect):
+    if isinstance(error, (WebSocketDisconnect, WebSocketDisconnected)):
         return True
     if error is not None:
         raise error
@@ -506,5 +509,6 @@ async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> No
             with contextlib.suppress(
                 asyncio.CancelledError,
                 WebSocketDisconnect,
+                WebSocketDisconnected,
             ):
                 await task

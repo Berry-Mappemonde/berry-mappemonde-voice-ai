@@ -12,7 +12,8 @@ interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
 sentence that was actually heard, and any chunk still queued is discarded.
 A resume then starts with a short English or French cue.
 
-DTMF is ignored. No payment is taken.
+DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
+absent. Every other call ignores DTMF. No payment is taken.
 """
 
 from __future__ import annotations
@@ -38,7 +39,12 @@ from voice_ai.app.language import (
 )
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
-from voice_ai.app.twiml import call_parameters, call_seconds, signed_relay_url
+from voice_ai.app.twiml import (
+    call_parameters,
+    call_seconds,
+    signed_relay_url,
+    use_pstn_welcome_menu,
+)
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
@@ -150,6 +156,7 @@ class CaptainRelaySession:
         self._narrating = False
         self._resume_after_answer = False
         self._resume_cue = False
+        self._welcome_menu = False
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
@@ -268,19 +275,22 @@ class CaptainRelaySession:
             initial = canonical_language(self.preferences.get("lang")) or "en-US"
             if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
-        # If mode is pre-selected (chat or story), respect it
         mode = self.preferences.get("mode")
         if mode == "chat":
             return
-        if mode == "story":
-            self._resume_after_answer = False
-            self._resume_cue = False
-            await self._cancel_stream()
-            generation = self._generation
-            self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+        self._welcome_menu = use_pstn_welcome_menu(
+            called=called,
+            caller=self.caller_id,
+            mode=mode,
+            call_type=call_type,
+        )
+        if self._welcome_menu:
             return
-        # No mode pre-selected (PSTN inbound): wait for first DTMF or voice prompt.
-        # Do not auto-start narration.
+        self._resume_after_answer = False
+        self._resume_cue = False
+        await self._cancel_stream()
+        generation = self._generation
+        self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _on_directive(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
         resume = self._narrating
@@ -318,35 +328,32 @@ class CaptainRelaySession:
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
-        """Handle DTMF input for PSTN welcome menu.
+        """DTMF 1 stays in chat. DTMF 2 starts the story. Other calls ignore digits."""
 
-        Digit 1 -> chat mode (respond with availability prompt)
-        Digit 2 -> story mode (start narration)
-        """
-        if self.preferences is None:
-            self.preferences = {}
+        if not self._welcome_menu or self.preferences is None:
+            return
         if digit == "1":
-            logger.info("dtmf 1 selected: chat mode")
+            self._welcome_menu = False
             self.preferences["mode"] = "chat"
-            # Send a brief availability prompt
-            await self._send_json(websocket, {
-                "type": "text",
-                "token": "I'm listening. What would you like to know?" if self.language == "en-US" else "Je vous écoute. Que puis-je pour vous ?",
-                "last": True,
-            })
+            token = (
+                "Je vous écoute. Que puis-je pour vous ?"
+                if self.language == "fr-FR"
+                else "I'm listening. What would you like to know?"
+            )
+            await self._send_json(
+                websocket, {"type": "text", "token": token, "last": True}
+            )
             return
         if digit == "2":
-            logger.info("dtmf 2 selected: story mode")
+            self._welcome_menu = False
             self.preferences["mode"] = "story"
-            # Start narration
             self._resume_after_answer = False
             self._resume_cue = False
             await self._cancel_stream()
             generation = self._generation
             self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
             return
-        # Other digits: ignore (could be handled by the existing DTMF menu router elsewhere)
-        logger.info("dtmf digit ignored: %s", digit)
+        logger.info("dtmf digit ignored")
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
@@ -405,12 +412,11 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
-            # Track story mode in preferences for reconnect
-            if self.preferences is not None:
-                self.preferences["mode"] = "story"
-        elif turn.start_narration and self.preferences is not None:
-            # Voice request for story without explicit duration
+        if self._welcome_menu and self.preferences is not None and (
+            turn.story_duration is not None or turn.start_narration
+        ):
             self.preferences["mode"] = "story"
+            self._welcome_menu = False
         self._ensure_current(generation)
         extra: dict[str, object] = (
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}

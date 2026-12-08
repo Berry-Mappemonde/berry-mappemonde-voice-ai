@@ -5,14 +5,29 @@ from __future__ import annotations
 import json
 
 import pytest
+from starlette.testclient import TestClient
 
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
+from voice_ai.app.twiml import PSTN_WELCOME_MENU_NUMBER
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
 from voice_ai.orchestrator.relay import CaptainRelaySession
 
-FORM_PSTN = {"CallSid": "CA-PSTN", "From": "+15550001111", "To": "+15550002222"}
+_CALLER = "+15550001111"
+FORM_PSTN = {"CallSid": "CA-PSTN", "From": _CALLER, "To": PSTN_WELCOME_MENU_NUMBER}
 SIGNATURE_PSTN = compute_signature(AUTH_TOKEN, PUBLIC_BASE_URL.rstrip("/") + "/twiml", FORM_PSTN)
+
+
+def _pstn_setup(**extra: object) -> str:
+    payload: dict[str, object] = {
+        "type": "setup",
+        "callSid": "CA-PSTN",
+        "from": _CALLER,
+        "to": PSTN_WELCOME_MENU_NUMBER,
+        "callType": "PSTN",
+    }
+    payload.update(extra)
+    return json.dumps(payload)
 
 
 def _ws_url_from_twiml(client, form=None, signature=None):
@@ -119,7 +134,7 @@ async def test_pstn_setup_without_mode_waits_for_dtmf_or_voice(orchestrator: Cap
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         # No narration should start - only the welcome greeting from TwiML
         # The session should not have started a narration task
@@ -138,7 +153,7 @@ async def test_pstn_dtmf_1_selects_chat_mode(orchestrator: CaptainOrchestrator):
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
         # Should have sent an availability prompt
@@ -157,7 +172,7 @@ async def test_pstn_dtmf_2_selects_story_mode(orchestrator: CaptainOrchestrator)
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
         # Should have started narration
@@ -176,7 +191,7 @@ async def test_pstn_voice_question_goes_to_chat_mode(orchestrator: CaptainOrches
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         await session.on_message(
             socket,
@@ -202,7 +217,7 @@ async def test_pstn_voice_story_request_goes_to_story_mode(orchestrator: Captain
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         # Use a recognized narration phrase
         await session.on_message(
@@ -228,7 +243,7 @@ async def test_pstn_voice_recit_request_goes_to_story_mode(orchestrator: Captain
     try:
         await session.on_message(
             socket,
-            json.dumps({"type": "setup", "callSid": "CA-PSTN", "from": "+15550001111"}),
+            _pstn_setup(),
         )
         # Use a recognized French narration phrase
         await session.on_message(
@@ -294,5 +309,62 @@ async def test_webrtc_setup_with_mode_story_starts_narration_directly(orchestrat
         await session.aclose()
 
 
-# Need TestClient import
-from starlette.testclient import TestClient
+def test_other_pstn_number_without_mode_keeps_the_direct_greeting(client):
+    """A mode-less call to any other number does not hear the menu."""
+    form = {"CallSid": "CA-OTHER", "From": _CALLER, "To": "+15550002222"}
+    signature = compute_signature(AUTH_TOKEN, PUBLIC_BASE_URL.rstrip("/") + "/twiml", form)
+    response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
+    assert response.status_code == 200
+    relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
+    assert relay == "Captain speaking"
+    assert "press 1" not in relay.lower()
+
+
+@pytest.mark.asyncio
+async def test_other_pstn_number_without_mode_starts_narration(orchestrator: CaptainOrchestrator):
+    """Direct start stays in place when the called number is not the menu number."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(
+            socket,
+            json.dumps(
+                {
+                    "type": "setup",
+                    "callSid": "CA-OTHER",
+                    "from": _CALLER,
+                    "to": "+15550002222",
+                    "callType": "PSTN",
+                }
+            ),
+        )
+        assert session._welcome_menu is False
+        assert session._stream_task is not None
+        assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_client_setup_without_mode_still_starts_narration(orchestrator: CaptainOrchestrator):
+    """A browser identity without mode is not the PSTN menu."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(
+            socket,
+            json.dumps(
+                {
+                    "type": "setup",
+                    "callSid": "CA-WEB",
+                    "from": "client:web_abc",
+                    "to": PSTN_WELCOME_MENU_NUMBER,
+                }
+            ),
+        )
+        assert session._welcome_menu is False
+        assert session._stream_task is not None
+        assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
