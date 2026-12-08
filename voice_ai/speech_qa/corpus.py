@@ -17,8 +17,10 @@ from voice_ai.speech_qa.language import soft_lang
 from voice_ai.speech_qa.lint import (
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_WORDS,
+    SpeechIssue,
     SpeechLint,
     SpeechQualityLinter,
+    _split_sentences,
     require_budget,
 )
 
@@ -43,6 +45,7 @@ class SpeechSample:
     source: str
     sample_id: str
     text: str
+    is_narrative: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,11 +103,14 @@ def extract_film_chapters(
     payload: object,
     *,
     language: str | None = None,
+    is_narrative: bool = False,
 ) -> tuple[SpeechSample, ...]:
     """Return chapter ``text`` fields in document order.
 
     ``language`` is the default inherited from a ``film_chapters.{en,fr}.json``
     name. A ``lang`` field or an ``en`` / ``fr`` branch overrides it.
+    ``is_narrative`` marks chapters from narrative/written fixtures (e.g.
+    ``film_integral_written_*.json``) which are spoken sentence-by-sentence.
     """
 
     found: list[SpeechSample] = []
@@ -129,6 +135,7 @@ def extract_film_chapters(
                     source="",
                     sample_id=sample_id,
                     text=text,
+                    is_narrative=is_narrative,
                 )
             )
 
@@ -195,6 +202,11 @@ def _film_paths(root: Path) -> list[Path]:
     return sorted(paths, key=lambda item: item.relative_to(root).as_posix())
 
 
+def _is_narrative_fixture(path: Path) -> bool:
+    """Return True if the fixture is a narrative/written film (spoken sentence-by-sentence)."""
+    return "integral_written" in path.name.lower()
+
+
 def load_samples(root: Path | None = None) -> tuple[SpeechSample, ...]:
     """Load persona refusals and every in-repo ``film_*.json`` chapter."""
 
@@ -209,7 +221,8 @@ def load_samples(root: Path | None = None) -> tuple[SpeechSample, ...]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"invalid film fixture: {relative}") from exc
         inherited = _filename_lang(path)
-        for chapter in extract_film_chapters(payload, language=inherited):
+        is_narrative = _is_narrative_fixture(path)
+        for chapter in extract_film_chapters(payload, language=inherited, is_narrative=is_narrative):
             samples.append(
                 SpeechSample(
                     kind=chapter.kind,
@@ -217,9 +230,54 @@ def load_samples(root: Path | None = None) -> tuple[SpeechSample, ...]:
                     source=relative,
                     sample_id=chapter.sample_id,
                     text=chapter.text,
+                    is_narrative=chapter.is_narrative,
                 )
             )
     return tuple(samples)
+
+
+def _lint_narrative_chapter(
+    linter: SpeechQualityLinter,
+    text: str,
+    language: str,
+    max_words: int,
+    max_chars: int,
+) -> SpeechLint:
+    """Lint a narrative chapter: all checks on full text, length check per sentence."""
+    # Run all checks on full text
+    full_lint = linter.lint(text, language)
+
+    # For narrative chapters, replace length check with per-sentence check
+    if not full_lint.issues:
+        return full_lint
+
+    # Filter out length issues from full text
+    non_length_issues = tuple(
+        issue for issue in full_lint.issues if issue.code != "length"
+    )
+
+    # Check length per sentence
+    sentences = _split_sentences(text)
+    length_issues: list[SpeechIssue] = []
+    for sentence in sentences:
+        if not sentence.strip():
+            continue
+        sentence_lint = linter.lint(sentence, language)
+        for issue in sentence_lint.issues:
+            if issue.code == "length":
+                length_issues.append(issue)
+
+    # Combine non-length issues from full text with per-sentence length issues
+    all_issues = tuple(sorted(non_length_issues + tuple(length_issues), key=lambda i: (i.start, i.code, i.end)))
+
+    return SpeechLint(
+        language=full_lint.language,
+        word_count=full_lint.word_count,
+        char_count=full_lint.char_count,
+        max_words=full_lint.max_words,
+        max_chars=full_lint.max_chars,
+        issues=all_issues,
+    )
 
 
 def audit_repository(
@@ -232,8 +290,11 @@ def audit_repository(
 
     word_budget, char_budget = require_budget(max_words, max_chars)
     linter = SpeechQualityLinter(max_words=word_budget, max_chars=char_budget)
-    results = tuple(
-        SampleResult(sample=sample, lint=linter.lint(sample.text, sample.language))
-        for sample in load_samples(root)
-    )
-    return AuditReport(results=results, network_calls=0)
+    results = []
+    for sample in load_samples(root):
+        if sample.is_narrative:
+            lint = _lint_narrative_chapter(linter, sample.text, sample.language, word_budget, char_budget)
+        else:
+            lint = linter.lint(sample.text, sample.language)
+        results.append(SampleResult(sample=sample, lint=lint))
+    return AuditReport(results=tuple(results), network_calls=0)

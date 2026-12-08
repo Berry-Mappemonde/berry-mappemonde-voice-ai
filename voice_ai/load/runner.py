@@ -16,7 +16,7 @@ from typing import Any
 
 from voice_ai.cost_guard import KillSwitchStore
 from voice_ai.cost_guard.usage import CallUsage
-from voice_ai.load.asgi import EventStream, request_json, serve
+from voice_ai.load.asgi import FRAME_TIMEOUT_S, EventStream, request_json, serve
 from voice_ai.load.drive import (
     BargeOutcome,
     ConcurrencyOutcome,
@@ -79,8 +79,7 @@ def _format_exc(exc: BaseException) -> str:
     return _scrub(rendered)
 
 
-async def _run_many(coros: Sequence[Awaitable[Any]]) -> tuple[list[Any], list[str]]:
-    results = await asyncio.gather(*coros, return_exceptions=True)
+def _split_results(results: Sequence[Any]) -> tuple[list[Any], list[str]]:
     good: list[Any] = []
     problems: list[str] = []
     for result in results:
@@ -89,6 +88,10 @@ async def _run_many(coros: Sequence[Awaitable[Any]]) -> tuple[list[Any], list[st
         else:
             good.append(result)
     return good, problems
+
+
+async def _run_many(coros: Sequence[Awaitable[Any]]) -> tuple[list[Any], list[str]]:
+    return _split_results(await asyncio.gather(*coros, return_exceptions=True))
 
 
 def _make_app(directory: Path, llm: Any, *, load_narration: bool) -> Any:
@@ -170,20 +173,39 @@ async def _concurrency(directory: Path, plans: tuple[CallerPlan, ...]) -> Scenar
         status, health = await request_json(app, "/healthz")
         if status != 200 or health.get("secrets") != [] or health.get("fresh_count") != 4:
             problems.append("healthz did not report four fresh local snapshots")
-        async with EventStream(app) as stream:
-            for _ in range(20):
-                await asyncio.sleep(0)
-            outcomes, errors = await _run_many(
-                [drive_concurrency(app, plan) for plan in plans]
+        # The unscoped stream is the parent bus. Forked calls must not appear on it.
+        parent = EventStream(app, port=50001)
+        await parent.__aenter__()
+        drive_tasks = [
+            asyncio.create_task(drive_concurrency(app, plan), name=f"va18-drive-{plan.index}")
+            for plan in plans
+        ]
+        session_streams: list[EventStream] = []
+        try:
+            session_streams = await _attach_isolated_event_streams(app, plans, drive_tasks)
+            outcomes, errors = _split_results(
+                await asyncio.gather(*drive_tasks, return_exceptions=True)
             )
-            await asyncio.sleep(0.01)
             problems.extend(errors)
-            if stream.status != 200:
-                problems.append("SSE /events did not return 200")
-            if stream.decode_errors:
-                problems.append("SSE /events returned a frame that could not be decoded")
-            sse_events = len(stream.events)
-            sse_types = sorted({str(event.get("type")) for event in stream.events})
+            await _settle_event_streams(session_streams)
+            problems.extend(_isolated_sse_problems(parent, session_streams, plans))
+            sse_events = sum(len(stream.events) for stream in session_streams)
+            sse_types = sorted(
+                {
+                    str(event.get("type"))
+                    for stream in session_streams
+                    for event in stream.events
+                }
+            )
+        finally:
+            for task in drive_tasks:
+                if not task.done():
+                    task.cancel()
+            for task in drive_tasks:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            for stream in (*session_streams, parent):
+                await stream.__aexit__(None, None, None)
     problems.extend(_concurrency_problems(app, plans, outcomes))
     leak_count = sum(1 for problem in problems if problem.startswith("leak:"))
     cursors = [outcome.cursor for outcome in outcomes]
@@ -203,6 +225,74 @@ async def _concurrency(directory: Path, plans: tuple[CallerPlan, ...]) -> Scenar
             "completed": len(outcomes),
         },
     )
+
+
+async def _attach_isolated_event_streams(
+    app: Any,
+    plans: tuple[CallerPlan, ...],
+    drive_tasks: Sequence[asyncio.Task[Any]],
+) -> list[EventStream]:
+    """Open ``/events?session_id=`` for each forked call while its socket is up.
+
+    The parent bus is a different stream. This does not subscribe a session to
+    another call's bus, and it does not fall back to the unscoped route.
+    """
+
+    pending = {plan.call_sid: plan.index for plan in plans}
+    opened: list[EventStream] = []
+    deadline = time.monotonic() + FRAME_TIMEOUT_S
+    while pending and time.monotonic() < deadline:
+        registry = getattr(app.state, "_calls_by_session", None)
+        if isinstance(registry, dict):
+            for sid, index in list(pending.items()):
+                if sid not in registry:
+                    continue
+                stream = EventStream(app, session_id=sid, port=51000 + index)
+                await stream.__aenter__()
+                if stream.status == 200:
+                    opened.append(stream)
+                    del pending[sid]
+                    continue
+                await stream.__aexit__(None, None, None)
+        if not pending or all(task.done() for task in drive_tasks):
+            break
+        await asyncio.sleep(0)
+    return opened
+
+
+async def _settle_event_streams(streams: Sequence[EventStream]) -> None:
+    """Let each SSE parser drain the frames already queued by the calls."""
+
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        if all(stream.events or stream.status != 200 for stream in streams):
+            return
+        await asyncio.sleep(0.01)
+
+
+def _isolated_sse_problems(
+    parent: EventStream,
+    streams: list[EventStream],
+    plans: tuple[CallerPlan, ...],
+) -> list[str]:
+    problems: list[str] = []
+    if parent.status != 200:
+        problems.append("SSE /events did not return 200")
+    if parent.decode_errors:
+        problems.append("SSE /events returned a frame that could not be decoded")
+    if parent.events:
+        problems.append("leak: unscoped /events received a forked-session frame")
+    if len(streams) != len(plans):
+        problems.append("SSE /events did not attach to every forked session")
+    for stream in streams:
+        if stream.status != 200:
+            problems.append("SSE /events?session_id= did not return 200")
+        if stream.decode_errors:
+            problems.append("SSE /events?session_id= returned a frame that could not be decoded")
+        heard = {str(event.get("type")) for event in stream.events}
+        if "chapter_started" not in heard:
+            problems.append("SSE /events?session_id= missed chapter_started")
+    return problems
 
 
 def _concurrency_problems(

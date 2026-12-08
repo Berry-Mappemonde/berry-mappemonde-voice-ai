@@ -287,6 +287,26 @@
           }
         ],
         "text": "The last official leg leaves Europa and returns to La Rochelle."
+      },
+      {
+        "id": "leg-10",
+        "tA": "2028-05-31T22:50:43Z",
+        "fromName": "La Rochelle",
+        "toName": "Saint-Maur",
+        "latitude": 46.159,
+        "longitude": -1.152,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2028-05-31T22:50:43Z",
+            "place": "La Rochelle",
+            "kind": "depart"
+          }
+        ],
+        "text": "The expedition returns from La Rochelle to Saint-Maur, completing the voyage."
       }
     ]
   }

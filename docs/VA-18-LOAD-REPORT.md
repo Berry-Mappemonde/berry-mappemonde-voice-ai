@@ -41,13 +41,15 @@ module finishes well under 10 seconds.
 
 ## What each scenario checks
 
-**Concurrency.** English and French callers share one Captain process and one
-event bus. Each caller has its own call sid, salted caller hash, tool question,
-and narration cursor. The film is a local chapter long enough for every cursor
+**Concurrency.** English and French callers share one Captain process. Each
+caller has its own call sid, salted caller hash, tool question, narration
+cursor, and event bus. The film is a local chapter long enough for every cursor
 to land on a different sentence. The run asserts that a marker or a tool phrase
 from one call never appears in another call's transcript or caller memory, that
-the parent captain's history stays empty, and that `GET /events` receives
-`chapter_started` frames. `GET /healthz` must report four fresh local snapshots
+the parent captain's history stays empty, that unscoped `GET /events` stays on
+the parent bus (no forked-session frame), and that
+`GET /events?session_id=<call sid>` for each live forked call receives
+`chapter_started`. `GET /healthz` must report four fresh local snapshots
 and an empty secret list.
 
 **Barge-in.** The fake model yields one kept token and then waits. Each caller
@@ -76,6 +78,10 @@ the fake model must not see the payment turn. Payment frames are not
 interruptible.
 
 ## Measured local run
+
+The `sse=70` concurrency figure below is from the earlier run, when every
+caller published on the parent bus. A later run listens on each forked
+session instead. Re-run the command to record a fresh count.
 
 Command: `python -m voice_ai.load` (default `--callers 20`). Result: **PASS**.
 Exit code 0. Forbidden-domain attempts: 0. All refused network attempts: 0.
