@@ -214,6 +214,9 @@ class CaptainRelaySession:
             return
         if kind == "dtmf":
             logger.info("conversation relay dtmf received")
+            digit = message.get("digit")
+            if isinstance(digit, str) and digit.strip():
+                await self._on_dtmf(websocket, digit.strip())
             return
         if kind == "error":
             logger.warning("conversation relay session reported an error")
@@ -256,13 +259,19 @@ class CaptainRelaySession:
             initial = canonical_language(self.preferences.get("lang")) or "en-US"
             if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
-        if self.preferences.get("mode") == "chat":
+        # If mode is pre-selected (chat or story), respect it
+        mode = self.preferences.get("mode")
+        if mode == "chat":
             return
-        self._resume_after_answer = False
-        self._resume_cue = False
-        await self._cancel_stream()
-        generation = self._generation
-        self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+        if mode == "story":
+            self._resume_after_answer = False
+            self._resume_cue = False
+            await self._cancel_stream()
+            generation = self._generation
+            self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+            return
+        # No mode pre-selected (PSTN inbound): wait for first DTMF or voice prompt.
+        # Do not auto-start narration.
 
     async def _on_directive(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
         resume = self._narrating
@@ -298,6 +307,37 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(
             self._run_turn(websocket, voice, prior, generation, resume_film)
         )
+
+    async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
+        """Handle DTMF input for PSTN welcome menu.
+
+        Digit 1 -> chat mode (respond with availability prompt)
+        Digit 2 -> story mode (start narration)
+        """
+        if self.preferences is None:
+            self.preferences = {}
+        if digit == "1":
+            logger.info("dtmf 1 selected: chat mode")
+            self.preferences["mode"] = "chat"
+            # Send a brief availability prompt
+            await self._send_json(websocket, {
+                "type": "text",
+                "token": "I'm listening. What would you like to know?" if self.language == "en-US" else "Je vous écoute. Que puis-je pour vous ?",
+                "last": True,
+            })
+            return
+        if digit == "2":
+            logger.info("dtmf 2 selected: story mode")
+            self.preferences["mode"] = "story"
+            # Start narration
+            self._resume_after_answer = False
+            self._resume_cue = False
+            await self._cancel_stream()
+            generation = self._generation
+            self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+            return
+        # Other digits: ignore (could be handled by the existing DTMF menu router elsewhere)
+        logger.info("dtmf digit ignored: %s", digit)
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
@@ -356,6 +396,12 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
+            # Track story mode in preferences for reconnect
+            if self.preferences is not None:
+                self.preferences["mode"] = "story"
+        elif turn.start_narration and self.preferences is not None:
+            # Voice request for story without explicit duration
+            self.preferences["mode"] = "story"
         self._ensure_current(generation)
         extra: dict[str, object] = (
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}

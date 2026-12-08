@@ -342,7 +342,15 @@ async def test_barge_in_resumes_the_same_narration_cursor(
     socket = _GateSocket()
     try:
         await session.on_message(
-            socket, json.dumps({"type": "setup", "callSid": "CA-film", "from": CALLER_ID})
+            socket,
+            json.dumps(
+                {
+                    "type": "setup",
+                    "callSid": "CA-film",
+                    "from": CALLER_ID,
+                    "customParameters": {"mode": "story"},
+                }
+            ),
         )
         for _ in range(50):
             if any(item.get("last") is True for item in socket.sent):
@@ -522,7 +530,9 @@ async def test_narration_cleans_each_spoken_sentence(tmp_path, lang, script, exp
     session = CaptainRelaySession(captain)
     socket = _ListSocket()
     try:
-        await session.on_message(socket, json.dumps({"type": "setup"}))
+        await session.on_message(
+            socket, json.dumps({"type": "setup", "customParameters": {"mode": "story"}})
+        )
         await _wait_turn(session)
         spoken = [item["token"] for item in socket.sent if not item["last"]]
         assert spoken == expected

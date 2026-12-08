@@ -36,6 +36,17 @@ from voice_ai.voice import profile as voice_profile
 WELCOME_GREETING = "Captain speaking"
 WELCOME_GREETING_EN = "Captain speaking. Welcome aboard Berry-Mappemonde."
 WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
+# PSTN welcome menu greetings (when no mode is pre-selected)
+WELCOME_MENU_EN = (
+    "Captain speaking. Welcome aboard Berry-Mappemonde. "
+    "To chat or ask a question, press 1 or simply speak. "
+    "For the expedition story, say story or press 2."
+)
+WELCOME_MENU_FR = (
+    "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde. "
+    "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
+    "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
+)
 TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"
 PRIMARY_LANGUAGE = "en-US"
@@ -204,16 +215,29 @@ def build_captain_twiml(
     ``<ConversationRelay>`` language, and the primary ``<Language>``. The other
     language stays on the following ``<Language>`` element. The validated call
     preferences are forwarded in Twilio's ``setup.customParameters``.
+
+    When ``mode`` is absent (direct PSTN inbound call), a menu greeting is played
+    offering the caller to press 1 for chat or 2 for the expedition story.
+    When ``mode`` is provided (``chat`` or ``story`` from ``/call``), the direct
+    welcome greeting is used.
     """
     profiles = load_captain_voices()
     params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
     code = params.get("lang")
     if code == "fr":
         primary, secondary = profiles.french, profiles.english
-        greeting = WELCOME_GREETING_FR
+        # PSTN menu greeting when no mode is pre-selected
+        if mode is None:
+            greeting = WELCOME_MENU_FR
+        else:
+            greeting = WELCOME_GREETING_FR
     else:
         primary, secondary = profiles.english, profiles.french
-        greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
+        # PSTN menu greeting when no mode is pre-selected
+        if mode is None:
+            greeting = WELCOME_MENU_EN
+        else:
+            greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
     attributes = voice_profile.conversation_relay_attributes(
         websocket_url=websocket_url,
         profiles=profiles,
