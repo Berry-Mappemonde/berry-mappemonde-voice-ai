@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
-from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
+from starlette.websockets import WebSocketDisconnect
 
 from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import LLMProvider
@@ -53,6 +53,7 @@ from voice_ai.cost_guard.twiml import CREW_DIAL_NUMBER_ENV, configured_crew_dial
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.llm import build_llm_from_env
 from voice_ai.narration import encode_sse, encode_websocket
+from voice_ai.narration.bus import SessionEventBusManager
 from voice_ai.offline_pack import OfflineKnowledgeRetriever
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import (
@@ -124,24 +125,27 @@ def create_captain_app(
     captain = orchestrator
     crew_transfers: dict[str, CrewTransfer] = {}
     finish_transfer = partial(finish_crew_transfer, crew_transfers)
+    session_buses = SessionEventBusManager()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         yield
         for call_sid in list(crew_transfers):
             finish_transfer(call_sid)
-        for call in list(application.state.calls):
+        for call in list(application.state.calls.values()):
             await call.aclose()
         demo = getattr(application.state, "demo_orchestrator", None)
         if demo is not None:
             await demo.aclose()
         await application.state.orchestrator.aclose()
+        session_buses.close()
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
-    application.state.calls = []
+    application.state.calls = {}  # session_id -> CaptainOrchestrator
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
+    application.state.session_buses = session_buses
     reconnects: dict[str, RelayReconnect] = {}
     application.include_router(build_router(cost_guard))
     application.include_router(
@@ -156,13 +160,37 @@ def create_captain_app(
         return JSONResponse(report, status_code=200 if report["status"] == "ok" else 503)
 
     @application.get("/events")
-    async def events(once: bool = False) -> StreamingResponse:
+    async def events(session_id: str | None = None, once: bool = False) -> StreamingResponse:
+        """Stream narration events for a specific session.
+
+        If ``session_id`` is provided, stream from that session's bus.
+        If omitted, stream from the main captain's bus (backward compatibility).
+        The special value "demo" streams from the demo orchestrator's bus.
+        """
+        # Resolve the target bus
+        if session_id == "demo":
+            demo = getattr(application.state, "demo_orchestrator", None)
+            if demo is None:
+                raise HTTPException(status_code=404, detail="demo orchestrator not mounted")
+            target_bus = demo.bus
+            recent_events = demo.recent_events
+        elif session_id is not None:
+            call = application.state.calls.get(session_id)
+            if call is None:
+                raise HTTPException(status_code=404, detail=f"session {session_id} not found")
+            target_bus = call.bus
+            recent_events = call.recent_events
+        else:
+            # Backward compatibility: main captain's bus
+            target_bus = captain.bus
+            recent_events = captain.recent_events
+
         async def frames() -> AsyncIterator[str]:
-            for event in captain.recent_events:
+            for event in recent_events:
                 yield encode_sse(event)
             if once:
                 return
-            queue = captain.bus.subscribe()
+            queue = target_bus.subscribe()
             try:
                 while True:
                     event = await queue.get()
@@ -170,7 +198,7 @@ def create_captain_app(
                         return
                     yield encode_sse(event)
             finally:
-                captain.bus.unsubscribe(queue)
+                target_bus.unsubscribe(queue)
 
         return StreamingResponse(
             frames(),
@@ -179,18 +207,35 @@ def create_captain_app(
         )
 
     @application.websocket("/events")
-    async def events_ws(websocket: WebSocket) -> None:
+    async def events_ws(websocket: WebSocket, session_id: str | None = None) -> None:
         await websocket.accept()
+        # Resolve the target bus (same logic as SSE endpoint)
+        if session_id == "demo":
+            demo = getattr(application.state, "demo_orchestrator", None)
+            if demo is None:
+                return
+            target_bus = demo.bus
+            recent_events = demo.recent_events
+        elif session_id is not None:
+            call = application.state.calls.get(session_id)
+            if call is None:
+                return
+            target_bus = call.bus
+            recent_events = call.recent_events
+        else:
+            target_bus = captain.bus
+            recent_events = captain.recent_events
+
         try:
-            for event in captain.recent_events:
+            for event in recent_events:
                 await websocket.send_text(encode_websocket(event))
         except (WebSocketDisconnect, RuntimeError):
             return
-        queue = captain.bus.subscribe()
+        queue = target_bus.subscribe()
         try:
             await _pump_events(websocket, queue)
         finally:
-            captain.bus.unsubscribe(queue)
+            target_bus.unsubscribe(queue)
 
     @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
@@ -422,7 +467,7 @@ def _socket_closed(task: asyncio.Task[object]) -> bool:
     if task.cancelled():
         return True
     error = task.exception()
-    if isinstance(error, (WebSocketDisconnect, WebSocketDisconnected)):
+    if isinstance(error, WebSocketDisconnect):
         return True
     if error is not None:
         raise error
@@ -460,6 +505,5 @@ async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> No
             with contextlib.suppress(
                 asyncio.CancelledError,
                 WebSocketDisconnect,
-                WebSocketDisconnected,
             ):
                 await task
