@@ -745,18 +745,21 @@ async def handle_captain_relay(
     try:
         call = orchestrator.fork_call()
         app = websocket.scope.get("app")
-        calls = getattr(getattr(app, "state", None), "calls", None)
-        if isinstance(calls, dict):
+        calls_list = getattr(getattr(app, "state", None), "calls", None)
+        calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
+        if isinstance(calls_list, list):
+            calls_list.append(call)
+        if isinstance(calls_dict, dict):
             # Register with a temporary key; will be updated to call_sid in _on_setup
             temp_key = f"pending-{id(call)}"
-            calls[temp_key] = call
+            calls_dict[temp_key] = call
         session = CaptainRelaySession(
             call,
             reconnect=reconnect,
             crew_transfers=crew_transfers,
             call_block_reason=call_block_reason,
             call_usage=call_usage,
-            calls_registry=calls if isinstance(calls, dict) else None,
+            calls_registry=calls_dict if isinstance(calls_dict, dict) else None,
         )
         interrupted = False
         try:
@@ -767,7 +770,15 @@ async def handle_captain_relay(
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
-            # Clean up the calls registry
+            # Clean up the calls registry (both list and dict)
+            app = websocket.scope.get("app")
+            calls_list = getattr(getattr(app, "state", None), "calls", None)
+            calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
+            if isinstance(calls_list, list):
+                for i, orch in enumerate(calls_list):
+                    if orch is session.orchestrator:
+                        calls_list.pop(i)
+                        break
             if session._calls_registry is not None:
                 for key, orch in list(session._calls_registry.items()):
                     if orch is session.orchestrator:

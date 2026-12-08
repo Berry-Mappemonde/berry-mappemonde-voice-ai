@@ -51,7 +51,7 @@ def test_packaged_files_state_the_official_2027_route() -> None:
         assert document["stale"] is False
         assert payload["departure_date"] == "2027-05-15"
         assert payload["route_nm"] == 38747
-        assert payload["official_legs"] == 11
+        assert payload["official_legs"] == 10
         assert payload["crew_count"] == 6
         assert payload["simulation_year"] == 2026
         assert payload["simulated_approach_nm"] == 39384

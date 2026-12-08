@@ -61,12 +61,15 @@ def test_repository_corpus_is_stable() -> None:
         for item in samples
         if item.source.endswith("film_integral_written_2026-10-29.json")
     ]
-    assert len(integral) == 0
+    assert len(integral) == 36
+    assert {item.language for item in integral} == {"en", "fr"}
+    # All integral samples should be marked as narrative
+    assert all(item.is_narrative for item in integral)
     first = audit_repository()
     second = audit_repository()
     assert render_report(first) == render_report(second)
-    assert len(first.results) == 61
-    assert first.passed == 61
+    assert len(first.results) == 97
+    assert first.passed == 97
     assert first.failed == 0
     assert first.exit_code == 0
     assert first.network_calls == 0
@@ -74,7 +77,7 @@ def test_repository_corpus_is_stable() -> None:
     assert _codes(first, "voice_ai/persona/guard.py", "money-refusal", "fr") == ()
     harness = "voice_ai/harness/fixtures/film_chapters.en.json"
     assert _codes(first, harness, "leg-1", "en") == ()
-    # integral_written file is excluded from the corpus (not a spoken fixture)
+    # integral_written file is now included with sentence-by-sentence length linting
 
 
 def test_cli_prints_summary_without_spoken_text(capsys: pytest.CaptureFixture[str]) -> None:
@@ -135,7 +138,7 @@ def test_module_cli_exits_when_the_audit_fails() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stderr == ""
-    assert "samples: 61" in completed.stdout
-    assert "passed: 61" in completed.stdout
+    assert "samples: 97" in completed.stdout
+    assert "passed: 97" in completed.stdout
     assert "failed: 0" in completed.stdout
     assert "network_calls: 0" in completed.stdout

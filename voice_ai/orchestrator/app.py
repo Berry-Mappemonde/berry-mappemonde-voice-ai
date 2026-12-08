@@ -132,7 +132,7 @@ def create_captain_app(
         yield
         for call_sid in list(crew_transfers):
             finish_transfer(call_sid)
-        for call in list(application.state.calls.values()):
+        for call in list(application.state.calls):
             await call.aclose()
         demo = getattr(application.state, "demo_orchestrator", None)
         if demo is not None:
@@ -142,7 +142,8 @@ def create_captain_app(
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
-    application.state.calls = {}  # session_id -> CaptainOrchestrator
+    application.state.calls = []  # list of CaptainOrchestrator (backward compat)
+    application.state._calls_by_session = {}  # session_id -> CaptainOrchestrator
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
     application.state.session_buses = session_buses
@@ -175,7 +176,7 @@ def create_captain_app(
             target_bus = demo.bus
             recent_events = demo.recent_events
         elif session_id is not None:
-            call = application.state.calls.get(session_id)
+            call = application.state._calls_by_session.get(session_id)
             if call is None:
                 raise HTTPException(status_code=404, detail=f"session {session_id} not found")
             target_bus = call.bus
@@ -217,7 +218,7 @@ def create_captain_app(
             target_bus = demo.bus
             recent_events = demo.recent_events
         elif session_id is not None:
-            call = application.state.calls.get(session_id)
+            call = application.state._calls_by_session.get(session_id)
             if call is None:
                 return
             target_bus = call.bus

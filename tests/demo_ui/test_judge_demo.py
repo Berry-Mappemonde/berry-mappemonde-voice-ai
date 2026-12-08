@@ -113,7 +113,7 @@ def test_demo_page_is_local_html(demo_app) -> None:
     assert "spoken_guard" in html
     assert "ai_transparency" in html
     assert "zero_payment" in html
-    assert "EventSource(\"/events\")" in html
+    assert "EventSource(\"/events?session_id=demo\")" in html
     assert "/demo/turn" in html
     assert "/demo/run/" in html
     assert "Hold simulated mic" in html
