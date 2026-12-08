@@ -770,10 +770,9 @@ async def handle_captain_relay(
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
-            # Clean up the calls registry (both list and dict)
+            # Clean up the calls list only (keep _calls_by_session for /events routing)
             app = websocket.scope.get("app")
             calls_list = getattr(getattr(app, "state", None), "calls", None)
-            calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
             if isinstance(calls_list, list):
                 for i, orch in enumerate(calls_list):
                     if orch is session.orchestrator:
