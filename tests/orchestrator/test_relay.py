@@ -110,7 +110,7 @@ def test_websocket_answers_with_a_tool_then_refuses_payment(
             item.get("interruptible") is False for item in refusal if item.get("type") == "text"
         )
         assert fake_llm.calls == []
-        call = client.app.state.calls[-1]
+        call = client.app.state._calls_by_session["CA999"]
         assert call.persona_completions == 0
         assert orchestrator.persona_completions == 0
         assert orchestrator.sms.sent
@@ -196,9 +196,10 @@ def test_two_sockets_do_not_share_language_or_history(
         weather = _read_until_contains(socket_b, _SPOKEN_LATITUDE)
         assert _SPOKEN_LATITUDE in _spoken(weather)
         assert "français" not in _spoken(weather)
-        calls = client.app.state.calls
-        assert len(calls) == 2
-        call_a, call_b = calls
+        calls_dict = client.app.state._calls_by_session
+        assert len(calls_dict) == 2
+        call_a = calls_dict["CA-A"]
+        call_b = calls_dict["CA-B"]
         assert call_a is not call_b
         assert call_a is not orchestrator
         assert call_b is not orchestrator
