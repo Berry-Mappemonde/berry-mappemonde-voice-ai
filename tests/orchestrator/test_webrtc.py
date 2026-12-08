@@ -461,7 +461,8 @@ def test_ws_validates_the_public_wss_url_before_consuming_the_token(
         ):
             pytest.fail("Invalid WebSocket signature was accepted")
         assert rejected.value.code == 1008
-    assert client.app.state.calls == []
+    # Main captain remains at index 0; no forked call was added
+    assert len(client.app.state.calls) == 1
 
     signed_url = public_url.replace("/ws?", "/ws/?") if trailing_slash else public_url
     headers = {
