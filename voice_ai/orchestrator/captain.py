@@ -352,7 +352,8 @@ class CaptainOrchestrator:
         """One call. History, language, and the narration cursor are new.
 
         The tool registry, snapshot directory, model, caller-memory store,
-        reconnect store, SMS sender, and event bus stay shared.
+        reconnect store, and SMS sender stay shared. Each call gets its own
+        event bus for narration event isolation.
         """
 
         return CaptainOrchestrator(
@@ -372,7 +373,7 @@ class CaptainOrchestrator:
             llm_model=self._llm_model,
             memory_ttl_seconds=self._memory_ttl_seconds,
             reconnect_window_seconds=self.sessions.window_seconds,
-            bus=self.bus,
+            bus=EventBus(),
             owns_llm=False,
             owns_memory=False,
             persist_memory=self._persist_memory,

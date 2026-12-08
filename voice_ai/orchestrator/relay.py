@@ -124,6 +124,7 @@ class CaptainRelaySession:
         crew_transfers: dict[str, CrewTransfer] | None = None,
         call_block_reason: Callable[[], str | None] | None = None,
         call_usage: CallUsage | None = None,
+        calls_registry: dict[str, CaptainOrchestrator] | None = None,
     ) -> None:
         if isinstance(words_per_minute, bool) or not isinstance(words_per_minute, (int, float)):
             raise TypeError("words_per_minute must be a number")
@@ -152,6 +153,7 @@ class CaptainRelaySession:
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
+        self._calls_registry = calls_registry
 
     @property
     def history(self) -> list[dict[str, str]]:
@@ -230,6 +232,13 @@ class CaptainRelaySession:
         call_sid = message.get("callSid")
         if isinstance(call_sid, str) and call_sid.strip():
             self.call_id = call_sid.strip()
+            # Register this call's orchestrator in the app's calls registry for /events routing
+            if self._calls_registry is not None:
+                # Remove any temporary entry for this orchestrator
+                for key, orch in list(self._calls_registry.items()):
+                    if orch is self.orchestrator:
+                        del self._calls_registry[key]
+                self._calls_registry[self.call_id] = self.orchestrator
         self.caller_id = _caller_id(message)
         called = message.get("to")
         call_type = message.get("callType")
@@ -782,15 +791,21 @@ async def handle_captain_relay(
     try:
         call = orchestrator.fork_call()
         app = websocket.scope.get("app")
-        calls = getattr(getattr(app, "state", None), "calls", None)
-        if isinstance(calls, list):
-            calls.append(call)
+        calls_list = getattr(getattr(app, "state", None), "calls", None)
+        calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
+        if isinstance(calls_list, list):
+            calls_list.append(call)
+        if isinstance(calls_dict, dict):
+            # Register with a temporary key; will be updated to call_sid in _on_setup
+            temp_key = f"pending-{id(call)}"
+            calls_dict[temp_key] = call
         session = CaptainRelaySession(
             call,
             reconnect=reconnect,
             crew_transfers=crew_transfers,
             call_block_reason=call_block_reason,
             call_usage=call_usage,
+            calls_registry=calls_dict if isinstance(calls_dict, dict) else None,
         )
         interrupted = False
         try:
@@ -801,6 +816,18 @@ async def handle_captain_relay(
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
+            # Clean up the calls list only (keep _calls_by_session for /events routing)
+            app = websocket.scope.get("app")
+            calls_list = getattr(getattr(app, "state", None), "calls", None)
+            if isinstance(calls_list, list):
+                for i, orch in enumerate(calls_list):
+                    if orch is session.orchestrator:
+                        calls_list.pop(i)
+                        break
+            if session._calls_registry is not None:
+                for key, orch in list(session._calls_registry.items()):
+                    if orch is session.orchestrator:
+                        del session._calls_registry[key]
         if (
             interrupted and not session.transfer_sent
             and session.preferences is not None and session.call_id != "call"

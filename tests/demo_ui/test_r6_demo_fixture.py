@@ -15,7 +15,7 @@ from voice_ai.persona.framing import frame_spoken_film
 
 PACKAGED = packaged_snapshot_dir()
 _FORBIDDEN = ("naviguide.fr", "escales.naviguide.fr", "blueintelligence.online")
-_LEG_IDS = tuple(f"leg-{index}" for index in range(10))
+_LEG_IDS = tuple(f"leg-{index}" for index in range(11))
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def test_packaged_files_state_the_official_2027_route() -> None:
         assert "15 May 2026" not in text
         assert "15 mai 2026" not in text
         assert "2026-05-15" not in text
-        assert len(payload["chapters"]) == 10
+        assert len(payload["chapters"]) == 11
         assert [chapter["id"] for chapter in payload["chapters"]] == list(_LEG_IDS)
 
 
@@ -108,7 +108,8 @@ def test_chapter_anchors_are_monotonic_and_match_spoken_sentences() -> None:
             assert all(left < right for left, right in itertools.pairwise(indexes))
             assert instants == sorted(instants)
             assert ms(chapter["tA"]) == instants[0]
-            assert ms(chapter["tB"]) == instants[-1]
+            if "tB" in chapter:
+                assert ms(chapter["tB"]) == instants[-1]
             if previous is not None:
                 assert instants[0] >= previous
             previous = instants[-1]

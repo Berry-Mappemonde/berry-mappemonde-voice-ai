@@ -421,7 +421,7 @@ def test_twiml_preferences_and_bilingual_settings_reach_signed_relay(client, mon
         assert first_line["type"] == "text"
         assert first_line["token"]
         assert "<" not in first_line["token"]
-        call = client.app.state.calls[-1]
+        call = client.app.state._calls_by_session[CALL_ID]
         assert call.language == "fr"
         assert call.narration.language == "fr"
         assert call._story_minutes == 2
@@ -461,7 +461,8 @@ def test_ws_validates_the_public_wss_url_before_consuming_the_token(
         ):
             pytest.fail("Invalid WebSocket signature was accepted")
         assert rejected.value.code == 1008
-    assert client.app.state.calls == []
+    # No forked call was added
+    assert len(client.app.state.calls) == 0
 
     signed_url = public_url.replace("/ws?", "/ws/?") if trailing_slash else public_url
     headers = {
@@ -470,10 +471,10 @@ def test_ws_validates_the_public_wss_url_before_consuming_the_token(
         "X-Forwarded-Proto": "http",
     }
     with client.websocket_connect(path, headers=headers) as socket:
-        socket.send_json({"type": "setup", "customParameters": {"lang": "fr", "mode": "chat"}})
+        socket.send_json({"type": "setup", "customParameters": {"lang": "fr", "mode": "chat"}, "callSid": CALL_ID})
         socket.send_json({"type": "prompt", "voicePrompt": "Bonjour", "last": True})
         assert socket.receive_json()["type"] == "text"
-        call = client.app.state.calls[-1]
+        call = client.app.state._calls_by_session[CALL_ID]
         assert call.language == "fr"
         assert call.narration.spoken == ()
 
@@ -502,7 +503,7 @@ def test_signed_reconnect_checks_call_sid_and_keeps_the_original_deadline(
         if reconnect_sid == CALL_ID:
             socket.send_json({"type": "prompt", "voicePrompt": "Bonjour", "last": True})
             assert socket.receive_json()["type"] == "text"
-            call = client.app.state.calls[-1]
+            call = client.app.state._calls_by_session[CALL_ID]
             assert call.language == "fr"
             assert call.narration.spoken == ()
             reconnect = sessions.call_args.kwargs["reconnect"]

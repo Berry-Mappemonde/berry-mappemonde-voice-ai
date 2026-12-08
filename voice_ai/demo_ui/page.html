@@ -338,7 +338,7 @@ footer {
     }
   }
 
-  var source = new EventSource("/events");
+  var source = new EventSource("/events?session_id=demo");
   for (var n = 0; n < eventNames.length; n += 1) {
     source.addEventListener(eventNames[n], onFrame);
   }

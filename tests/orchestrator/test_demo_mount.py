@@ -119,15 +119,16 @@ def test_explicit_flag_serves_demo_and_keeps_the_phone_captain(
                 }
             )
             spoken = _read_until_last(websocket)
+            # Check call registry while websocket is still open
+            call = application.state._calls_by_session["CA999"]
+            assert call._llm is recorder
+            assert call._caller_salt == LIVE_SALT
         assert spoken
         assert application.state.demo_orchestrator.llm_calls == 1
         assert recorder.calls
         assert EMAIL not in recorder.calls[-1]
         assert PHONE not in recorder.calls[-1]
         assert "[redacted]" in recorder.calls[-1]
-        call = application.state.calls[-1]
-        assert call._llm is recorder
-        assert call._caller_salt == LIVE_SALT
         stored = json.dumps(call.history)
         assert EMAIL not in stored
         assert PHONE not in stored
@@ -157,9 +158,10 @@ def test_env_flag_serves_demo_and_keeps_the_phone_captain(
                 }
             )
             _read_until_last(websocket)
+            call = application.state._calls_by_session["CA999"]
+            assert call._llm is recorder
+            assert call._caller_salt == LIVE_SALT
         assert recorder.calls == ["How deep is the uncharted trench?"]
-        assert application.state.calls[-1]._llm is recorder
-        assert application.state.calls[-1]._caller_salt == LIVE_SALT
         assert application.state.demo_orchestrator.llm_calls == 0
 
 

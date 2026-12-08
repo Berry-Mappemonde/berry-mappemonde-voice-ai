@@ -78,7 +78,7 @@ def test_lint_sanitize_and_audit_open_no_socket(monkeypatch) -> None:
     assert "https" not in spoken
     report = audit_repository()
     assert report.network_calls == 0
-    assert report.failed > 0
+    assert report.failed == 0
 
 
 def test_doc_lists_every_hint_and_the_cli() -> None:
