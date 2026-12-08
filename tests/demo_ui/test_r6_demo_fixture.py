@@ -15,7 +15,7 @@ from voice_ai.persona.framing import frame_spoken_film
 
 PACKAGED = packaged_snapshot_dir()
 _FORBIDDEN = ("naviguide.fr", "escales.naviguide.fr", "blueintelligence.online")
-_LEG_IDS = tuple(f"leg-{index}" for index in range(10))
+_LEG_IDS = tuple(f"leg-{index}" for index in range(11))
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def test_packaged_files_state_the_official_2027_route() -> None:
         assert document["stale"] is False
         assert payload["departure_date"] == "2027-05-15"
         assert payload["route_nm"] == 38747
-        assert payload["official_legs"] == 10
+        assert payload["official_legs"] == 11
         assert payload["crew_count"] == 6
         assert payload["simulation_year"] == 2026
         assert payload["simulated_approach_nm"] == 39384
@@ -59,7 +59,7 @@ def test_packaged_files_state_the_official_2027_route() -> None:
         assert "15 May 2026" not in text
         assert "15 mai 2026" not in text
         assert "2026-05-15" not in text
-        assert len(payload["chapters"]) == 10
+        assert len(payload["chapters"]) == 11
         assert [chapter["id"] for chapter in payload["chapters"]] == list(_LEG_IDS)
 
 

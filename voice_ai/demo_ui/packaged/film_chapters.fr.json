@@ -8,7 +8,7 @@
     "style": "spoken",
     "departure_date": "2027-05-15",
     "route_nm": 38747,
-    "official_legs": 10,
+    "official_legs": 11,
     "crew_count": 6,
     "simulation_year": 2026,
     "simulation_label": "simulation virtuelle de 2026",
@@ -287,6 +287,33 @@
           }
         ],
         "text": "La dernière étape officielle quitte Europa et revient à La Rochelle."
+      },
+      {
+        "id": "leg-10",
+        "tA": "2028-05-31T22:50:43Z",
+        "tB": "2028-06-02T18:00:00Z",
+        "fromName": "La Rochelle",
+        "toName": "Saint-Maur",
+        "latitude": 46.159,
+        "longitude": -1.152,
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2028-05-31T22:50:43Z",
+            "place": "La Rochelle",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 63,
+            "t": "2028-06-02T18:00:00Z",
+            "place": "Saint-Maur",
+            "kind": "arrive"
+          }
+        ],
+        "text": "L'expédition revient par la route de La Rochelle à Saint-Maur, bouclant le voyage."
       }
     ]
   }
