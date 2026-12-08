@@ -278,10 +278,16 @@ class InProcessSocket:
 
 
 class EventStream:
-    """SSE ``/events`` reader. Cancelling it unsubscribes the narration bus."""
+    """SSE ``/events`` reader. Cancelling it unsubscribes the narration bus.
 
-    def __init__(self, app: Any) -> None:
+    ``session_id`` selects one forked call (``/events?session_id=``). Omitting
+    it reads the parent captain's bus and nothing from the other sessions.
+    """
+
+    def __init__(self, app: Any, *, session_id: str | None = None, port: int = 50001) -> None:
         self._app = app
+        self.session_id = session_id
+        self._port = port
         self.status = 0
         self.events: list[dict[str, Any]] = []
         self.decode_errors = 0
@@ -317,7 +323,10 @@ class EventStream:
         return False
 
     async def _drive(self) -> None:
-        await self._app(http_scope("/events", port=50001), self._receive, self._send)
+        query = ""
+        if self.session_id is not None:
+            query = "session_id=" + quote(self.session_id, safe="")
+        await self._app(http_scope("/events", query=query, port=self._port), self._receive, self._send)
 
     async def _receive(self) -> dict[str, Any]:
         if not self._request_sent:
