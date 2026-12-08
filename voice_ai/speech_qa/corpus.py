@@ -190,7 +190,7 @@ def _film_paths(root: Path) -> list[Path]:
         if not path.is_file():
             continue
         name = path.name.lower()
-        if name.startswith("film_"):
+        if name.startswith("film_") and "integral_written" not in name:
             paths.append(path)
     return sorted(paths, key=lambda item: item.relative_to(root).as_posix())
 
