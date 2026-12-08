@@ -188,8 +188,8 @@ def test_websocket_refuses_an_issued_token_when_switch_trips(
         ):
             pytest.fail("blocked call was accepted")
         assert closed.value.code == 1008
-        # Main captain remains at index 0; no forked call was added
-        assert len(app.state.calls) == 1
+        # No forked call was added
+        assert len(app.state.calls) == 0
 
 
 @pytest.mark.parametrize(
@@ -237,8 +237,8 @@ def test_concurrency_cap_is_rechecked_on_the_socket_and_releases_on_disconnect(
                 pytest.fail("relay admitted more than one call")
             assert closed.value.code == 1008
         with client.websocket_connect(f"/ws?token={tokens.issue()}"):
-            # Main captain at index 0 + 1 forked call (first call cleaned up)
-            assert len(app.state.calls) == 2
+            # 1 forked call (first call cleaned up, no main captain in list)
+            assert len(app.state.calls) == 1
 
 
 def test_web_session_minutes_accumulate_and_end_the_active_call(

@@ -108,7 +108,8 @@ def test_chapter_anchors_are_monotonic_and_match_spoken_sentences() -> None:
             assert all(left < right for left, right in itertools.pairwise(indexes))
             assert instants == sorted(instants)
             assert ms(chapter["tA"]) == instants[0]
-            assert ms(chapter["tB"]) == instants[-1]
+            if "tB" in chapter:
+                assert ms(chapter["tB"]) == instants[-1]
             if previous is not None:
                 assert instants[0] >= previous
             previous = instants[-1]

@@ -291,7 +291,6 @@
       {
         "id": "leg-10",
         "tA": "2028-05-31T22:50:43Z",
-        "tB": "2028-06-02T18:00:00Z",
         "fromName": "La Rochelle",
         "toName": "Saint-Maur",
         "latitude": 46.159,
@@ -305,15 +304,9 @@
             "t": "2028-05-31T22:50:43Z",
             "place": "La Rochelle",
             "kind": "depart"
-          },
-          {
-            "charIdx": 63,
-            "t": "2028-06-02T18:00:00Z",
-            "place": "Saint-Maur",
-            "kind": "arrive"
           }
         ],
-        "text": "L'expédition revient par la route de La Rochelle à Saint-Maur, bouclant le voyage."
+        "text": "L'expédition revient de La Rochelle à Saint-Maur, bouclant le voyage."
       }
     ]
   }

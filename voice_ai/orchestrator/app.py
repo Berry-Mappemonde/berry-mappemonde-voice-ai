@@ -132,8 +132,7 @@ def create_captain_app(
         yield
         for call_sid in list(crew_transfers):
             finish_transfer(call_sid)
-        # Close forked calls (skip index 0 which is the main captain, closed separately)
-        for call in list(application.state.calls)[1:]:
+        for call in list(application.state.calls):
             await call.aclose()
         demo = getattr(application.state, "demo_orchestrator", None)
         if demo is not None:
@@ -143,7 +142,7 @@ def create_captain_app(
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
-    application.state.calls = [captain]  # list of CaptainOrchestrator (backward compat); main captain at index 0
+    application.state.calls = []  # list of forked CaptainOrchestrator only (no main captain)
     application.state._calls_by_session = {}  # session_id -> CaptainOrchestrator
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
@@ -179,7 +178,7 @@ def create_captain_app(
         elif session_id is not None:
             call = application.state._calls_by_session.get(session_id)
             if call is None:
-                raise HTTPException(status_code=404, detail=f"session {session_id} not found")
+                raise HTTPException(status_code=404, detail="session not found")
             target_bus = call.bus
             recent_events = call.recent_events
         else:
