@@ -770,7 +770,7 @@ async def handle_captain_relay(
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
-            # Clean up the calls list only (keep _calls_by_session for /events routing)
+            # Forget this call. A viewer who asks for it after this gets a 404.
             app = websocket.scope.get("app")
             calls_list = getattr(getattr(app, "state", None), "calls", None)
             if isinstance(calls_list, list):
