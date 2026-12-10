@@ -513,6 +513,8 @@ async def test_dtmf_ignored_while_a_turn_is_in_flight(orchestrator: CaptainOrche
         "Récit s'il vous plaît",
         "Raconte-moi le récit.",
         "Oui, le récit, merci.",
+        "Yes please, the story.",
+        "Oui, merci, le récit.",
     ],
 )
 def test_menu_selects_story_accepts_polite_menu_words(phrase: str):
@@ -562,6 +564,8 @@ async def test_language_switch_keeps_the_menu_open(orchestrator: CaptainOrchestr
         await _say(session, socket, phrase, "fr-FR")
         assert session.orchestrator.language == "fr"
         assert session._welcome_menu is True
+        # The options are repeated in the new language.
+        assert "dites récit ou appuyez sur 2" in _spoken(socket.sent)
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
         assert session.preferences is not None
         assert session.preferences.get("mode") == "story"

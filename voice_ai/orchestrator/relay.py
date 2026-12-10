@@ -46,6 +46,8 @@ from voice_ai.app.language import (
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import (
+    MENU_OPTIONS_EN,
+    MENU_OPTIONS_FR,
     call_parameters,
     call_seconds,
     signed_relay_url,
@@ -461,11 +463,8 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
-        if (
-            self._welcome_menu
-            and self.preferences is not None
-            and not language_only_request(voice)
-        ):
+        menu_kept = self._welcome_menu and language_only_request(voice)
+        if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
                 self.preferences["mode"] = "story"
             self._welcome_menu = False
@@ -476,6 +475,10 @@ class CaptainRelaySession:
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
         if token:
             await self._send_text(websocket, generation, token, **extra)
+        if menu_kept:
+            # The menu was played in the old language: repeat its options.
+            options = MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
+            await self._send_text(websocket, generation, " " + options, **extra)
         await self._send_text(websocket, generation, "", last=True, **extra)
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:

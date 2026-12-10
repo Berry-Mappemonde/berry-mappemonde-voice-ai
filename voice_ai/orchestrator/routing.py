@@ -299,7 +299,8 @@ def menu_selects_story(text: str) -> bool:
     if not isinstance(text, str):
         return False
     folded = _fold_accents(normalize_utterance(text))
-    folded = _strip_words(folded, _MENU_LEADING, leading=True)
+    # "Yes please, the story": a polite word can come first too.
+    folded = _strip_words(folded, _MENU_LEADING + _MENU_TRAILING, leading=True)
     folded = _strip_words(folded, _MENU_TRAILING, leading=False)
     return bool(folded) and folded in _MENU_STORY_UTTERANCES
 
