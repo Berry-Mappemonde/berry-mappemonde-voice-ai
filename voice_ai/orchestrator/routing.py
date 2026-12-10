@@ -224,6 +224,39 @@ def wants_narration(text: str) -> bool:
     return _contains(normalize_utterance(text), _NARRATION)
 
 
+# Whole utterances the open PSTN menu treats as digit 2. Longer sentences
+# stay on the normal router. ``normalize_utterance`` already folds case
+# and turns punctuation into spaces.
+_MENU_STORY_UTTERANCES = frozenset(
+    {
+        "story",
+        "the story",
+        "recit",
+        "le recit",
+        "récit",
+        "le récit",
+    }
+)
+
+
+def menu_selects_story(text: str) -> bool:
+    """True when an open PSTN menu should treat ``text`` as pressing 2.
+
+    The utterance must be only ``story``, ``the story``, ``récit``, or
+    ``le récit``. Any case is accepted, and punctuation around the words
+    is ignored. ``Tell me the story`` and ``le récit, s'il vous plaît``
+    are longer sentences and return False.
+    """
+
+    if not isinstance(text, str):
+        return False
+    folded = normalize_utterance(text)
+    if not folded:
+        return False
+    plain = folded.replace("é", "e").replace("è", "e").replace("ê", "e")
+    return folded in _MENU_STORY_UTTERANCES or plain in _MENU_STORY_UTTERANCES
+
+
 def unavailable_topic(text: str) -> bool:
     """True when the caller asks for ETA, marina, or zone data we do not have."""
 

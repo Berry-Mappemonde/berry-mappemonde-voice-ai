@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -9,9 +10,10 @@ from starlette.testclient import TestClient
 
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
-from voice_ai.app.twiml import PSTN_WELCOME_MENU_NUMBER
+from voice_ai.app.twiml import PSTN_WELCOME_MENU_NUMBER, WELCOME_MENU_EN, WELCOME_MENU_FR
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
 from voice_ai.orchestrator.relay import CaptainRelaySession
+from voice_ai.orchestrator.routing import menu_selects_story
 
 _CALLER = "+15550001111"
 FORM_PSTN = {"CallSid": "CA-PSTN", "From": _CALLER, "To": PSTN_WELCOME_MENU_NUMBER}
@@ -365,6 +367,135 @@ async def test_client_setup_without_mode_still_starts_narration(orchestrator: Ca
         assert session._welcome_menu is False
         assert session._stream_task is not None
         assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
+
+def test_welcome_menu_copy_names_the_bare_story_words():
+    """The greetings tell the caller the words that select the story."""
+    assert "say story" in WELCOME_MENU_EN
+    assert "dites récit" in WELCOME_MENU_FR
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "story",
+        "Story.",
+        "STORY",
+        "the story",
+        "The story.",
+        "THE STORY!",
+        "récit",
+        "Récit.",
+        "RÉCIT",
+        "le récit",
+        "Le récit.",
+        "LE RÉCIT!",
+        "recit",
+        "le recit",
+    ],
+)
+def test_menu_selects_story_accepts_bare_menu_words(phrase: str):
+    assert menu_selects_story(phrase) is True
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Tell me the story",
+        "Le récit, s'il vous plaît",
+        "Where is the boat?",
+        "Tell me about the voyage",
+        "a story",
+        "stories",
+    ],
+)
+def test_menu_selects_story_rejects_longer_sentences(phrase: str):
+    assert menu_selects_story(phrase) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phrase",
+    ["story", "Story.", "the story", "The story!", "récit", "Récit.", "le récit", "Le récit."],
+)
+async def test_open_menu_bare_story_word_starts_narration(
+    orchestrator: CaptainOrchestrator, phrase: str
+):
+    """Words from the menu greetings start the film the same way digit 2 does."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    lang = "fr-FR" if "récit" in phrase.casefold() else "en-US"
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(
+            socket,
+            json.dumps(
+                {"type": "prompt", "voicePrompt": phrase, "lang": lang, "last": True}
+            ),
+        )
+        assert session._welcome_menu is False
+        assert session.preferences is not None
+        assert session.preferences.get("mode") == "story"
+        assert session._stream_task is not None
+        assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_spoken_question_closes_the_menu(orchestrator: CaptainOrchestrator):
+    """After a question, digit 2 does not start the film and digit 1 stays quiet."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(
+            socket,
+            json.dumps(
+                {
+                    "type": "prompt",
+                    "voicePrompt": "Where is the boat?",
+                    "lang": "en-US",
+                    "last": True,
+                }
+            ),
+        )
+        if session._stream_task:
+            await session._stream_task
+        assert session._welcome_menu is False
+        assert session.preferences is not None
+        assert session.preferences.get("mode") != "story"
+        sent_before = len(socket.sent)
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
+        assert session.preferences.get("mode") != "story"
+        assert session._stream_task is None or session._stream_task.done()
+        spoken = _spoken(socket.sent[sent_before:])
+        assert "listening" not in spoken.lower()
+        assert "écoute" not in spoken.lower()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_dtmf_ignored_while_a_turn_is_in_flight(orchestrator: CaptainOrchestrator):
+    """Digit 1 does not talk over an answer that is still streaming."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+
+    async def _hang() -> None:
+        await asyncio.Event().wait()
+
+    try:
+        await session.on_message(socket, _pstn_setup())
+        session._stream_task = asyncio.create_task(_hang())
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
+        assert session._welcome_menu is True
+        assert session.preferences is not None
+        assert "mode" not in session.preferences
+        assert _spoken(socket.sent) == ""
     finally:
         await session.aclose()
 
