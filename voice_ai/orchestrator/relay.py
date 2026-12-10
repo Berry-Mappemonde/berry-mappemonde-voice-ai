@@ -12,7 +12,12 @@ interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
 sentence that was actually heard, and any chunk still queued is discarded.
 A resume then starts with a short English or French cue.
 
-DTMF is ignored. No payment is taken.
+DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
+absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
+or ``le récit`` starts the film the same way digit 2 does. The first spoken
+turn that does not start the film closes the menu. Digits pressed while a
+turn is still streaming are ignored. Every other call ignores DTMF. No
+payment is taken.
 """
 
 from __future__ import annotations
@@ -38,7 +43,13 @@ from voice_ai.app.language import (
 )
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
-from voice_ai.app.twiml import call_parameters, call_seconds, signed_relay_url
+from voice_ai.app.twiml import (
+    call_parameters,
+    call_seconds,
+    signed_relay_url,
+    use_pstn_welcome_menu,
+)
+from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
@@ -58,6 +69,11 @@ from voice_ai.narration.pacing import (
 )
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
+from voice_ai.orchestrator.routing import (
+    menu_selects_story,
+    story_duration_preference,
+    wants_narration,
+)
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona.film import SpokenLine
 from voice_ai.security.signatures import signature_is_valid, signatures_required
@@ -65,6 +81,18 @@ from voice_ai.voice.glossary import normalize_lang
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+
+
+def _spoken_story_request(voice: str) -> bool:
+    """True when the normal router will start the film for this utterance."""
+
+    if wants_narration(voice):
+        return True
+    return (
+        story_duration_preference(voice, full_film_seconds=FULL_NARRATION_SECONDS)
+        is not None
+    )
+
 
 _UNAUTHORIZED_CLOSE = 1008
 _GUARD_POLL_SECONDS = 0.25
@@ -150,6 +178,7 @@ class CaptainRelaySession:
         self._narrating = False
         self._resume_after_answer = False
         self._resume_cue = False
+        self._welcome_menu = False
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
@@ -216,6 +245,9 @@ class CaptainRelaySession:
             return
         if kind == "dtmf":
             logger.info("conversation relay dtmf received")
+            digit = message.get("digit")
+            if isinstance(digit, str) and digit.strip():
+                await self._on_dtmf(websocket, digit.strip())
             return
         if kind == "error":
             logger.warning("conversation relay session reported an error")
@@ -265,7 +297,16 @@ class CaptainRelaySession:
             initial = canonical_language(self.preferences.get("lang")) or "en-US"
             if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
-        if self.preferences.get("mode") == "chat":
+        mode = self.preferences.get("mode")
+        if mode == "chat":
+            return
+        self._welcome_menu = use_pstn_welcome_menu(
+            called=called,
+            caller=self.caller_id,
+            mode=mode,
+            call_type=call_type,
+        )
+        if self._welcome_menu:
             return
         self._resume_after_answer = False
         self._resume_cue = False
@@ -298,6 +339,13 @@ class CaptainRelaySession:
         requested = prompt_language(message, voice)
         if requested is not None:
             await self.switch_language(websocket, requested)
+        if self._welcome_menu and menu_selects_story(voice):
+            await self._begin_menu_story(websocket)
+            return
+        if self._welcome_menu and not _spoken_story_request(voice):
+            # A question is the caller's choice. Close the menu before the
+            # answer streams, so a later digit cannot start the film.
+            self._welcome_menu = False
         prior = [dict(turn) for turn in self.orchestrator.history]
         self.orchestrator.history.append(
             {"role": "user", "content": self.orchestrator.stored_user_text(voice)}
@@ -307,6 +355,43 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(
             self._run_turn(websocket, voice, prior, generation, resume_film)
         )
+
+    async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
+        """DTMF 1 stays in chat. DTMF 2 starts the story. Other calls ignore digits."""
+
+        if not self._welcome_menu or self.preferences is None:
+            return
+        if self._stream_task is not None and not self._stream_task.done():
+            logger.info("dtmf digit ignored while a turn is in flight")
+            return
+        if digit == "1":
+            self._welcome_menu = False
+            self.preferences["mode"] = "chat"
+            token = (
+                "Je vous écoute. Que puis-je pour vous ?"
+                if self.language == "fr-FR"
+                else "I'm listening. What would you like to know?"
+            )
+            await self._send_json(
+                websocket, {"type": "text", "token": token, "last": True}
+            )
+            return
+        if digit == "2":
+            await self._begin_menu_story(websocket)
+            return
+        logger.info("dtmf digit ignored")
+
+    async def _begin_menu_story(self, websocket: WebSocket) -> None:
+        """Start the film the way digit 2 does, and close the menu."""
+
+        self._welcome_menu = False
+        if self.preferences is not None:
+            self.preferences["mode"] = "story"
+        self._resume_after_answer = False
+        self._resume_cue = False
+        await self._cancel_stream()
+        generation = self._generation
+        self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
@@ -365,6 +450,10 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
+        if self._welcome_menu and self.preferences is not None:
+            if turn.story_duration is not None or turn.start_narration:
+                self.preferences["mode"] = "story"
+            self._welcome_menu = False
         self._ensure_current(generation)
         extra: dict[str, object] = (
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}

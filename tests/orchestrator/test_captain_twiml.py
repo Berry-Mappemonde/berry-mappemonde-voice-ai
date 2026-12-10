@@ -50,8 +50,10 @@ def client(orchestrator: CaptainOrchestrator):
         yield test_client
 
 
-def _relay(client: TestClient) -> tuple[ElementTree.Element, dict[str, dict[str, str]]]:
-    response = client.post("/twiml", data=FORM, headers={"X-Twilio-Signature": SIGNATURE})
+def _relay(client: TestClient, **extra_form: str) -> tuple[ElementTree.Element, dict[str, dict[str, str]]]:
+    form = {**FORM, **extra_form}
+    signature = compute_signature(AUTH_TOKEN, PUBLIC_BASE_URL.rstrip("/") + "/twiml", form)
+    response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/xml")
     root = ElementTree.fromstring(response.text)
@@ -67,7 +69,7 @@ def test_twiml_uses_v4_bilingual_voices_nova3_and_hints(
 ) -> None:
     monkeypatch.setenv("ELEVENLABS_VOICE_ID_EN", EN_VOICE)
     monkeypatch.setenv("ELEVENLABS_VOICE_ID_FR", FR_VOICE)
-    relay, languages = _relay(client)
+    relay, languages = _relay(client, mode="chat")
 
     assert relay.attrib["language"] == "en-US"
     assert relay.attrib["ttsProvider"] == "ElevenLabs"
