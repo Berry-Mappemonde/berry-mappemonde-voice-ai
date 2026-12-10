@@ -14,8 +14,10 @@ A resume then starts with a short English or French cue.
 
 DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
 absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
-or ``le récit`` starts the film the same way digit 2 does. The first spoken
-turn that does not start the film closes the menu. Digits pressed while a
+or ``le récit`` starts the film the same way digit 2 does, including with a
+polite "please" / "s'il vous plaît" or a leading "tell me" / "raconte-moi".
+The first spoken turn that does not start the film closes the menu, except a
+turn that only switches language. Digits pressed while a
 turn is still streaming are ignored. Every other call ignores DTMF. No
 payment is taken.
 """
@@ -68,7 +70,11 @@ from voice_ai.narration.pacing import (
     resume_announcement,
 )
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
-from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
+from voice_ai.orchestrator.captain import (
+    CaptainOrchestrator,
+    language_only_request,
+    redact_stored_text,
+)
 from voice_ai.orchestrator.routing import (
     menu_selects_story,
     story_duration_preference,
@@ -342,9 +348,14 @@ class CaptainRelaySession:
         if self._welcome_menu and menu_selects_story(voice):
             await self._begin_menu_story(websocket)
             return
-        if self._welcome_menu and not _spoken_story_request(voice):
+        if (
+            self._welcome_menu
+            and not _spoken_story_request(voice)
+            and not language_only_request(voice)
+        ):
             # A question is the caller's choice. Close the menu before the
-            # answer streams, so a later digit cannot start the film.
+            # answer streams, so a later digit cannot start the film. A bare
+            # language switch is not a choice, so the menu stays open.
             self._welcome_menu = False
         prior = [dict(turn) for turn in self.orchestrator.history]
         self.orchestrator.history.append(
@@ -450,7 +461,11 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
-        if self._welcome_menu and self.preferences is not None:
+        if (
+            self._welcome_menu
+            and self.preferences is not None
+            and not language_only_request(voice)
+        ):
             if turn.story_duration is not None or turn.start_narration:
                 self.preferences["mode"] = "story"
             self._welcome_menu = False
