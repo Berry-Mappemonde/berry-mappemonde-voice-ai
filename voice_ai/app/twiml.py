@@ -39,15 +39,17 @@ WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Ma
 # Menu only for this inbound PSTN number when the call has no mode.
 PSTN_WELCOME_MENU_NUMBER = "+15069014525"
 # PSTN welcome menu greetings (when no mode is pre-selected)
-WELCOME_MENU_EN = (
-    "Captain speaking. Welcome aboard Berry-Mappemonde. "
+MENU_OPTIONS_EN = (
     "To chat or ask a question, press 1 or simply speak. "
     "For the expedition story, say story or press 2."
 )
-WELCOME_MENU_FR = (
-    "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde. "
+MENU_OPTIONS_FR = (
     "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
     "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
+)
+WELCOME_MENU_EN = "Captain speaking. Welcome aboard Berry-Mappemonde. " + MENU_OPTIONS_EN
+WELCOME_MENU_FR = (
+    "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde. " + MENU_OPTIONS_FR
 )
 TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"

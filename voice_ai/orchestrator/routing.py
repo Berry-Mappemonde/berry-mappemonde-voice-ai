@@ -239,22 +239,70 @@ _MENU_STORY_UTTERANCES = frozenset(
 )
 
 
+# Polite words a caller may put around the menu word. They are matched on
+# whole words after ``_fold_accents(normalize_utterance(...))``.
+_MENU_LEADING = (
+    "tell me",
+    "raconte-moi",
+    "racontez-moi",
+    "raconte moi",
+    "racontez moi",
+    "raconte",
+    "racontez",
+    "yes",
+    "oui",
+    "ok",
+    "okay",
+)
+_MENU_TRAILING = (
+    "please",
+    "thank you",
+    "thanks",
+    "s il vous plait",
+    "s il te plait",
+    "merci",
+)
+
+
+# French accents only, so this module keeps its standard-library-light imports.
+_ACCENTS = str.maketrans("àâäçéèêëîïôöùûüÿœ", "aaaceeeeiioouuuyœ")
+
+
+def _fold_accents(text: str) -> str:
+    return text.translate(_ACCENTS)
+
+
+def _strip_words(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
+    changed = True
+    while changed and text:
+        changed = False
+        for phrase in phrases:
+            if leading and (text == phrase or text.startswith(phrase + " ")):
+                text = text[len(phrase) :].strip()
+                changed = True
+            elif not leading and (text == phrase or text.endswith(" " + phrase)):
+                text = text[: len(text) - len(phrase)].strip()
+                changed = True
+    return text
+
+
 def menu_selects_story(text: str) -> bool:
     """True when an open PSTN menu should treat ``text`` as pressing 2.
 
-    The utterance must be only ``story``, ``the story``, ``récit``, or
-    ``le récit``. Any case is accepted, and punctuation around the words
-    is ignored. ``Tell me the story`` and ``le récit, s'il vous plaît``
-    are longer sentences and return False.
+    The menu word must be ``story``, ``the story``, ``récit``, or
+    ``le récit``, in any case, with punctuation ignored. A polite word
+    around it is allowed: "Story, please", "Tell me the story",
+    "Le récit, s'il vous plaît", "Oui, le récit". Anything else, such as
+    "what's the story with the boat?", stays on the normal router.
     """
 
     if not isinstance(text, str):
         return False
-    folded = normalize_utterance(text)
-    if not folded:
-        return False
-    plain = folded.replace("é", "e").replace("è", "e").replace("ê", "e")
-    return folded in _MENU_STORY_UTTERANCES or plain in _MENU_STORY_UTTERANCES
+    folded = _fold_accents(normalize_utterance(text))
+    # "Yes please, the story": a polite word can come first too.
+    folded = _strip_words(folded, _MENU_LEADING + _MENU_TRAILING, leading=True)
+    folded = _strip_words(folded, _MENU_TRAILING, leading=False)
+    return bool(folded) and folded in _MENU_STORY_UTTERANCES
 
 
 def unavailable_topic(text: str) -> bool:
