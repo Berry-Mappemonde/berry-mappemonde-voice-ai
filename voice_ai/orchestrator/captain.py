@@ -463,7 +463,7 @@ class CaptainOrchestrator:
             )
         elif not decision.allowed:
             draft = self._blocked()
-        elif _language_only(text):
+        elif language_only_request(text):
             draft = self._language_ack(text)
         elif (
             duration := story_duration_preference(
@@ -1171,7 +1171,9 @@ def _resolve_salt(caller_salt: str | None) -> tuple[str, bool]:
     return secrets.token_hex(16), False
 
 
-def _language_only(text: str) -> bool:
+def language_only_request(text: str) -> bool:
+    """True when ``text`` only asks to switch language (no tool, no money)."""
+
     if language_intent(text) is None or is_money_request(text):
         return False
     if select_tool(text) is not None:
