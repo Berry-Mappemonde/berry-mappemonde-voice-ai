@@ -19,6 +19,10 @@ or ``le récit`` starts the film the same way digit 2 does, including a polite
 spoken turn that does not start the film closes the menu. A turn that only
 switches language leaves the menu open. Digits pressed while a turn is still
 streaming are ignored. Every other call ignores DTMF. No payment is taken.
+
+The hangup comes from ``resolve_call_budget`` and never exceeds 900 seconds.
+A coastal bulletin is spoken in French, English, or Spanish. A voice report
+is stored for 20 seconds with status ``pending_moderation``.
 """
 
 from __future__ import annotations
@@ -46,10 +50,10 @@ from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import (
     call_parameters,
-    call_seconds,
     signed_relay_url,
     use_pstn_welcome_menu,
 )
+from voice_ai.cost_guard.call_budget import resolve_call_budget
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
@@ -67,6 +71,17 @@ from voice_ai.narration.pacing import (
     normalize_spoken,
     place_names,
     resume_announcement,
+)
+from voice_ai.narrative.coastal_bulletin import (
+    bulletin_language,
+    coastal_bulletin_for_snapshot,
+    wants_coastal_bulletin,
+)
+from voice_ai.narrative.voice_report import (
+    PendingModerationQueue,
+    voice_report_confirmation,
+    voice_report_language,
+    wants_voice_report,
 )
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import (
@@ -99,6 +114,7 @@ def _spoken_story_request(voice: str) -> bool:
     )
 
 
+RELAY_TIMEOUT_CEILING_SECONDS = 900
 _UNAUTHORIZED_CLOSE = 1008
 _GUARD_POLL_SECONDS = 0.25
 _RECONNECT_CLOSE_CODES = frozenset({1006, 1011, 1012, 1013})
@@ -188,6 +204,7 @@ class CaptainRelaySession:
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
         self._calls_registry = calls_registry
+        self.voice_reports = PendingModerationQueue()
 
     @property
     def history(self) -> list[dict[str, str]]:
@@ -347,6 +364,12 @@ class CaptainRelaySession:
         if self._welcome_menu and menu_selects_story(voice):
             await self._begin_menu_story(websocket)
             return
+        if wants_coastal_bulletin(voice):
+            await self._answer_coastal_bulletin(websocket, voice)
+            return
+        if wants_voice_report(voice):
+            await self._answer_voice_report(websocket, voice)
+            return
         if (
             self._welcome_menu
             and not _spoken_story_request(voice)
@@ -402,6 +425,36 @@ class CaptainRelaySession:
         await self._cancel_stream()
         generation = self._generation
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+
+    async def _answer_coastal_bulletin(self, websocket: WebSocket, voice: str) -> None:
+        bulletin = coastal_bulletin_for_snapshot(
+            self.orchestrator.snapshot_dir,
+            coast_name=voice,
+        )
+        language = bulletin_language(voice, self.language)
+        await self._speak_fixed(websocket, voice, bulletin.text(language))
+
+    async def _answer_voice_report(self, websocket: WebSocket, voice: str) -> None:
+        language = voice_report_language(voice, self.language)
+        transcript = self.orchestrator.stored_user_text(voice)
+        self.voice_reports.submit(transcript=transcript, language=language)
+        await self._speak_fixed(websocket, voice, voice_report_confirmation(language))
+
+    async def _speak_fixed(self, websocket: WebSocket, voice: str, text: str) -> None:
+        """Speak one fixed line and leave the model unused."""
+
+        if self._welcome_menu:
+            self._welcome_menu = False
+        self.orchestrator.history.append(
+            {"role": "user", "content": self.orchestrator.stored_user_text(voice)}
+        )
+        await self._send_json(
+            websocket,
+            {"type": "text", "token": clean_speech(text, self.language), "last": True},
+        )
+        stored = redact_stored_text(text)
+        if stored.strip():
+            self.orchestrator.history.append({"role": "assistant", "content": stored})
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
@@ -908,6 +961,24 @@ async def handle_captain_relay(
             call_usage.finish()
 
 
+def relay_timeout_seconds(params: Mapping[str, str], baseline: float) -> int:
+    """Hangup seconds for one relay.
+
+    ``resolve_call_budget`` applies the story length, the floor, and any lower
+    configured ceiling. The relay then stops at 900 seconds.
+    """
+
+    duration = params.get("duration")
+    floor = int(baseline)
+    if duration == "integral":
+        budget = resolve_call_budget(mode="full", floor_seconds=floor)
+    elif duration is not None:
+        budget = resolve_call_budget(target_minutes=int(duration), floor_seconds=floor)
+    else:
+        budget = resolve_call_budget(floor_seconds=floor)
+    return min(budget.max_call_seconds, RELAY_TIMEOUT_CEILING_SECONDS)
+
+
 async def _run_call(
     websocket: WebSocket,
     session: CaptainRelaySession,
@@ -922,7 +993,7 @@ async def _run_call(
     started = session.started_at
     reconnecting = session.deadline_at is not None
     if session.deadline_at is None:
-        session.deadline_at = started + call_seconds({}, max_call_seconds)
+        session.deadline_at = started + relay_timeout_seconds({}, max_call_seconds)
     deadline = asyncio.timeout_at(session.deadline_at)
     guard_reason = None
 
@@ -931,7 +1002,7 @@ async def _run_call(
 
         if guard_reason is not None or deadline.expired() or session.deadline_at is None:
             return
-        selected = started + call_seconds({"duration": duration}, max_call_seconds)
+        selected = started + relay_timeout_seconds({"duration": duration}, max_call_seconds)
         if selected > session.deadline_at:
             session.deadline_at = selected
             deadline.reschedule(selected)
@@ -962,7 +1033,9 @@ async def _run_call(
                         and "duration" in session.preferences and guard_reason is None
                         and not reconnecting
                     ):
-                        selected = started + call_seconds(session.preferences, max_call_seconds)
+                        selected = started + relay_timeout_seconds(
+                            session.preferences, max_call_seconds
+                        )
                         if selected != session.deadline_at:
                             session.deadline_at = selected
                             deadline.reschedule(selected)
