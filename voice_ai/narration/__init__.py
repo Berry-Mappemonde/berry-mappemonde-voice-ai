@@ -8,7 +8,7 @@ lookahead and rewound from ``utteranceUntilInterrupt``. No language model is
 called, and no network connection is opened.
 """
 
-from voice_ai.narration.bus import EventBus
+from voice_ai.narration.bus import EventBus, TeeEventBus
 from voice_ai.narration.controller import DetourTurn, LiveNarration, NarrationState
 from voice_ai.narration.events import (
     EVENT_TYPES,
@@ -48,6 +48,7 @@ __all__ = [
     "NarrationEvent",
     "NarrationState",
     "PacedNarrationStreamer",
+    "TeeEventBus",
     "decode_sse",
     "decode_websocket",
     "encode_sse",

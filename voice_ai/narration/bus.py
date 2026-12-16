@@ -80,3 +80,49 @@ class EventBus:
         self._closed = True
         for queue in tuple(self._queues):
             queue.put_nowait(None)
+
+
+class TeeEventBus:
+    """Event bus that publishes to multiple downstream buses.
+
+    Used to tee narration events to both a session bus and a global bus.
+    """
+
+    def __init__(self, *buses: EventBus) -> None:
+        if not buses:
+            raise ValueError("at least one bus is required")
+        self._buses = buses
+
+    @property
+    def closed(self) -> bool:
+        return all(bus.closed for bus in self._buses)
+
+    def subscribe(self) -> asyncio.Queue[NarrationEvent | None]:
+        # Subscribe to the first bus (typically the session bus)
+        return self._buses[0].subscribe()
+
+    def unsubscribe(self, queue: asyncio.Queue[NarrationEvent | None]) -> None:
+        for bus in self._buses:
+            try:
+                bus.unsubscribe(queue)
+            except ValueError:
+                pass
+
+    def add_listener(self, listener: Listener) -> None:
+        for bus in self._buses:
+            bus.add_listener(listener)
+
+    def remove_listener(self, listener: Listener) -> None:
+        for bus in self._buses:
+            try:
+                bus.remove_listener(listener)
+            except ValueError:
+                pass
+
+    def publish(self, event: NarrationEvent) -> None:
+        for bus in self._buses:
+            bus.publish(event)
+
+    def close(self) -> None:
+        for bus in self._buses:
+            bus.close()
