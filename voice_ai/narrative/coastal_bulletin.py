@@ -99,6 +99,32 @@ def bulletin_language(text: str, call_language: str) -> str:
     return "en"
 
 
+def coast_name_in_utterance(text: str) -> str | None:
+    """Return a place ``coast_geo`` already recognizes, or None.
+
+    Anchored names such as Calvi match only their own token. Words are tried
+    from one word up to a short window, and the smallest window wins, so a
+    neighbor does not ride along on an unanchored port. A hyphen joins a
+    window as well as a space, because some ports are stored that way.
+    Nothing here adds a coast.
+    """
+
+    folded = normalize_utterance(text or "")
+    if not folded:
+        return None
+    tokens = folded.split()
+    for size in range(1, min(3, len(tokens)) + 1):
+        for start in range(len(tokens) - size + 1):
+            words = tokens[start : start + size]
+            candidates = [" ".join(words)]
+            if size > 1:
+                candidates.append("-".join(words))
+            for candidate in candidates:
+                if coast_geo(candidate) is not None:
+                    return candidate
+    return None
+
+
 def coastal_bulletin_for_snapshot(
     snapshot_dir: object = None,
     *,

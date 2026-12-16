@@ -48,6 +48,17 @@ async def test_coastal_bulletin_does_not_call_the_model(
 
 
 @pytest.mark.asyncio
+async def test_coastal_bulletin_names_the_coast_from_the_port(
+    orchestrator: CaptainOrchestrator, fake_llm: FakeLLMProvider
+) -> None:
+    session = CaptainRelaySession(orchestrator)
+    socket = _Socket()
+    await _prompt(session, socket, "Coastal bulletin for Calvi.")
+    assert fake_llm.calls == []
+    assert any("corsica" in text.casefold() for text in _texts(socket))
+
+
+@pytest.mark.asyncio
 async def test_voice_report_is_stored_pending_moderation(
     orchestrator: CaptainOrchestrator, fake_llm: FakeLLMProvider
 ) -> None:

@@ -72,17 +72,6 @@ from voice_ai.narration.pacing import (
     place_names,
     resume_announcement,
 )
-from voice_ai.narrative.coastal_bulletin import (
-    bulletin_language,
-    coastal_bulletin_for_snapshot,
-    wants_coastal_bulletin,
-)
-from voice_ai.narrative.voice_report import (
-    PendingModerationQueue,
-    voice_report_confirmation,
-    voice_report_language,
-    wants_voice_report,
-)
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import (
     CaptainOrchestrator,
@@ -204,6 +193,10 @@ class CaptainRelaySession:
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
         self._calls_registry = calls_registry
+        # Imported here so narrative modules can load without this module
+        # importing them while they are still initializing.
+        from voice_ai.narrative.voice_report import PendingModerationQueue
+
         self.voice_reports = PendingModerationQueue()
 
     @property
@@ -364,6 +357,9 @@ class CaptainRelaySession:
         if self._welcome_menu and menu_selects_story(voice):
             await self._begin_menu_story(websocket)
             return
+        from voice_ai.narrative.coastal_bulletin import wants_coastal_bulletin
+        from voice_ai.narrative.voice_report import wants_voice_report
+
         if wants_coastal_bulletin(voice):
             await self._answer_coastal_bulletin(websocket, voice)
             return
@@ -427,14 +423,25 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _answer_coastal_bulletin(self, websocket: WebSocket, voice: str) -> None:
+        from voice_ai.narrative.coastal_bulletin import (
+            bulletin_language,
+            coast_name_in_utterance,
+            coastal_bulletin_for_snapshot,
+        )
+
         bulletin = coastal_bulletin_for_snapshot(
             self.orchestrator.snapshot_dir,
-            coast_name=voice,
+            coast_name=coast_name_in_utterance(voice),
         )
         language = bulletin_language(voice, self.language)
         await self._speak_fixed(websocket, voice, bulletin.text(language))
 
     async def _answer_voice_report(self, websocket: WebSocket, voice: str) -> None:
+        from voice_ai.narrative.voice_report import (
+            voice_report_confirmation,
+            voice_report_language,
+        )
+
         language = voice_report_language(voice, self.language)
         transcript = self.orchestrator.stored_user_text(voice)
         self.voice_reports.submit(transcript=transcript, language=language)

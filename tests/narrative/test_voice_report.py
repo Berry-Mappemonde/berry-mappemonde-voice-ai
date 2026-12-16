@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
 from voice_ai.narrative.voice_report import (
@@ -32,6 +35,16 @@ def test_any_other_duration_is_refused(seconds: object) -> None:
     with pytest.raises(ValueError, match="20 seconds"):
         queue.submit(transcript="The harbor is calm.", language="fr", duration_seconds=seconds)  # type: ignore[arg-type]
     assert queue.pending() == ()
+
+
+def test_the_module_imports_on_its_own() -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", "import voice_ai.narrative.voice_report"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_phrase_language() -> None:

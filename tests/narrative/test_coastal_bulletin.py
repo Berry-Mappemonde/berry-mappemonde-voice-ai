@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
+from voice_ai.narrative.coast import coast_geo
 from voice_ai.narrative.coastal_bulletin import (
     build_coastal_bulletin,
     bulletin_language,
+    coast_name_in_utterance,
     coastal_bulletin_for_snapshot,
     wants_coastal_bulletin,
 )
@@ -85,6 +89,31 @@ def test_a_timestamp_that_is_not_a_snapshot_time_is_omitted() -> None:
     bulletin = build_coastal_bulletin(result)
     assert bulletin.observed_at is None
     assert _DATE.search(bulletin.en) is None
+
+
+def test_a_sentence_keeps_an_anchored_port() -> None:
+    place = coast_name_in_utterance("Bulletin côtier pour Calvi, s'il vous plaît.")
+    assert place == "calvi"
+    assert coast_geo(place) == ("la Corse", "Corsica", "island")
+    bulletin = coastal_bulletin_for_snapshot(_FRESH, coast_name=place)
+    assert "la Corse" in bulletin.fr
+    assert "Corsica" in bulletin.en
+    assert "Córcega" in bulletin.es
+    spaced = coast_name_in_utterance("Coastal bulletin for Porto Vecchio.")
+    assert spaced == "porto-vecchio"
+    assert coast_geo(spaced)[0] == "la Corse"
+    assert coast_name_in_utterance("Coastal bulletin, please.") is None
+    assert coast_name_in_utterance("Bulletin côtier pour Atlantis.") is None
+
+
+def test_the_module_imports_on_its_own() -> None:
+    completed = subprocess.run(
+        [sys.executable, "-c", "import voice_ai.narrative.coastal_bulletin"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_phrase_language() -> None:
