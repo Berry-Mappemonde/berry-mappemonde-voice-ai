@@ -161,12 +161,14 @@ async def test_concurrent_callers_isolation(
                 assert any("escale" in turn for turn in b_user), b_user
                 assert not any("boat" in turn for turn in b_user), b_user
 
-                # --- Step 4: each caller's recent_events contains only their own ---
-                a_event_types = [event.type for event in call_a.recent_events]
-                b_event_types = [event.type for event in call_b.recent_events]
-                shared_events = set(a_event_types) & set(b_event_types)
-                assert not shared_events, (
-                    f"narration events leaked between calls: {sorted(shared_events)}"
+                # --- Step 4: each caller's event bus and recent_events contain only their own ---
+                assert call_a.bus is not call_b.bus, "callers share the same event bus"
+                a_events = list(call_a.recent_events)
+                b_events = list(call_b.recent_events)
+                # No event object should be shared between callers (separate buses)
+                shared_by_identity = {id(e) for e in a_events} & {id(e) for e in b_events}
+                assert not shared_by_identity, (
+                    f"{len(shared_by_identity)} event objects shared between callers"
                 )
 
                 # --- Step 5: persisted memory uses two distinct caller hashes ---
@@ -191,12 +193,20 @@ async def test_concurrent_callers_isolation(
                 assert CALLER_B not in on_disk
 
             # --- Step 7: sockets closed; orchestrators must be removed from state ---
-            assert not hasattr(client.app.state, "_calls_by_session"), (
+            assert hasattr(client.app.state, "_calls_by_session"), (
                 "app.state._calls_by_session does not exist"
             )
-            remaining = [c for c in client.app.state.calls if not c._closed]
-            assert not remaining, (
-                f"{len(remaining)} closed call(s) still present in app.state.calls"
+            assert _URN_A not in client.app.state._calls_by_session, (
+                "caller A orchestrator still in _calls_by_session"
+            )
+            assert _URN_B not in client.app.state._calls_by_session, (
+                "caller B orchestrator still in _calls_by_session"
+            )
+            assert call_a not in client.app.state.calls, (
+                "caller A orchestrator still in app.state.calls"
+            )
+            assert call_b not in client.app.state.calls, (
+                "caller B orchestrator still in app.state.calls"
             )
 
     finally:

@@ -343,6 +343,7 @@ def create_captain_app(
             call_usage=call_usage,
             reconnects=reconnects,
             crew_transfers=crew_transfers if crew_dial_enabled else None,
+            app_state=application.state,
         )
 
     return application
