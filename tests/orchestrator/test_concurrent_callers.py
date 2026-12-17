@@ -1,0 +1,203 @@
+"""Concurrent Conversation Relay caller isolation.
+
+Verifies that two simultaneous Conversation Relay calls cannot access each
+other's conversation state, narration events, or persisted caller memory.
+
+This test exercises the live path through ``create_captain_app()`` and two
+real WebSocket connections. It does not modify production behavior. If an
+assertion fails, the failure documents a production isolation bug that must
+be fixed in a separate PR.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from tests.orchestrator.conftest import AUTH_TOKEN, FRESH, PUBLIC_BASE_URL
+from voice_ai.app.llm import FakeLLMProvider
+from voice_ai.orchestrator import create_captain_app
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.resilience import JsonMemoryStore, hash_caller_id
+
+CALLER_A = "+15551110001"
+CALLER_B = "+15551110002"
+TEST_SALT = "concurrent-test-salt-12345678"
+
+_URN_A = f"CA-{CALLER_A[-4:]}"
+_URN_B = f"CA-{CALLER_B[-4:]}"
+
+
+def _ws_url(client: TestClient, call_sid: str, from_number: str) -> str:
+    form = {
+        "CallSid": call_sid,
+        "From": from_number,
+        "To": "+15550002222",
+    }
+    signature = compute_relay_signature(form)
+    response = client.post(
+        "/twiml",
+        data=form,
+        headers={"X-Twilio-Signature": signature},
+    )
+    assert response.status_code == 200, response.text
+    root_url = response.text.split('url="', 1)[1].split('"', 1)[0]
+    return root_url.removeprefix("wss://voice.example.com")
+
+
+def compute_relay_signature(form: dict[str, str]) -> str:
+    from voice_ai.app.signatures import compute_signature
+
+    return compute_signature(AUTH_TOKEN, "https://voice.example.com/twiml", form)
+
+
+def _read_until_last(websocket) -> list[dict]:
+    messages: list[dict] = []
+    while True:
+        message = websocket.receive_json()
+        messages.append(message)
+        if message.get("last") is True:
+            return messages
+
+
+def _spoken(messages: list[dict]) -> str:
+    return "".join(
+        item.get("token", "") for item in messages if item.get("type") == "text"
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_callers_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two concurrent calls stay fully isolated on the live voice path."""
+
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
+    monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_CALLER_SALT", TEST_SALT)
+    monkeypatch.setenv("VOICE_AI_MEMORY_DIR", str(tmp_path / "memory"))
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
+    monkeypatch.setenv("SNAPSHOT_DIR", str(FRESH))
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID_EN", "placeholderENVoice01")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID_FR", "placeholderFRVoice01")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+
+    memory_path = tmp_path / "callers.json"
+    store = JsonMemoryStore(memory_path, ttl_seconds=3600)
+    orchestrator = CaptainOrchestrator(
+        llm=FakeLLMProvider(tokens=["Captain speaking.", "The boat is near Marigot."]),
+        caller_salt=TEST_SALT,
+        memory=store,
+        snapshot_dir=FRESH,
+        load_narration=True,
+        filler_elapsed_s=0.0,
+    )
+
+    try:
+        application = create_captain_app(orchestrator=orchestrator)
+        with TestClient(application) as client:
+            url_a = _ws_url(client, _URN_A, CALLER_A)
+            url_b = _ws_url(client, _URN_B, CALLER_B)
+
+            with (
+                client.websocket_connect(url_a) as socket_a,
+                client.websocket_connect(url_b) as socket_b,
+            ):
+                # --- Step 1: open both connections simultaneously ---
+                socket_a.send_json(
+                    {"type": "setup", "callSid": _URN_A, "from": CALLER_A}
+                )
+                socket_b.send_json(
+                    {"type": "setup", "callSid": _URN_B, "from": CALLER_B}
+                )
+
+                # Let both narrations start; read the first frame from each.
+                # Blocking receive_json provides deterministic synchronization.
+                initial_a = _read_until_last(socket_a)
+                initial_b = _read_until_last(socket_b)
+                assert _spoken(initial_a)
+                assert _spoken(initial_b)
+
+                # --- Step 2: interleave prompts between both connections ---
+                socket_a.send_json(
+                    {
+                        "type": "prompt",
+                        "voicePrompt": "Where is the boat?",
+                        "lang": "en-US",
+                        "last": True,
+                    }
+                )
+                socket_b.send_json(
+                    {
+                        "type": "prompt",
+                        "voicePrompt": "Quelle est la prochaine escale?",
+                        "lang": "en-US",
+                        "last": True,
+                    }
+                )
+
+                response_a = _read_until_last(socket_a)
+                response_b = _read_until_last(socket_b)
+                assert _spoken(response_a)
+                assert _spoken(response_b)
+
+                # --- Step 3: each caller sees only their own history ---
+                calls = client.app.state.calls
+                assert len(calls) == 2
+                call_a, call_b = calls
+                assert call_a is not call_b
+                assert call_a is not orchestrator
+                assert call_b is not orchestrator
+
+                a_user = [t["content"] for t in call_a.history if t["role"] == "user"]
+                b_user = [t["content"] for t in call_b.history if t["role"] == "user"]
+
+                assert any("boat" in turn for turn in a_user), a_user
+                assert not any("escale" in turn for turn in a_user), a_user
+                assert any("escale" in turn for turn in b_user), b_user
+                assert not any("boat" in turn for turn in b_user), b_user
+
+                # --- Step 4: each caller's recent_events contains only their own ---
+                a_event_types = [event.type for event in call_a.recent_events]
+                b_event_types = [event.type for event in call_b.recent_events]
+                shared_events = set(a_event_types) & set(b_event_types)
+                assert not shared_events, (
+                    f"narration events leaked between calls: {sorted(shared_events)}"
+                )
+
+                # --- Step 5: persisted memory uses two distinct caller hashes ---
+                digest_a = hash_caller_id(CALLER_A, salt=TEST_SALT)
+                digest_b = hash_caller_id(CALLER_B, salt=TEST_SALT)
+                assert digest_a != digest_b
+                assert len(digest_a) == 64
+                assert len(digest_b) == 64
+
+                record_a = store.load(digest_a)
+                record_b = store.load(digest_b)
+                assert record_a is not None, "caller A memory record missing"
+                assert record_b is not None, "caller B memory record missing"
+
+                # --- Step 6: neither record contains the other caller's summary ---
+                assert CALLER_B not in record_a.summary, record_a.summary
+                assert CALLER_A not in record_b.summary, record_b.summary
+
+                # Raw caller ids must never appear on disk.
+                on_disk = memory_path.read_text(encoding="utf-8")
+                assert CALLER_A not in on_disk
+                assert CALLER_B not in on_disk
+
+            # --- Step 7: sockets closed; orchestrators must be removed from state ---
+            assert not hasattr(client.app.state, "_calls_by_session"), (
+                "app.state._calls_by_session does not exist"
+            )
+            remaining = [c for c in client.app.state.calls if not c._closed]
+            assert not remaining, (
+                f"{len(remaining)} closed call(s) still present in app.state.calls"
+            )
+
+    finally:
+        orchestrator.close()
