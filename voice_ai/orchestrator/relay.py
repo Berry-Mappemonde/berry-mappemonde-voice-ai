@@ -713,6 +713,7 @@ async def handle_captain_relay(
     call_usage: CallUsage | None,
     reconnects: dict[str, RelayReconnect],
     crew_transfers: dict[str, CrewTransfer] | None = None,
+    app_state: object | None = None,
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
@@ -744,9 +745,9 @@ async def handle_captain_relay(
     session = None
     try:
         call = orchestrator.fork_call()
-        app = websocket.scope.get("app")
-        calls_list = getattr(getattr(app, "state", None), "calls", None)
-        calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
+        state = app_state if app_state is not None else getattr(websocket.scope.get("app"), "state", None)
+        calls_list = getattr(state, "calls", None)
+        calls_dict = getattr(state, "_calls_by_session", None)
         if isinstance(calls_list, list):
             calls_list.append(call)
         if isinstance(calls_dict, dict):
@@ -770,9 +771,7 @@ async def handle_captain_relay(
             logger.info("conversation relay socket closed")
         finally:
             await session.aclose()
-            # Clean up the calls list only (keep _calls_by_session for /events routing)
-            app = websocket.scope.get("app")
-            calls_list = getattr(getattr(app, "state", None), "calls", None)
+            # Clean up the calls list and session registry on close
             if isinstance(calls_list, list):
                 for i, orch in enumerate(calls_list):
                     if orch is session.orchestrator:
