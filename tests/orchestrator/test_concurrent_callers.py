@@ -4,9 +4,7 @@ Verifies that two simultaneous Conversation Relay calls cannot access each
 other's conversation state, narration events, or persisted caller memory.
 
 This test exercises the live path through ``create_captain_app()`` and two
-real WebSocket connections. It does not modify production behavior. If an
-assertion fails, the failure documents a production isolation bug that must
-be fixed in a separate PR.
+real WebSocket connections.
 """
 
 from __future__ import annotations
@@ -20,6 +18,7 @@ from tests.orchestrator.conftest import AUTH_TOKEN, FRESH, PUBLIC_BASE_URL
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.orchestrator.relay import CaptainRelaySession
 from voice_ai.resilience import JsonMemoryStore, hash_caller_id
 
 CALLER_A = "+15551110001"
@@ -68,8 +67,7 @@ def _spoken(messages: list[dict]) -> str:
     )
 
 
-@pytest.mark.asyncio
-async def test_concurrent_callers_isolation(
+def test_concurrent_callers_isolation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -89,7 +87,7 @@ async def test_concurrent_callers_isolation(
     memory_path = tmp_path / "callers.json"
     store = JsonMemoryStore(memory_path, ttl_seconds=3600)
     orchestrator = CaptainOrchestrator(
-        llm=FakeLLMProvider(tokens=["Captain speaking.", "The boat is near Marigot."]),
+        llm=FakeLLMProvider(tokens=["Captain speaking.", "We are near Marigot."]),
         caller_salt=TEST_SALT,
         memory=store,
         snapshot_dir=FRESH,
@@ -165,6 +163,10 @@ async def test_concurrent_callers_isolation(
                 assert call_a.bus is not call_b.bus, "callers share the same event bus"
                 a_events = list(call_a.recent_events)
                 b_events = list(call_b.recent_events)
+                assert a_events, "caller A narration published no events"
+                assert b_events, "caller B narration published no events"
+                # A forked call never publishes on the parent captain's bus.
+                assert not orchestrator.recent_events, "call events leaked to the parent bus"
                 # No event object should be shared between callers (separate buses)
                 shared_by_identity = {id(e) for e in a_events} & {id(e) for e in b_events}
                 assert not shared_by_identity, (
@@ -183,9 +185,9 @@ async def test_concurrent_callers_isolation(
                 assert record_a is not None, "caller A memory record missing"
                 assert record_b is not None, "caller B memory record missing"
 
-                # --- Step 6: neither record contains the other caller's summary ---
-                assert CALLER_B not in record_a.summary, record_a.summary
-                assert CALLER_A not in record_b.summary, record_b.summary
+                # --- Step 6: neither record contains the other caller's words ---
+                assert "escale" not in record_a.summary.lower(), record_a.summary
+                assert "boat" not in record_b.summary.lower(), record_b.summary
 
                 # Raw caller ids must never appear on disk.
                 on_disk = memory_path.read_text(encoding="utf-8")
@@ -209,5 +211,54 @@ async def test_concurrent_callers_isolation(
                 "caller B orchestrator still in app.state.calls"
             )
 
+    finally:
+        orchestrator.close()
+
+def test_ended_call_is_unregistered_when_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing ``session.aclose()`` must not leave the call in app state."""
+
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
+    monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_CALLER_SALT", TEST_SALT)
+    monkeypatch.setenv("VOICE_AI_MEMORY_DIR", str(tmp_path / "memory"))
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
+    monkeypatch.setenv("SNAPSHOT_DIR", str(FRESH))
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID_EN", "placeholderENVoice01")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID_FR", "placeholderFRVoice01")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+
+    async def failing_aclose(self: CaptainRelaySession) -> None:
+        await self.orchestrator.aclose()
+        raise RuntimeError("checkpoint store unavailable")
+
+    monkeypatch.setattr(CaptainRelaySession, "aclose", failing_aclose)
+
+    orchestrator = CaptainOrchestrator(
+        llm=FakeLLMProvider(tokens=["Captain speaking."]),
+        caller_salt=TEST_SALT,
+        memory=JsonMemoryStore(tmp_path / "callers.json", ttl_seconds=3600),
+        snapshot_dir=FRESH,
+        load_narration=True,
+        filler_elapsed_s=0.0,
+    )
+    try:
+        application = create_captain_app(orchestrator=orchestrator)
+        with TestClient(application) as client:
+            url = _ws_url(client, _URN_A, CALLER_A)
+            with (
+                pytest.raises(RuntimeError, match="checkpoint store unavailable"),
+                client.websocket_connect(url) as socket,
+            ):
+                socket.send_json({"type": "setup", "callSid": _URN_A, "from": CALLER_A})
+                _read_until_last(socket)
+                assert _URN_A in client.app.state._calls_by_session
+                assert len(client.app.state.calls) == 1
+
+            assert client.app.state.calls == []
+            assert client.app.state._calls_by_session == {}
     finally:
         orchestrator.close()

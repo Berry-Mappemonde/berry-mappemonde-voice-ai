@@ -745,42 +745,43 @@ async def handle_captain_relay(
     session = None
     try:
         call = orchestrator.fork_call()
-        state = app_state if app_state is not None else getattr(websocket.scope.get("app"), "state", None)
-        calls_list = getattr(state, "calls", None)
-        calls_dict = getattr(state, "_calls_by_session", None)
-        if isinstance(calls_list, list):
+        if app_state is None:
+            app_state = getattr(websocket.scope.get("app"), "state", None)
+        calls_list = getattr(app_state, "calls", None)
+        calls_dict = getattr(app_state, "_calls_by_session", None)
+        if not isinstance(calls_list, list):
+            calls_list = None
+        if not isinstance(calls_dict, dict):
+            calls_dict = None
+        if calls_list is not None:
             calls_list.append(call)
-        if isinstance(calls_dict, dict):
-            # Register with a temporary key; will be updated to call_sid in _on_setup
-            temp_key = f"pending-{id(call)}"
-            calls_dict[temp_key] = call
-        session = CaptainRelaySession(
-            call,
-            reconnect=reconnect,
-            crew_transfers=crew_transfers,
-            call_block_reason=call_block_reason,
-            call_usage=call_usage,
-            calls_registry=calls_dict if isinstance(calls_dict, dict) else None,
-        )
+        if calls_dict is not None:
+            # A temporary key until _on_setup re-keys the call by its callSid.
+            calls_dict[f"pending-{id(call)}"] = call
         interrupted = False
         try:
+            session = CaptainRelaySession(
+                call,
+                reconnect=reconnect,
+                crew_transfers=crew_transfers,
+                call_block_reason=call_block_reason,
+                call_usage=call_usage,
+                calls_registry=calls_dict,
+            )
             await websocket.accept()
             await _run_call(websocket, session, max_call_seconds, call_block_reason, call_usage)
         except WebSocketDisconnect as exc:
             interrupted = enforce_signatures and exc.code in _RECONNECT_CLOSE_CODES
             logger.info("conversation relay socket closed")
         finally:
-            await session.aclose()
-            # Clean up the calls list and session registry on close
-            if isinstance(calls_list, list):
-                for i, orch in enumerate(calls_list):
-                    if orch is session.orchestrator:
-                        calls_list.pop(i)
-                        break
-            if session._calls_registry is not None:
-                for key, orch in list(session._calls_registry.items()):
-                    if orch is session.orchestrator:
-                        del session._calls_registry[key]
+            try:
+                if session is not None:
+                    await session.aclose()
+                else:
+                    await call.aclose()
+            finally:
+                # An ended call leaves both registries even if closing it failed.
+                _unregister_call(call, calls_list, calls_dict)
         if (
             interrupted and not session.transfer_sent
             and session.preferences is not None and session.call_id != "call"
@@ -800,6 +801,20 @@ async def handle_captain_relay(
     finally:
         if session is None or not session.transfer_sent:
             call_usage.finish()
+
+
+def _unregister_call(
+    call: CaptainOrchestrator,
+    calls_list: list[CaptainOrchestrator] | None,
+    calls_dict: dict[str, CaptainOrchestrator] | None,
+) -> None:
+    """Drop ``call`` from ``app.state.calls`` and ``app.state._calls_by_session``."""
+
+    if calls_list is not None:
+        calls_list[:] = [entry for entry in calls_list if entry is not call]
+    if calls_dict is not None:
+        for key in [key for key, entry in calls_dict.items() if entry is call]:
+            del calls_dict[key]
 
 
 async def _run_call(
