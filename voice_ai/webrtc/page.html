@@ -33,6 +33,9 @@
          button never reads duller than the accent. White on it is 4.79:1. */
       --accent-hover: #bd5219;
       --on-accent: #ffffff;
+      /* The caller's colour on the horizon line: the lantern orange, light
+         enough to read as a 1px line on the night sea. */
+      --caller: #e07b39;
       --font-display: "Instrument Serif", Georgia, serif;
       --font-body: "IBM Plex Sans", system-ui, sans-serif;
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -87,6 +90,10 @@
       --ratio: 3.1256;
       --horizon: 0.8174;
       --mast: 0.244;
+      /* Where the hull crosses the sea line, as fractions of the image width.
+         The horizon line leaves this stretch out. */
+      --boat-from: 0.235;
+      --boat-to: 0.415;
       --clear: 0.79;
       --fade: 20%;
       --col: clamp(480px, 44vw, 640px);
@@ -127,8 +134,69 @@
       mask-image: linear-gradient(to bottom, transparent, #000 var(--fade));
     }
 
+    /* The horizon line: on the art's own sea line (--horizon of the image's
+       height), so it follows the image at any window size. The script draws
+       the call's real loudness on it; with nothing to draw it is flat. */
+    .horizon {
+      --swell: clamp(6px, 100cqw / var(--ratio) * 0.033, 14px);
+      position: absolute;
+      left: 0;
+      top: calc(var(--horizon) * 100% - var(--swell));
+      width: 100%;
+      height: calc(2 * var(--swell));
+      overflow: visible;
+    }
+
+    .horizon path {
+      fill: none;
+      stroke-width: 1.25;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .horizon .sea {
+      stroke: var(--text);
+      opacity: 0.35;
+      transition: opacity 400ms ease, stroke 300ms ease;
+    }
+
+    .horizon .caller { stroke: var(--caller); }
+    main[data-state="live"] ~ .art .horizon .sea { opacity: 0.75; }
+
+    /* Without motion the line stays flat and only its colour says who is talking. */
+    @media (prefers-reduced-motion: reduce) {
+      .horizon[data-voice="captain"] .sea { opacity: 1; }
+      .horizon[data-voice="caller"] .sea { stroke: var(--caller); opacity: 1; }
+    }
+
+    /* Phones in a call: the suggestions give their space to the sea, so the
+       line and the water are in view without scrolling. The space under the
+       column (from --above, measured by the script: everything above the art)
+       is whatever is left, at least enough to show the sea and at most enough
+       to keep the whole boat clear. In a call the column is top-aligned, so nothing
+       above the suggestions moves when they go. */
     @media (max-width: 37.5em) {
-      .page { --ratio: 1.1516; --horizon: 0.761; --mast: 0.295; --clear: 0.705; --fade: 27%; }
+      main:is([data-state="connecting"], [data-state="live"]) { align-self: start; }
+      main:is([data-state="connecting"], [data-state="live"]) .ask { display: none; }
+      .page:has(main:is([data-state="connecting"], [data-state="live"])) {
+        padding-bottom: max(
+          clamp(
+            calc(var(--art-height) * (1 - var(--horizon)) + 12px),
+            100dvh - var(--above, 100dvh),
+            calc(var(--art-height) * var(--clear) + 16px)
+          ),
+          env(safe-area-inset-bottom)
+        );
+      }
+      /* On a short phone the mast can rise behind these; a halo keeps them readable. */
+      .status, footer { text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas); }
+    }
+
+    @media (max-width: 37.5em) {
+      .page {
+        --ratio: 1.1516; --horizon: 0.761; --mast: 0.295; --clear: 0.705; --fade: 27%;
+        --boat-from: 0.305; --boat-to: 0.705;
+      }
     }
 
     /* Laptops: the boat sits in the left margin, beside the column. The art is
@@ -623,6 +691,7 @@
         <source type="image/avif" srcset="/assets/art/yacht-wide-1600.avif 1600w, /assets/art/yacht-wide-2688.avif 2688w" sizes="(min-width: 64em) 128vw, 100vw">
         <img src="/assets/art/yacht-wide-1600.webp" srcset="/assets/art/yacht-wide-1600.webp 1600w, /assets/art/yacht-wide-2688.webp 2688w" sizes="(min-width: 64em) 128vw, 100vw" width="1600" height="512" alt="" decoding="async">
       </picture>
+      <svg class="horizon" focusable="false"><path class="sea" d=""/><path class="caller" d=""/></svg>
     </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js"
@@ -778,9 +847,7 @@
     let beat = 0;
     let speaking = false;
     let reconnecting = false;
-    let level = 0;
     let lastLoud = 0;
-    let lastPaint = 0;
     // The last line passed to announce(), in English, so a language switch can redraw it.
     let announced = '';
 
@@ -890,8 +957,6 @@
       callEndsAt = 0;
       speaking = false;
       reconnecting = false;
-      level = 0;
-      dial.style.removeProperty('--level');
       delete root.dataset.voice;
       show(next, overrides);
     }
@@ -984,15 +1049,198 @@
       return null;
     }
 
-    function onVolume(_inputVolume, outputVolume) {
+    // The horizon line. It lies on the art's sea line and draws the call's real
+    // loudness, from Twilio's volume event, travelling out across the sea from
+    // the boat: each point is how loud a voice was a moment ago, newest at the
+    // hull. Sea-white where the Captain is louder, orange where the caller is,
+    // flat in silence. The up-and-down alternation is how a level is drawn; the
+    // SDK gives levels, not the audio waveform. Nothing else feeds it.
+    const horizon = (() => {
+      const art = document.querySelector('.art');
+      const svg = art.querySelector('.horizon');
+      const sea = svg.querySelector('.sea');
+      const callerLine = svg.querySelector('.caller');
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      // What the line keeps clear of, besides the hull. (A selector, not text:
+      // lower case so the French test, which reads upper-case string
+      // constants as on-screen text, leaves it out.)
+      const keepClearOf = 'main :is(p, h1, li, button, select, .time, #turnstile), footer';
+      const STEP_MS = 50; // one sample every 50 ms...
+      const SPACING = 8; // ...8 px apart, so the line travels 160 px a second
+      const KEPT = 90; // samples drawn: 4.5 s of history, then the sea is flat again
+      const REACH = 420; // px over which a ripple dies away from the boat
+      const FLOOR = 0.08; // a level below this is drawn flat
+      const SPOKEN = 0.3; // a level above this counts as someone speaking
+      const GATE = 0.02; // volume this close to a voice's quiet floor is silence
+      const HOLD_MS = 600; // without motion, the colour holds across gaps between words
+      const TAPER = 24; // px over which the line eases to flat at each end
+      let captain = 0;
+      let caller = 0;
+      let heardAt = -Infinity;
+      let captainSpokeAt = -Infinity;
+      let callerSpokeAt = -Infinity;
+      let samples = []; // newest first: [captain, caller, who was talking]
+      let taken = 0; // samples so far, so the alternation travels with them
+      let lastStep = 0;
+      let frame = 0;
+      let width = 0;
+      let swell = 0;
+      let runs = []; // stretches of open sea: [from, to, origin, direction]
+
+      // Turns one voice's volume readings into a 0-1 level for drawing. The
+      // SDK's volume is a decibel-scaled average (fftSize 32, read every 50 ms),
+      // so steady room noise reads well above zero (about 0.05 to 0.15) and
+      // speech sits at 0.2 to 0.3 depending on the line's bandwidth. Each voice
+      // keeps its quiet floor (it follows the quietest readings down at once and
+      // rises only slowly) and its typical speech height above that floor (a
+      // running average of speech, kept between 0.1 and 0.3 so noise is never
+      // blown up). Normal speech then draws at about 0.6, quiet speech still
+      // shows, and readings at the floor draw flat. Each call starts afresh.
+      function meter() {
+        let floor = Infinity;
+        let typical = 0.15;
+        return (volume) => {
+          floor = volume < floor ? volume : floor + (volume - floor) * 0.005;
+          const above = volume - floor;
+          if (above > GATE) typical = Math.min(0.3, Math.max(0.1, typical + (above - typical) * 0.02));
+          return Math.min(1, Math.max(0, (above - GATE) / (typical * 1.45)));
+        };
+      }
+      let captainMeter = meter();
+      let callerMeter = meter();
+      const ease = (level, target) => level + (target - level) * (target > level ? 0.6 : 0.15);
+
+      // Whoever spoke last, held across the gaps between words: 'caller',
+      // 'captain', or '' after a real pause.
+      function talking(now) {
+        const callerHeard = now - callerSpokeAt < HOLD_MS;
+        const captainHeard = now - captainSpokeAt < HOLD_MS;
+        if (callerHeard && (!captainHeard || callerSpokeAt >= captainSpokeAt)) return 'caller';
+        return captainHeard ? 'captain' : '';
+      }
+
+      // Called with each volume event: the caller's level, then the Captain's.
+      function hear(input, output) {
+        const now = performance.now();
+        if (now - heardAt > 2000) {
+          captainMeter = meter();
+          callerMeter = meter();
+        }
+        captain = ease(captain, captainMeter(output));
+        caller = ease(caller, callerMeter(input));
+        heardAt = now;
+        if (captain > SPOKEN) captainSpokeAt = heardAt;
+        if (caller > SPOKEN) callerSpokeAt = heardAt;
+        if (!frame) {
+          lastStep = heardAt;
+          frame = requestAnimationFrame(tick);
+        }
+      }
+
+      // Finds the open stretches of the sea line: not the hull, and not near
+      // any text or control. Suggestions count only while they are shown.
+      function layout() {
+        const box = art.getBoundingClientRect();
+        const style = getComputedStyle(art);
+        width = box.width;
+        swell = svg.getBoundingClientRect().height / 2;
+        svg.setAttribute('viewBox', `0 0 ${width} ${2 * swell}`);
+        const line = box.top + box.height * parseFloat(style.getPropertyValue('--horizon'));
+        const bow = width * parseFloat(style.getPropertyValue('--boat-to'));
+        const stern = width * parseFloat(style.getPropertyValue('--boat-from'));
+        const calling = root.dataset.state === 'connecting' || root.dataset.state === 'live';
+        const blocked = [[stern - 4, bow + 4]];
+        for (const element of document.querySelectorAll(keepClearOf)) {
+          if (calling && element.closest('.ask')) continue;
+          const r = element.getBoundingClientRect();
+          if (!r.width || r.bottom < line - 1.25 * swell - 6 || r.top > line + 1.25 * swell + 6) continue;
+          blocked.push([r.left - box.left - 12, r.right - box.left + 12]);
+        }
+        blocked.sort((a, b) => a[0] - b[0]);
+        runs = [];
+        let x = 0;
+        for (const [from, to] of [...blocked, [width, width]]) {
+          if (from - x > TAPER) {
+            const right = x >= bow - 1;
+            runs.push([x, Math.min(from, width), right ? bow : stern, right ? 1 : -1]);
+          }
+          x = Math.max(x, to);
+        }
+        draw(performance.now());
+      }
+
+      function draw(now) {
+        const still = reduced.matches;
+        const shift = still ? 0 : Math.min(1, (now - lastStep) / STEP_MS) * SPACING;
+        let seaPath = '';
+        let callerPath = '';
+        for (const [from, to, origin, direction] of runs) {
+          // One point per sample that falls in this stretch, plus its two ends.
+          const points = [];
+          const first = Math.max(0, Math.ceil(((direction > 0 ? from - origin : origin - to) - shift) / SPACING));
+          const last = Math.floor(((direction > 0 ? to - origin : origin - from) - shift) / SPACING);
+          for (let i = first; i <= last; i += 1) {
+            const x = origin + direction * (i * SPACING + shift);
+            const [voice, you, who] = still ? [0, 0, ''] : samples[i] ?? [0, 0, ''];
+            const reach = Math.exp(-(i * SPACING + shift) / REACH);
+            const taper = Math.min(1, (x - from) / TAPER, (to - x) / TAPER) * reach;
+            const side = (taken - i) % 2 ? 1 : -1;
+            points.push([x, swell - side * Math.max(voice, you) * swell * taper, who === 'caller']);
+          }
+          if (direction < 0) points.reverse();
+          points.unshift([from, swell, false]);
+          points.push([to, swell, false]);
+          // A smooth curve that passes through every point (Catmull-Rom), so
+          // each sample is drawn at its full height. Each piece starts at a
+          // sample, so the caller's pieces can be drawn again in orange
+          // exactly on top of the sea-white line.
+          const at = (point) => `${point[0].toFixed(1)} ${point[1].toFixed(1)}`;
+          seaPath += `M${at(points[0])}`;
+          for (let k = 0; k < points.length - 1; k += 1) {
+            const [before, start, end, after] = [points[k - 1] ?? points[k], points[k], points[k + 1], points[k + 2] ?? points[k + 1]];
+            const lead = [start[0] + (end[0] - before[0]) / 6, start[1] + (end[1] - before[1]) / 6];
+            const trail = [end[0] - (after[0] - start[0]) / 6, end[1] - (after[1] - start[1]) / 6];
+            const piece = `C${at(lead)} ${at(trail)} ${at(end)}`;
+            seaPath += piece;
+            if (start[2]) callerPath += `M${at(start)}${piece}`;
+          }
+        }
+        sea.setAttribute('d', seaPath);
+        callerLine.setAttribute('d', callerPath);
+        // Without motion, the colour alone says who is talking.
+        const voice = talking(now);
+        if (svg.dataset.voice !== voice) svg.dataset.voice = voice;
+      }
+
+      function tick(now) {
+        frame = 0;
+        if (now - heardAt > 250) captain = caller = 0;
+        if (now - lastStep > 1000) lastStep = now - STEP_MS;
+        while (now - lastStep >= STEP_MS) {
+          lastStep += STEP_MS;
+          samples.unshift([captain > FLOOR ? captain : 0, caller > FLOOR ? caller : 0, talking(lastStep)]);
+          taken += 1;
+        }
+        samples.length = Math.min(samples.length, KEPT);
+        draw(now);
+        // Keep going while a call is heard or the last words are still crossing the sea.
+        if (now - heardAt <= HOLD_MS || samples.some(([voice, you, who]) => voice || you || who)) {
+          frame = requestAnimationFrame(tick);
+        }
+      }
+
+      new ResizeObserver(layout).observe(art);
+      new ResizeObserver(layout).observe(root);
+      new MutationObserver(layout).observe(root, { attributeFilter: ['data-state'] });
+      reduced.addEventListener('change', () => draw(performance.now()));
+      return { hear };
+    })();
+
+    function onVolume(inputVolume, outputVolume) {
       const now = performance.now();
       const target = Math.min(1, outputVolume * 3);
-      level += (target - level) * (target > level ? 0.6 : 0.15);
       if (target > 0.08) lastLoud = now;
-      if (now - lastPaint > 50) {
-        lastPaint = now;
-        dial.style.setProperty('--level', level.toFixed(2));
-      }
+      horizon.hear(inputVolume, outputVolume);
       // Hold "speaking" across the gaps between words.
       const nowSpeaking = now - lastLoud < 600;
       if (nowSpeaking !== speaking) {
@@ -1161,6 +1409,11 @@
       const top = parseFloat(getComputedStyle(page).paddingTop);
       const column = root.getBoundingClientRect().height - dial.getBoundingClientRect().height;
       page.style.setProperty('--fixed', `${Math.ceil(column - widget + top)}px`);
+      // Phones: everything above the art (padding, column, footer), for the in-call layout.
+      const footer = document.querySelector('footer');
+      const above = root.getBoundingClientRect().bottom - page.getBoundingClientRect().top
+        + footer.offsetHeight + parseFloat(getComputedStyle(footer).marginTop);
+      page.style.setProperty('--above', `${Math.ceil(above)}px`);
     }).observe(root);
 
     readMicrophonePermission().then(boot);
