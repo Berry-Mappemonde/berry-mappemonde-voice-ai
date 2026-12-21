@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        return _status_code(exc.code)
+        return exc.code if isinstance(exc.code, int) else 2
 
     if not args.audit:
         parser.print_usage(sys.stderr)
@@ -114,9 +114,3 @@ def _bullets(items: Sequence[str]) -> list[str]:
     if not items:
         return ["  (none)"]
     return [f"  - {item}" for item in items]
-
-
-def _status_code(code: object) -> int:
-    if isinstance(code, int):
-        return code
-    return 2
