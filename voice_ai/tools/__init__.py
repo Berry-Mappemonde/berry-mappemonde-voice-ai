@@ -26,6 +26,15 @@ TOOL_NAMES: tuple[str, ...] = (
 def build_captain_registry() -> ToolRegistry:
     """Return the five Track 1 tools, in call order."""
 
+    snapshot_dir = ToolParameter(
+        name="snapshot_dir",
+        json_type="string",
+        description=(
+            "Local snapshot directory. "
+            "Defaults to the SNAPSHOT_DIR environment variable."
+        ),
+        path=True,
+    )
     return ToolRegistry(
         (
             Tool(
@@ -34,17 +43,7 @@ def build_captain_registry() -> ToolRegistry:
                     "Read the local sea-state and wind snapshots. "
                     "Report boat position, weather, and whether each snapshot is stale."
                 ),
-                parameters=(
-                    ToolParameter(
-                        name="snapshot_dir",
-                        json_type="string",
-                        description=(
-                            "Local snapshot directory. "
-                            "Defaults to the SNAPSHOT_DIR environment variable."
-                        ),
-                        path=True,
-                    ),
-                ),
+                parameters=(snapshot_dir,),
                 handler=get_boat_position_and_weather,
             ),
             Tool(
@@ -97,15 +96,7 @@ def build_captain_registry() -> ToolRegistry:
                 name="get_film_chapter_info",
                 description="Read one local film snapshot and describe a chapter.",
                 parameters=(
-                    ToolParameter(
-                        name="snapshot_dir",
-                        json_type="string",
-                        description=(
-                            "Local snapshot directory. "
-                            "Defaults to the SNAPSHOT_DIR environment variable."
-                        ),
-                        path=True,
-                    ),
+                    snapshot_dir,
                     ToolParameter(
                         name="language",
                         json_type="string",
