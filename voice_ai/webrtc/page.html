@@ -7,8 +7,18 @@
   <title>Call the Captain</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,480&family=IBM+Plex+Sans:wght@400..480&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400..480&display=swap">
+  <link rel="preload" href="/assets/fonts/instrument-serif-regular.woff2" as="font" type="font/woff2" crossorigin>
   <style>
+    /* Instrument Serif, self-hosted. SIL Open Font License 1.1: /assets/fonts/InstrumentSerif-OFL.txt */
+    @font-face {
+      font-family: "Instrument Serif";
+      src: url("/assets/fonts/instrument-serif-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
     :root {
       color-scheme: dark;
       --canvas: #171721;
@@ -17,10 +27,11 @@
       --border: #e2e3ed;
       --text-muted: #c3c3cc;
       --text: #ededf3;
-      --accent: #5266eb;
-      --accent-hover: #4a5de0;
+      /* Burnt orange from the lanterns in the art. White text on it is 5.2:1. */
+      --accent: #b54d17;
+      --accent-hover: #a0430f;
       --on-accent: #ffffff;
-      --font-display: "Archivo", system-ui, sans-serif;
+      --font-display: "Instrument Serif", Georgia, serif;
       --font-body: "IBM Plex Sans", system-ui, sans-serif;
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
       --ease-swap: cubic-bezier(0.2, 0, 0, 1);
@@ -67,6 +78,22 @@
     }
 
     .page {
+      /* Art geometry, all as fractions of the image itself: its aspect ratio,
+         the sea line in the art, the top of the mast, and how much of the image
+         (from the bottom) the content keeps clear of. Below laptop width the
+         boat sits under the column, so the content clears the whole boat. */
+      --ratio: 3.1256;
+      --horizon: 0.8174;
+      --mast: 0.244;
+      --clear: 0.79;
+      --fade: 20%;
+      --col: clamp(480px, 44vw, 640px);
+      /* Height the Turnstile widget takes when the challenge is switched on. */
+      --widget: 0px;
+      --art-height: calc(100vw / var(--ratio));
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
       min-height: 100dvh;
       display: grid;
       grid-template-rows: 1fr auto;
@@ -74,23 +101,84 @@
       padding:
         max(32px, env(safe-area-inset-top))
         max(20px, env(safe-area-inset-right))
-        max(24px, env(safe-area-inset-bottom))
+        max(calc(var(--art-height) * var(--clear) + 16px), env(safe-area-inset-bottom))
         max(20px, env(safe-area-inset-left));
     }
 
-    main {
-      /* The call button, the rings and the side controls all scale from --lamp.
-         It holds at 104px on phones and grows from about 900px wide, as far as
-         the viewport height leaves room for the rest of the page. */
-      --lamp: clamp(104px, min(12.4vw, 40vh - 200px - 0.46 * var(--widget)), 160px);
-      /* Gap between rings. The first term keeps the dial and both side controls
-         inside a 320px screen. The second widens the rings as the lamp grows. */
-      --step: clamp(6px, min((100vw - 284px) / 6, (var(--lamp) - 104px) * 0.25 + 12px), 24px);
-      --side: clamp(72px, var(--lamp) * 0.55, 88px);
-      /* Height the Turnstile widget takes when the challenge is switched on. */
-      --widget: 0px;
+    /* The art: the yacht crop sits on the bottom edge at full width. Its box keeps
+       the image's own aspect ratio, so anything placed by --horizon (the sea line
+       in the art, as a fraction of the image height) stays on it at any size. */
+    .art {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: -1;
+      aspect-ratio: var(--ratio);
+      container-type: inline-size;
+      pointer-events: none;
+    }
+
+    .art img {
+      display: block;
       width: 100%;
-      max-width: clamp(480px, 44vw, 640px);
+      height: auto;
+      /* The one fade: the top of the sky dissolves into the page colour. */
+      mask-image: linear-gradient(to bottom, transparent, #000 var(--fade));
+    }
+
+    @media (max-width: 37.5em) {
+      .page { --ratio: 1.1516; --horizon: 0.761; --mast: 0.295; --clear: 0.705; --fade: 27%; }
+    }
+
+    /* Laptops: the boat sits in the left margin, beside the column. The art is
+       sized so its right edge meets the window's and the boat's centre (--boat,
+       a fraction of the image width) lands in the middle of that margin. The
+       content keeps clear of the sea band; only the footer sits in it. */
+    @media (min-width: 64em) {
+      .page {
+        --boat: 0.3255;
+        --gutter: calc((100vw - var(--col)) / 2);
+        --art-width: calc((100vw - var(--gutter) / 2) / (1 - var(--boat)));
+        --art-height: calc(var(--art-width) / var(--ratio));
+        --sea: calc(var(--art-height) * (1 - var(--horizon)));
+      }
+      .art { left: auto; width: var(--art-width); }
+    }
+
+    /* A few faint stars, drawn here rather than in the image. */
+    .page::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: -2;
+      width: 1px;
+      height: 1px;
+      border-radius: 50%;
+      color: rgb(237 237 243 / 0.5);
+      /* Phones: only the strip above the brand line and the outer edges. */
+      box-shadow:
+        9vw 14px, 27vw 30px, 52vw 10px, 71vw 24px, 90vw 12px,
+        3vw 34vh, 97vw 22vh, 2vw 52vh 0 0.5px rgb(237 237 243 / 0.32);
+    }
+
+    @media (min-width: 48em) {
+      /* Laptops: the side margins, clear of the centred column. */
+      .page::before {
+        /* Left-side stars stay above the top of the mast. */
+        box-shadow:
+          6vw 8vh, 14vw 17vh, 4vw 26vh, 19vw 5vh, 10vw 31vh,
+          88vw 7vh, 94vw 18vh, 83vw 29vh, 96vw 38vh, 86vw 47vh, 91vw 58vh,
+          11vw 22vh 0 0.5px rgb(237 237 243 / 0.32), 91vw 26vh 0 0.5px rgb(237 237 243 / 0.32);
+      }
+    }
+
+    main {
+      /* The call button and the side controls scale from --lamp. It holds at
+         104px on phones and grows from about 840px wide, up to 160px. */
+      --lamp: clamp(104px, 12.4vw, 160px);
+      --side: clamp(72px, var(--lamp) * 0.55, 88px);
+      width: 100%;
+      max-width: var(--col);
       align-self: center;
       display: flex;
       flex-direction: column;
@@ -106,9 +194,8 @@
 
     h1 {
       margin: 12px 0 0;
-      font: 480 clamp(1.625rem, 8.2vw, 2rem) / 1.15 var(--font-display);
-      font-stretch: 118%;
-      letter-spacing: 0.01em;
+      font: 400 clamp(2.5rem, 12vw, 3rem) / 1 var(--font-display);
+      letter-spacing: -0.005em;
     }
 
     .lede {
@@ -171,39 +258,20 @@
 
     .duration:disabled { opacity: 0.4; }
 
-    /* The lamp: time left, the call button inside its rings, then Mute. */
+    /* The lamp: time left, the call button, then Mute. */
     .lamp {
-      margin-top: 20px;
+      margin-top: 24px;
       width: 100%;
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      gap: clamp(6px, 2vw, 24px);
+      gap: clamp(16px, 4vw, 32px);
     }
 
     .dial {
-      position: relative;
-      width: calc(var(--lamp) + 6 * var(--step));
-      aspect-ratio: 1;
       display: grid;
       place-items: center;
     }
-
-    /* Rings are off until a call is live, then follow the Captain's voice. */
-    .ring {
-      position: absolute;
-      border: 1px solid var(--text);
-      border-radius: 50%;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 300ms ease-out, scale 300ms ease-out;
-    }
-
-    .ring:nth-child(1) { inset: calc(2 * var(--step)); --rest: 0.2; --peak: 0.8; --swell: 0.02; --lag: 0ms; }
-    .ring:nth-child(2) { inset: var(--step); --rest: 0.11; --peak: 0.5; --swell: 0.035; --lag: 40ms; }
-    .ring:nth-child(3) { inset: 0; --rest: 0.05; --peak: 0.26; --swell: 0.05; --lag: 80ms; }
-
-    [data-state="live"] .ring { opacity: var(--rest); }
 
     .primary {
       grid-area: 1 / 1;
@@ -326,6 +394,9 @@
       text-wrap: balance;
     }
 
+    /* In a call the line says who is talking, so it reads at full strength. */
+    [data-state="live"] .status { color: var(--text); }
+
     .dots { display: none; }
     [data-state="connecting"] .dots { display: inline; }
 
@@ -340,7 +411,7 @@
     [data-beat="3"] .dots i { opacity: 1; }
 
     /* The widget's height is reserved up front, so it does not push the page when it loads. */
-    main:has(#turnstile:not([data-site-key=""])) { --widget: 73px; }
+    .page:has(#turnstile:not([data-site-key=""])) { --widget: 73px; }
 
     #turnstile:not([data-site-key=""]) {
       margin-top: 8px;
@@ -366,8 +437,10 @@
       max-width: 30rem;
     }
 
+    /* Solid, so they stay readable over the art. */
     .chips li {
       padding: 8px 14px;
+      border: 1px solid rgb(226 227 237 / 0.08);
       border-radius: 32px;
       background: var(--control);
       color: var(--text-muted);
@@ -395,10 +468,13 @@
     }
 
     @media (min-width: 48em) {
-      .page { padding-top: clamp(24px, 5vh, 40px); padding-bottom: 32px; }
+      .page {
+        padding-top: clamp(24px, 5vh, 40px);
+        padding-bottom: max(calc(var(--art-height) * var(--clear) + 16px), 32px);
+      }
       h1 {
         margin-top: 16px;
-        font-size: clamp(2.625rem, 1.05rem + 2.8vw, 3.5rem);
+        font-size: clamp(3.5rem, 1.5rem + 3.6vw, 4.75rem);
       }
       .lede {
         margin-top: 16px;
@@ -406,19 +482,48 @@
         font-size: clamp(1rem, 0.79rem + 0.44vw, 1.125rem);
       }
       .preferences { margin-top: clamp(20px, 4vh, 32px); }
-      .lamp { margin-top: clamp(12px, 3vh, 24px); }
+      .lamp { margin-top: clamp(16px, 3vh, 28px); }
       .ask { margin-top: clamp(20px, 3.5vh, 32px); }
       footer { margin-top: clamp(16px, 3.5vh, 32px); }
     }
 
-    /* Movement is opt-in. Without it the rings and icons change by opacity alone. */
-    @media (prefers-reduced-motion: no-preference) {
-      [data-state="live"] .ring {
-        opacity: calc(var(--rest) + var(--level, 0) * (var(--peak) - var(--rest)));
-        scale: calc(1 + var(--level, 0) * var(--swell));
-        transition: opacity 140ms ease-out var(--lag), scale 140ms ease-out var(--lag);
+    /* Laptops: the whole page fits on one screen. The gaps follow the window
+       height first; the button shrinks only once they are at their smallest.
+       --fixed is the column's height without the button, plus the top padding.
+       --room is what is left for the button and the space under the column.
+       The column keeps clear of the sea when there is room, and otherwise
+       sinks into the open sea right of the boat rather than scroll. */
+    @media (min-width: 64em) {
+      .page {
+        --fixed: calc(290px + 21vh);
+        --room: calc(100dvh - var(--fixed) - var(--widget));
+        --lamp-fit: clamp(104px, min(12.4vw, var(--room) - 48px), 160px);
+        padding-top: clamp(16px, 4vh, 40px);
+        padding-bottom: clamp(48px, var(--room) - var(--lamp-fit), var(--sea) + 8px);
       }
+      main { --lamp: var(--lamp-fit); }
+      /* Below about 1240px wide the lede takes two lines. */
+      @media (max-width: 77.5em) { .page { --fixed: calc(318px + 21vh); } }
+      h1 { font-size: clamp(3.25rem, min(1.5rem + 3.6vw, 9.5vh), 4.75rem); }
+      h1 { margin-top: clamp(6px, 1.2vh, 16px); }
+      .lede { margin-top: clamp(6px, 1.2vh, 16px); }
+      .preferences { margin-top: clamp(12px, 2.6vh, 32px); }
+      .lamp { margin-top: clamp(12px, 2.6vh, 28px); }
+      .status { margin-top: clamp(8px, 1.5vh, 16px); }
+      .ask { margin-top: clamp(12px, 2.6vh, 32px); }
+      .ask p { margin-bottom: 8px; }
+      .chips li { padding-block: 6px; }
+      /* The footer sits in the sea band, right of the boat. */
+      footer {
+        position: absolute;
+        inset: auto 0 max(14px, env(safe-area-inset-bottom));
+        margin: 0;
+        text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas);
+      }
+    }
 
+    /* Movement is opt-in. Without it the icons change by opacity alone. */
+    @media (prefers-reduced-motion: no-preference) {
       .slot:last-child { scale: 0.96; transition: opacity 150ms ease-out, scale 150ms ease-out, visibility 0s linear 150ms; }
       [data-state="live"] .slot:last-child { scale: 1; transition: opacity 200ms var(--ease-out), scale 200ms var(--ease-out), visibility 0s; }
 
@@ -429,7 +534,6 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      [data-state="live"][data-voice="speaking"] .ring { opacity: var(--peak); }
       [data-state="connecting"] .dots { display: none; }
       [data-state="connecting"] #status-text::after { content: "…"; }
     }
@@ -468,7 +572,6 @@
           </div>
         </div>
         <div class="dial" id="dial">
-          <span class="ring"></span><span class="ring"></span><span class="ring"></span>
           <button type="button" class="primary" id="call" aria-disabled="true">Call</button>
           <button type="button" class="primary" id="hang-up" hidden>Hang up</button>
         </div>
@@ -497,6 +600,14 @@
       </div>
     </main>
     <footer>You’re talking to an AI · Not for navigation</footer>
+    <div class="art" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 37.5em)" type="image/avif" srcset="/assets/art/yacht-narrow-800.avif" width="800" height="695">
+        <source media="(max-width: 37.5em)" type="image/webp" srcset="/assets/art/yacht-narrow-800.webp" width="800" height="695">
+        <source type="image/avif" srcset="/assets/art/yacht-wide-1600.avif 1600w, /assets/art/yacht-wide-2688.avif 2688w" sizes="(min-width: 64em) 128vw, 100vw">
+        <img src="/assets/art/yacht-wide-1600.webp" srcset="/assets/art/yacht-wide-1600.webp 1600w, /assets/art/yacht-wide-2688.webp 2688w" sizes="(min-width: 64em) 128vw, 100vw" width="1600" height="512" alt="" decoding="async">
+      </picture>
+    </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js"
           integrity="sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8"
