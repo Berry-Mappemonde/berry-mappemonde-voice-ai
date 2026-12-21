@@ -29,7 +29,9 @@
       --text: #ededf3;
       /* Burnt orange from the lanterns in the art. White text on it is 5.2:1. */
       --accent: #b54d17;
-      --accent-hover: #a0430f;
+      /* Hover lifts the lamp a touch rather than darkening it, so the ready
+         button never reads duller than the accent. White on it is 4.79:1. */
+      --accent-hover: #bd5219;
       --on-accent: #ffffff;
       --font-display: "Instrument Serif", Georgia, serif;
       --font-body: "IBM Plex Sans", system-ui, sans-serif;
@@ -418,7 +420,18 @@
       min-height: 65px;
     }
 
-    .ask { margin-top: 32px; }
+    .ask {
+      margin-top: 32px;
+      transition: opacity 300ms ease-out, visibility 0s;
+    }
+
+    /* Suggestions step aside once a call is under way; the space stays, so nothing moves. */
+    [data-state="connecting"] .ask,
+    [data-state="live"] .ask {
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 200ms ease-out, visibility 0s linear 200ms;
+    }
 
     .ask p {
       margin: 0 0 12px;
@@ -483,6 +496,8 @@
       }
       .preferences { margin-top: clamp(20px, 4vh, 32px); }
       .lamp { margin-top: clamp(16px, 3vh, 28px); }
+      /* The full column width, so "Ready…" fits on one line. */
+      .status { max-width: none; }
       .ask { margin-top: clamp(20px, 3.5vh, 32px); }
       footer { margin-top: clamp(16px, 3.5vh, 32px); }
     }
@@ -490,6 +505,7 @@
     /* Laptops: the whole page fits on one screen. The gaps follow the window
        height first; the button shrinks only once they are at their smallest.
        --fixed is the column's height without the button, plus the top padding.
+       The script measures it; the value here is only the first-paint estimate.
        --room is what is left for the button and the space under the column.
        The column keeps clear of the sea when there is room, and otherwise
        sinks into the open sea right of the boat rather than scroll. */
@@ -542,25 +558,25 @@
 <body>
   <div class="page">
     <main data-state="loading">
-      <p class="brand">Berry-Mappemonde · 2027 expedition</p>
-      <h1>Call the Captain</h1>
-      <p class="lede">Ask where the boat is, what’s next, or hear the story of the voyage.</p>
+      <p class="brand" data-say>Berry-Mappemonde · 2027 expedition</p>
+      <h1 data-say>Call the Captain</h1>
+      <p class="lede" data-say>Ask where the boat is, what’s next, or hear the story of the voyage.</p>
 
       <div class="preferences">
-        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-value="en">
+        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-say-label data-value="en">
           <button type="button" value="en" aria-pressed="true" aria-label="English">EN</button>
           <button type="button" value="fr" aria-pressed="false" aria-label="Français" lang="fr">FR</button>
         </div>
-        <div class="lang" id="mode" role="group" aria-label="Call mode" data-value="chat">
-          <button type="button" value="chat" aria-pressed="true">Chat</button>
-          <button type="button" value="story" aria-pressed="false">Story</button>
+        <div class="lang" id="mode" role="group" aria-label="Call mode" data-say-label data-value="chat">
+          <button type="button" value="chat" aria-pressed="true" data-say>Chat</button>
+          <button type="button" value="story" aria-pressed="false" data-say>Story</button>
         </div>
-        <select class="duration" id="duration" aria-label="Story length" hidden>
+        <select class="duration" id="duration" aria-label="Story length" data-say-label hidden>
           <option value="2">2 min</option>
           <option value="3">3 min</option>
           <option value="5" selected>5 min</option>
           <option value="10">10 min</option>
-          <option value="integral">Full story</option>
+          <option value="integral" data-say>Full story</option>
         </select>
       </div>
 
@@ -590,16 +606,16 @@
       <div id="turnstile" data-site-key="__TURNSTILE_SITE_KEY__"></div>
 
       <div class="ask">
-        <p id="ask-label">Try asking</p>
+        <p id="ask-label" data-say>Try asking</p>
         <ul class="chips" aria-labelledby="ask-label">
-          <li>Where’s the boat now?</li>
-          <li>What’s the next stop?</li>
-          <li>Tell me the story in 3 minutes</li>
-          <li lang="fr">Parlez-vous français ?</li>
+          <li data-say>Where’s the boat now?</li>
+          <li data-say>What’s the next stop?</li>
+          <li data-say>Tell me the story in 3 minutes</li>
+          <li lang="fr" data-say data-lang-fr="en">Parlez-vous français ?</li>
         </ul>
       </div>
     </main>
-    <footer>You’re talking to an AI · Not for navigation</footer>
+    <footer data-say>You’re talking to an AI · Not for navigation</footer>
     <div class="art" aria-hidden="true">
       <picture>
         <source media="(max-width: 37.5em)" type="image/avif" srcset="/assets/art/yacht-narrow-800.avif" width="800" height="695">
@@ -662,6 +678,91 @@
     const TIME_UP = 'That’s the time limit. Call again to keep talking.';
     const MIC_TROUBLE = 'Couldn’t reach your microphone. Check it’s connected.';
 
+    // French for every string the page shows. The English text is the key, so
+    // the markup and the call flow stay in one language; picking FR in the
+    // language switch shows these. Markup strings carry data-say (text) or
+    // data-say-label (aria-label). tests/orchestrator/test_call_page_french.py
+    // fails if a visible string has no entry here.
+    const FR = {
+      'Call the Captain': 'Appelez le Capitaine',
+      'Berry-Mappemonde · 2027 expedition': 'Berry-Mappemonde · expédition 2027',
+      'Ask where the boat is, what’s next, or hear the story of the voyage.': 'Demandez où est le bateau, quelle est la prochaine escale, ou écoutez le récit du voyage.',
+      'Captain’s language': 'Langue du Capitaine',
+      'Call mode': 'Mode d’appel',
+      Chat: 'Discuter',
+      Story: 'Récit',
+      'Story length': 'Durée du récit',
+      'Full story': 'Récit intégral',
+      'Try asking': 'Essayez de demander',
+      'Where’s the boat now?': 'Où est le bateau en ce moment\u00a0?',
+      'What’s the next stop?': 'Quelle est la prochaine escale\u00a0?',
+      'Tell me the story in 3 minutes': 'Racontez-moi le voyage en 3 minutes',
+      // In French, the language chip offers the other language: English.
+      'Parlez-vous français ?': 'Do you speak English?',
+      'You’re talking to an AI · Not for navigation': 'Vous parlez à une IA · Ne pas utiliser pour naviguer',
+      'Loading…': 'Chargement…',
+      'Running a security check…': 'Vérification de sécurité…',
+      'Ready. Your browser will ask to use your microphone.': 'Prêt. Votre navigateur va demander le micro.',
+      'Ready.': 'Prêt.',
+      'Allow the microphone to start the call.': 'Autorisez le micro pour lancer l’appel.',
+      'Microphone blocked. Allow it in your browser’s site settings.': 'Micro bloqué. Autorisez-le dans les réglages du site.',
+      'Connecting to the Captain': 'Connexion au Capitaine',
+      'Connected to the Captain.': 'Connecté au Capitaine.',
+      'The Captain is speaking.': 'Le Capitaine parle.',
+      'The Captain is listening.': 'Le Capitaine vous écoute.',
+      'Connection lost. Reconnecting…': 'Connexion perdue. Reconnexion…',
+      'Reconnected.': 'Reconnecté.',
+      'You’re muted. The Captain can’t hear you.': 'Micro coupé. Le Capitaine ne vous entend pas.',
+      'Microphone on.': 'Micro activé.',
+      '30 seconds left.': 'Encore 30 secondes.',
+      'Call ended.': 'Appel terminé.',
+      'Call cancelled.': 'Appel annulé.',
+      'That’s the time limit. Call again to keep talking.': 'Temps écoulé. Rappelez pour continuer.',
+      'The call didn’t connect.': 'L’appel n’a pas abouti.',
+      'The call dropped.': 'L’appel a été coupé.',
+      'Couldn’t reach your microphone. Check it’s connected.': 'Micro introuvable. Vérifiez qu’il est branché.',
+      'Couldn’t reach the Captain. Check your connection.': 'Impossible de joindre le Capitaine. Vérifiez votre connexion.',
+      'The calling service disconnected. Try again.': 'Le service d’appel s’est déconnecté. Réessayez.',
+      'The calling service failed to load.': 'Le service d’appel n’a pas pu se charger.',
+      'The security check didn’t pass.': 'La vérification de sécurité a échoué.',
+      'The security check failed to load.': 'La vérification de sécurité n’a pas pu se charger.',
+      'The Captain can’t take calls right now. Try again when the countdown ends.': 'Le Capitaine ne peut pas répondre. Réessayez à la fin du décompte.',
+      'Too many tries. Try again when the countdown ends.': 'Trop de tentatives. Réessayez à la fin du décompte.',
+      'Calls aren’t allowed from this web address.': 'Les appels ne sont pas autorisés depuis cette adresse.',
+      Call: 'Appeler',
+      'Call again': 'Rappeler',
+      'Try again': 'Réessayer',
+      Reload: 'Recharger',
+      'Hang up': 'Raccrocher',
+      Cancel: 'Annuler',
+      Mute: 'Couper',
+      Unmute: 'Rétablir',
+      left: 'restant',
+      wait: 'attente',
+    };
+    const say = (text) => (language.dataset.value === 'fr' && FR[text]) || text;
+
+    // Sets the markup strings, the tab title and the page language. The English
+    // originals are kept in data-say / data-say-label the first time round. A
+    // data-lang-fr element (the language chip) takes that language in French.
+    function translateMarkup() {
+      const french = language.dataset.value === 'fr';
+      document.documentElement.lang = french ? 'fr' : 'en';
+      document.title = say('Call the Captain');
+      for (const element of document.querySelectorAll('[data-say]')) {
+        element.dataset.say ||= element.textContent;
+        element.dataset.langEn ??= element.getAttribute('lang') ?? '';
+        element.textContent = say(element.dataset.say);
+        const lang = french ? element.dataset.langFr : element.dataset.langEn;
+        if (lang) element.lang = lang;
+        else element.removeAttribute('lang');
+      }
+      for (const element of document.querySelectorAll('[data-say-label]')) {
+        element.dataset.sayLabel ||= element.getAttribute('aria-label');
+        element.setAttribute('aria-label', say(element.dataset.sayLabel));
+      }
+    }
+
     let state = 'loading';
     let view = {};
     let challengeToken = '';
@@ -680,20 +781,24 @@
     let level = 0;
     let lastLoud = 0;
     let lastPaint = 0;
+    // The last line passed to announce(), in English, so a language switch can redraw it.
+    let announced = '';
 
     // Says `text` in the status line, to screen readers too.
     function announce(text) {
+      announced = text;
+      const shown = say(text);
       statusText.classList.remove('sr-only');
       voiceText.textContent = '';
-      if (statusText.textContent !== text) statusText.textContent = text;
+      if (statusText.textContent !== shown) statusText.textContent = shown;
     }
 
     // Shows who is talking without announcing every turn over the call audio.
     // `spoken` is announced once, when it changes.
     function showVoice(text, spoken) {
       statusText.classList.add('sr-only');
-      if (spoken && statusText.textContent !== spoken) statusText.textContent = spoken;
-      voiceText.textContent = text;
+      if (spoken && statusText.textContent !== say(spoken)) statusText.textContent = say(spoken);
+      voiceText.textContent = say(text);
     }
 
     function updateControls() {
@@ -708,7 +813,7 @@
       const muted = call?.isMuted() ?? false;
       muteButton.disabled = state !== 'live';
       muteButton.dataset.muted = String(muted);
-      muteLabel.textContent = muted ? 'Unmute' : 'Mute';
+      muteLabel.textContent = say(muted ? 'Unmute' : 'Mute');
     }
 
     function show(next, overrides) {
@@ -716,8 +821,8 @@
       view = { ...VIEWS[next], ...overrides };
       root.dataset.state = next;
       root.dataset.lamp = view.dark ? 'dark' : 'lit';
-      callButton.textContent = view.label ?? 'Call';
-      hangUpButton.textContent = next === 'connecting' ? 'Cancel' : 'Hang up';
+      callButton.textContent = say(view.label ?? 'Call');
+      hangUpButton.textContent = say(next === 'connecting' ? 'Cancel' : 'Hang up');
 
       // #call and #hang-up share one spot. Keep keyboard focus on whichever shows.
       const hangUpShows = next === 'connecting' || next === 'live';
@@ -754,14 +859,14 @@
       stopCountdown();
       const endsAt = Date.now() + seconds * 1000;
       let warned = false;
-      timeCaption.textContent = caption;
+      timeCaption.textContent = say(caption);
       root.dataset.timer = caption;
       const tick = () => {
         const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
         timeValue.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
         if (state === 'live' && left === 30 && !warned && seconds > 30) {
           warned = true;
-          if (!reconnecting && !call?.isMuted()) statusText.textContent = '30 seconds left.';
+          if (!reconnecting && !call?.isMuted()) statusText.textContent = say('30 seconds left.');
         }
         if (!left) onZero?.();
       };
@@ -992,14 +1097,14 @@
           for (const other of group.querySelectorAll('button')) {
             other.setAttribute('aria-pressed', String(other === option));
           }
-          const french = language.dataset.value === 'fr';
-          mode.lang = duration.lang = language.dataset.value;
-          mode.setAttribute('aria-label', french ? 'Mode d’appel' : 'Call mode');
-          mode.querySelector('[value="chat"]').textContent = french ? 'Discuter' : 'Chat';
-          mode.querySelector('[value="story"]').textContent = french ? 'Récit' : 'Story';
-          duration.setAttribute('aria-label', french ? 'Durée du récit' : 'Story length');
-          duration.querySelector('[value="integral"]').textContent = french ? 'Récit intégral' : 'Full story';
           duration.hidden = mode.dataset.value !== 'story';
+          // Redraw the page, the state's line and its labels in the chosen language.
+          // The switch is locked during a call, so the line on screen came from announce().
+          translateMarkup();
+          callButton.textContent = say(view.label ?? 'Call');
+          if (root.dataset.timer) timeCaption.textContent = say(root.dataset.timer);
+          if (announced) announce(announced);
+          updateControls();
         });
       }
     }
@@ -1046,6 +1151,17 @@
       });
       document.head.append(script);
     }
+
+    // Measures the column without the button (and without the Turnstile space,
+    // which the CSS counts on its own) so the laptop layout fits whatever
+    // language and state is showing. The CSS --fixed is the first-paint estimate.
+    const page = document.querySelector('.page');
+    new ResizeObserver(() => {
+      const widget = parseFloat(getComputedStyle(page).getPropertyValue('--widget')) || 0;
+      const top = parseFloat(getComputedStyle(page).paddingTop);
+      const column = root.getBoundingClientRect().height - dial.getBoundingClientRect().height;
+      page.style.setProperty('--fixed', `${Math.ceil(column - widget + top)}px`);
+    }).observe(root);
 
     readMicrophonePermission().then(boot);
   </script>
