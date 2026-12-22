@@ -4,9 +4,7 @@ Verifies that two simultaneous Conversation Relay calls cannot access each
 other's conversation state, narration events, or persisted caller memory.
 
 This test exercises the live path through ``create_captain_app()`` and two
-real WebSocket connections. It does not modify production behavior. If an
-assertion fails, the failure documents a production isolation bug that must
-be fixed in a separate PR.
+real WebSocket connections.
 """
 
 from __future__ import annotations
@@ -68,8 +66,7 @@ def _spoken(messages: list[dict]) -> str:
     )
 
 
-@pytest.mark.asyncio
-async def test_concurrent_callers_isolation(
+def test_concurrent_callers_isolation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -89,7 +86,7 @@ async def test_concurrent_callers_isolation(
     memory_path = tmp_path / "callers.json"
     store = JsonMemoryStore(memory_path, ttl_seconds=3600)
     orchestrator = CaptainOrchestrator(
-        llm=FakeLLMProvider(tokens=["Captain speaking.", "The boat is near Marigot."]),
+        llm=FakeLLMProvider(tokens=["Captain speaking.", "We are near Marigot."]),
         caller_salt=TEST_SALT,
         memory=store,
         snapshot_dir=FRESH,
@@ -165,6 +162,10 @@ async def test_concurrent_callers_isolation(
                 assert call_a.bus is not call_b.bus, "callers share the same event bus"
                 a_events = list(call_a.recent_events)
                 b_events = list(call_b.recent_events)
+                assert a_events, "caller A narration published no events"
+                assert b_events, "caller B narration published no events"
+                # A forked call never publishes on the parent captain's bus.
+                assert not orchestrator.recent_events, "call events leaked to the parent bus"
                 # No event object should be shared between callers (separate buses)
                 shared_by_identity = {id(e) for e in a_events} & {id(e) for e in b_events}
                 assert not shared_by_identity, (
@@ -183,9 +184,15 @@ async def test_concurrent_callers_isolation(
                 assert record_a is not None, "caller A memory record missing"
                 assert record_b is not None, "caller B memory record missing"
 
-                # --- Step 6: neither record contains the other caller's summary ---
-                assert CALLER_B not in record_a.summary, record_a.summary
-                assert CALLER_A not in record_b.summary, record_b.summary
+                # --- Step 6: neither record contains the other caller's persisted reply ---
+                # persist_caller stores the assistant turn. Caller A's grounded
+                # reply contains "boat"; caller B's contains "Ajaccio". The user
+                # word "escale" is not written into B's summary, so it cannot
+                # catch a swapped record. Raw numbers are already covered below.
+                assert "boat" in record_a.summary.lower(), record_a.summary
+                assert "ajaccio" in record_b.summary.lower(), record_b.summary
+                assert "ajaccio" not in record_a.summary.lower(), record_a.summary
+                assert "boat" not in record_b.summary.lower(), record_b.summary
 
                 # Raw caller ids must never appear on disk.
                 on_disk = memory_path.read_text(encoding="utf-8")
