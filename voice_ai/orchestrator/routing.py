@@ -224,46 +224,33 @@ def wants_narration(text: str) -> bool:
     return _contains(normalize_utterance(text), _NARRATION)
 
 
-# Whole utterances the open PSTN menu treats as digit 2. Longer sentences
-# stay on the normal router. ``normalize_utterance`` already folds case
-# and turns punctuation into spaces.
-_MENU_STORY_UTTERANCES = frozenset(
-    {
-        "story",
-        "the story",
-        "recit",
-        "le recit",
-        "récit",
-        "le récit",
-    }
-)
-
-
+# Whole utterances the open PSTN menu treats as digit 2, after accents are
+# folded. Longer sentences stay on the normal router.
+_MENU_STORY_UTTERANCES = frozenset({"story", "the story", "recit", "le recit"})
+# Longest first, so "raconte-moi" is not cut down to "raconte".
 # Polite words a caller may put around the menu word. They are matched on
 # whole words after ``_fold_accents(normalize_utterance(...))``.
 _MENU_LEADING = (
     "tell me",
-    "raconte-moi",
     "racontez-moi",
-    "raconte moi",
+    "raconte-moi",
     "racontez moi",
-    "raconte",
+    "raconte moi",
     "racontez",
+    "raconte",
     "yes",
     "oui",
-    "ok",
     "okay",
+    "ok",
 )
 _MENU_TRAILING = (
-    "please",
-    "thank you",
-    "thanks",
     "s il vous plait",
     "s il te plait",
+    "thank you",
+    "please",
+    "thanks",
     "merci",
 )
-
-
 # French accents only, so this module keeps its standard-library-light imports.
 _ACCENTS = str.maketrans("àâäçéèêëîïôöùûüÿœ", "aaaceeeeiioouuuyœ")
 
@@ -280,20 +267,23 @@ def _strip_words(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
             if leading and (text == phrase or text.startswith(phrase + " ")):
                 text = text[len(phrase) :].strip()
                 changed = True
-            elif not leading and (text == phrase or text.endswith(" " + phrase)):
-                text = text[: len(text) - len(phrase)].strip()
+                break
+            if not leading and (text == phrase or text.endswith(" " + phrase)):
+                text = text[: -len(phrase)].strip()
                 changed = True
+                break
     return text
 
 
 def menu_selects_story(text: str) -> bool:
     """True when an open PSTN menu should treat ``text`` as pressing 2.
 
-    The menu word must be ``story``, ``the story``, ``récit``, or
-    ``le récit``, in any case, with punctuation ignored. A polite word
-    around it is allowed: "Story, please", "Tell me the story",
-    "Le récit, s'il vous plaît", "Oui, le récit". Anything else, such as
-    "what's the story with the boat?", stays on the normal router.
+    The menu word is ``story``, ``the story``, ``récit``, or ``le récit``,
+    in any case, with punctuation ignored. A polite word may wrap it:
+    "Story, please", "Tell me the story", "Le récit, s'il vous plaît",
+    "Raconte-moi le récit", "Yes please, the story". "What's the story
+    with the boat?" and "Tell me the story of the boat" stay on the
+    normal router.
     """
 
     if not isinstance(text, str):

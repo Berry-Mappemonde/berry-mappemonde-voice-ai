@@ -406,6 +406,7 @@ def test_menu_selects_story_accepts_bare_menu_words(phrase: str):
         "Where is the boat?",
         "Tell me about the voyage",
         "What's the story with the boat?",
+        "Tell me the story of the boat",
         "a story",
         "stories",
         "please",
@@ -415,6 +416,27 @@ def test_menu_selects_story_accepts_bare_menu_words(phrase: str):
 )
 def test_menu_selects_story_rejects_longer_sentences(phrase: str):
     assert menu_selects_story(phrase) is False
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Story, please.",
+        "The story please",
+        "Tell me the story.",
+        "Yes, the story.",
+        "Le récit, s'il vous plaît.",
+        "Récit s'il vous plaît",
+        "le récit s'il te plaît",
+        "Raconte-moi le récit.",
+        "Raconte le récit",
+        "Oui, le récit, merci.",
+        "Yes please, the story.",
+        "Oui, merci, le récit.",
+    ],
+)
+def test_menu_selects_story_accepts_polite_menu_words(phrase: str):
+    assert menu_selects_story(phrase) is True
 
 
 @pytest.mark.asyncio
@@ -502,23 +524,30 @@ async def test_dtmf_ignored_while_a_turn_is_in_flight(orchestrator: CaptainOrche
         await session.aclose()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "phrase",
-    [
-        "Story, please.",
-        "The story please",
-        "Tell me the story.",
-        "Yes, the story.",
-        "Le récit, s'il vous plaît.",
-        "Récit s'il vous plaît",
-        "Raconte-moi le récit.",
-        "Oui, le récit, merci.",
-        "Yes please, the story.",
-        "Oui, merci, le récit.",
-    ],
+    ("phrase", "lang"),
+    [("Story, please.", "en-US"), ("Le récit, s'il vous plaît.", "fr-FR")],
 )
-def test_menu_selects_story_accepts_polite_menu_words(phrase: str):
-    assert menu_selects_story(phrase) is True
+async def test_open_menu_polite_story_starts_narration(
+    orchestrator: CaptainOrchestrator, phrase: str, lang: str
+):
+    """A polite menu word starts the film instead of closing the menu."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(
+            socket,
+            json.dumps({"type": "prompt", "voicePrompt": phrase, "lang": lang, "last": True}),
+        )
+        assert session.preferences is not None
+        assert session.preferences.get("mode") == "story"
+        assert session._welcome_menu is False
+        assert session._stream_task is not None
+        assert not session._stream_task.done()
+    finally:
+        await session.aclose()
 
 
 async def _say(session: CaptainRelaySession, socket: _ListSocket, text: str, lang: str) -> None:
@@ -531,31 +560,10 @@ async def _say(session: CaptainRelaySession, socket: _ListSocket, text: str, lan
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("phrase", "lang"),
-    [("Story, please.", "en-US"), ("Le récit, s'il vous plaît.", "fr-FR")],
-)
-async def test_open_menu_polite_story_starts_narration(
-    orchestrator: CaptainOrchestrator, phrase: str, lang: str
-):
-    session = CaptainRelaySession(orchestrator)
-    socket = _ListSocket()
-    try:
-        await session.on_message(socket, _pstn_setup())
-        await session.on_message(
-            socket,
-            json.dumps({"type": "prompt", "voicePrompt": phrase, "lang": lang, "last": True}),
-        )
-        assert session.preferences is not None
-        assert session.preferences.get("mode") == "story"
-        assert session._welcome_menu is False
-    finally:
-        await session.aclose()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("phrase", ["En français", "Parlez français"])
-async def test_language_switch_keeps_the_menu_open(orchestrator: CaptainOrchestrator, phrase: str):
+async def test_language_switch_keeps_the_menu_open(
+    orchestrator: CaptainOrchestrator, phrase: str
+):
     """Switching language is not a menu choice: 2 still starts the film after it."""
     session = CaptainRelaySession(orchestrator)
     socket = _ListSocket()
@@ -588,3 +596,4 @@ async def test_language_switch_with_a_question_still_closes_the_menu(
         assert session.preferences.get("mode") != "story"
     finally:
         await session.aclose()
+

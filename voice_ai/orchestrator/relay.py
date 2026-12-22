@@ -14,12 +14,12 @@ A resume then starts with a short English or French cue.
 
 DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
 absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
-or ``le récit`` starts the film the same way digit 2 does, including with a
-polite "please" / "s'il vous plaît" or a leading "tell me" / "raconte-moi".
-The first spoken turn that does not start the film closes the menu, except a
-turn that only switches language. Digits pressed while a
-turn is still streaming are ignored. Every other call ignores DTMF. No
-payment is taken.
+or ``le récit`` starts the film the same way digit 2 does, including a polite
+"please" / "s'il vous plaît" or a leading "tell me" / "raconte-moi". The first
+spoken turn that does not start the film closes the menu. A turn that only
+switches language leaves the menu open, and the options are repeated in the
+new language. Digits pressed while a turn is still streaming are ignored.
+Every other call ignores DTMF. No payment is taken.
 """
 
 from __future__ import annotations
@@ -463,7 +463,12 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
-        menu_kept = self._welcome_menu and language_only_request(voice)
+        menu_kept = (
+            self._welcome_menu
+            and language_only_request(voice)
+            and turn.story_duration is None
+            and not turn.start_narration
+        )
         if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
                 self.preferences["mode"] = "story"
