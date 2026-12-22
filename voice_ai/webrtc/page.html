@@ -1069,9 +1069,7 @@
       const sea = svg.querySelector('.sea');
       const callerLine = svg.querySelector('.caller');
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-      // What the line keeps clear of, besides the hull. (A selector, not text:
-      // lower case so the French test, which reads upper-case string
-      // constants as on-screen text, leaves it out.)
+      // What the line keeps clear of, besides the hull. A selector, not text.
       const keepClearOf = 'main :is(p, h1, li, button, select, .time, #turnstile), footer';
       const STEP_MS = 50; // one sample every 50 ms...
       const SPACING = 8; // ...8 px apart, so the line travels 160 px a second
