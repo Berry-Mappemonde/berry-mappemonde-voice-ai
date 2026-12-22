@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import urlsplit
@@ -192,7 +193,8 @@ def test_dial_time_limit_uses_remaining_budget(
     with TestClient(create_captain_app(orchestrator=orchestrator, call_usage=usage)) as client:
         assert client.portal is not None
         loop = client.portal.call(asyncio.get_running_loop)
-        now = loop.time()
+        # A whole-number start keeps the deadline arithmetic exact.
+        now = float(math.floor(loop.time()))
         clock = [now]
         with monkeypatch.context() as patch:
             patch.setattr(loop, "time", lambda: clock[0])
