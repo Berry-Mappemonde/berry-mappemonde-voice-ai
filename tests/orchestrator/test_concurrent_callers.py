@@ -269,3 +269,4 @@ def test_ended_call_is_unregistered_when_close_fails(
             assert client.app.state._calls_by_session == {}
     finally:
         orchestrator.close()
+
