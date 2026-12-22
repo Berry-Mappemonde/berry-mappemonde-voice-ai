@@ -185,8 +185,14 @@ def test_concurrent_callers_isolation(
                 assert record_a is not None, "caller A memory record missing"
                 assert record_b is not None, "caller B memory record missing"
 
-                # --- Step 6: neither record contains the other caller's words ---
-                assert "escale" not in record_a.summary.lower(), record_a.summary
+                # --- Step 6: neither record contains the other caller's persisted reply ---
+                # persist_caller stores the assistant turn. Caller A's grounded
+                # reply contains "boat"; caller B's contains "Ajaccio". The user
+                # word "escale" is not written into B's summary, so it cannot
+                # catch a swapped record. Raw numbers are already covered below.
+                assert "boat" in record_a.summary.lower(), record_a.summary
+                assert "ajaccio" in record_b.summary.lower(), record_b.summary
+                assert "ajaccio" not in record_a.summary.lower(), record_a.summary
                 assert "boat" not in record_b.summary.lower(), record_b.summary
 
                 # Raw caller ids must never appear on disk.
@@ -213,6 +219,7 @@ def test_concurrent_callers_isolation(
 
     finally:
         orchestrator.close()
+
 
 def test_ended_call_is_unregistered_when_close_fails(
     tmp_path: Path,
