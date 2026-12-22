@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from voice_ai.actions import ALLOWLISTED_URLS
 from voice_ai.demo_ui import create_demo_app, create_demo_router
+from voice_ai.demo_ui.scenarios import SCENARIOS
 from voice_ai.persona import MONEY_REFUSALS
 from voice_ai.resilience import PROMPT_INJECTION
 
@@ -110,9 +111,11 @@ def test_demo_page_is_local_html(demo_app) -> None:
     assert "6 crew" in html
     assert "2026 virtual simulation" in html
     assert "not live boat telemetry" in html
-    assert "spoken_guard" in html
-    assert "ai_transparency" in html
-    assert "zero_payment" in html
+    assert "Figures checked" in html
+    assert "AI replies labelled" in html
+    assert "No payment taken" in html
+    for label in ("spoken_guard", "ai_transparency", "zero_payment"):
+        assert label not in html
     assert "EventSource(\"/events?session_id=demo\")" in html
     assert "/demo/turn" in html
     assert "/demo/run/" in html
@@ -296,6 +299,20 @@ def test_all_five_beats_run_in_order(demo_app) -> None:
     assert refusal["sms"]["url"] in ALLOWLISTED_URLS
     assert bodies[3]["persona_completions"] == 0
     assert "event: chapter_started" in events.text
+
+
+def test_play_again_starts_in_english(demo_app) -> None:
+    ids = [scenario.id for scenario in SCENARIOS]
+    with TestClient(demo_app) as client:
+        first = [client.post(f"/demo/run/{scenario_id}").json() for scenario_id in ids]
+        again = client.post(f"/demo/run/{ids[0]}").json()
+        payment = client.post("/demo/run/payment-refusal").json()
+    assert first[-1]["language"] == "fr"
+    assert again["ok"] is True
+    assert again["language"] == "en"
+    refusal = next(turn for turn in payment["turns"] if turn["money_refused"])
+    assert refusal["language"] == "en"
+    assert MONEY_REFUSALS["en"] in refusal["text"]
 
 
 def test_free_text_turn_and_payment_refusal(demo_app) -> None:
