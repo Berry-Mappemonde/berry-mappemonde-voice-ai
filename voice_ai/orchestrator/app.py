@@ -191,7 +191,11 @@ def create_captain_app(
                 yield encode_sse(event)
             if once:
                 return
-            queue = target_bus.subscribe()
+            try:
+                queue = target_bus.subscribe()
+            except RuntimeError:
+                # The call has already ended: what it published was sent above.
+                return
             try:
                 while True:
                     event = await queue.get()
@@ -214,12 +218,14 @@ def create_captain_app(
         if session_id == "demo":
             demo = getattr(application.state, "demo_orchestrator", None)
             if demo is None:
+                await _close_events_socket(websocket, code=1008)
                 return
             target_bus = demo.bus
             recent_events = demo.recent_events
         elif session_id is not None:
             call = application.state._calls_by_session.get(session_id)
             if call is None:
+                await _close_events_socket(websocket, code=1008)
                 return
             target_bus = call.bus
             recent_events = call.recent_events
@@ -232,11 +238,18 @@ def create_captain_app(
                 await websocket.send_text(encode_websocket(event))
         except (WebSocketDisconnect, RuntimeError):
             return
-        queue = target_bus.subscribe()
+        try:
+            queue = target_bus.subscribe()
+        except RuntimeError:
+            # The call has already ended: what it published was sent above.
+            await _close_events_socket(websocket)
+            return
         try:
             await _pump_events(websocket, queue)
         finally:
             target_bus.unsubscribe(queue)
+        # The bus ended (the call hung up) or the viewer left. Say goodbye either way.
+        await _close_events_socket(websocket)
 
     @application.api_route("/twiml", methods=["GET", "POST"])
     async def twiml_endpoint(request: Request) -> Response:
@@ -474,6 +487,13 @@ def _socket_closed(task: asyncio.Task[object]) -> bool:
         raise error
     message = task.result()
     return isinstance(message, dict) and message.get("type") == "websocket.disconnect"
+
+
+async def _close_events_socket(websocket: WebSocket, code: int = 1000) -> None:
+    """Close an /events socket. A socket the viewer already closed is left alone."""
+
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect, WebSocketDisconnected):
+        await websocket.close(code=code)
 
 
 async def _pump_events(websocket: WebSocket, queue: asyncio.Queue[object]) -> None:

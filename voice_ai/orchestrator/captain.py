@@ -267,6 +267,7 @@ class CaptainOrchestrator:
         bus: EventBus | None = None,
         owns_llm: bool = True,
         owns_memory: bool = True,
+        owns_bus: bool = False,
         persist_memory: bool | None = None,
         load_narration: bool = True,
         retriever: OfflineKnowledgeRetriever | None = None,
@@ -319,6 +320,8 @@ class CaptainOrchestrator:
                 memory_path = Path(self._memory_owner.name) / "callers.json"
             memory = JsonMemoryStore(memory_path, ttl_seconds=memory_ttl_seconds)
         self.memory = memory
+        # Only a call's own bus (handed over by fork_call) ends with it.
+        self._owns_bus = owns_bus
         self.bus = bus if bus is not None else EventBus()
         self._recent: list[NarrationEvent] = []
         self.bus.add_listener(self._remember_event)
@@ -374,6 +377,7 @@ class CaptainOrchestrator:
             memory_ttl_seconds=self._memory_ttl_seconds,
             reconnect_window_seconds=self.sessions.window_seconds,
             bus=EventBus(),
+            owns_bus=True,
             owns_llm=False,
             owns_memory=False,
             persist_memory=self._persist_memory,
@@ -536,12 +540,15 @@ class CaptainOrchestrator:
         return await self._play(max_sentences=max_sentences)
 
     def close(self) -> None:
-        """Release this call's film copy. Shared stores stay open."""
+        """Release this call's film copy and its own event bus. Shared stores stay open."""
 
         if self._closed:
             return
         self._closed = True
         self.bus.remove_listener(self._remember_event)
+        if self._owns_bus:
+            # Wakes every /events subscriber with an end-of-stream.
+            self.bus.close()
         if self._owns_memory:
             closer = getattr(self.memory, "close", None)
             if callable(closer):
