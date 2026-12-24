@@ -119,7 +119,8 @@ def create_captain_app(
 
     application = FastAPI(title="Berry-Mappemonde Voice AI", lifespan=lifespan)
     application.state.orchestrator = captain
-    application.state.calls = []
+    application.state.calls = []  # list of forked CaptainOrchestrator only (no main captain)
+    application.state._calls_by_session = {}  # session_id -> CaptainOrchestrator
     application.state.tokens = tokens if tokens is not None else CallTokenStore()
     application.state.demo_orchestrator = None
     reconnects: dict[str, RelayReconnect] = {}
@@ -204,6 +205,7 @@ def create_captain_app(
             call_block_reason=call_block_reason,
             call_usage=call_usage,
             reconnects=reconnects,
+            app_state=application.state,
         )
 
     return application

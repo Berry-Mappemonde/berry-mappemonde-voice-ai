@@ -236,7 +236,7 @@ def test_concurrency_cap_is_rechecked_on_the_socket_and_releases_on_disconnect(
                 pytest.fail("relay admitted more than one call")
             assert closed.value.code == 1008
         with client.websocket_connect(f"/ws?token={tokens.issue()}"):
-            assert len(app.state.calls) == 2
+            assert len(app.state.calls) == 1
 
 
 def test_web_session_minutes_accumulate_and_end_the_active_call(

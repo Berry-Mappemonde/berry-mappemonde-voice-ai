@@ -89,6 +89,7 @@ class CaptainRelaySession:
         lookahead: LookaheadWindow | None = None,
         words_per_minute: float = DEFAULT_WORDS_PER_MINUTE,
         reconnect: RelayReconnect | None = None,
+        calls_registry: dict[str, CaptainOrchestrator] | None = None,
     ) -> None:
         if isinstance(words_per_minute, bool) or not isinstance(words_per_minute, (int, float)):
             raise TypeError("words_per_minute must be a number")
@@ -112,6 +113,7 @@ class CaptainRelaySession:
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
+        self._calls_registry = calls_registry
 
     @property
     def history(self) -> list[dict[str, str]]:
@@ -185,6 +187,9 @@ class CaptainRelaySession:
         call_sid = message.get("callSid")
         if isinstance(call_sid, str) and call_sid.strip():
             self.call_id = call_sid.strip()
+            # Register this call's orchestrator in the app's calls registry for /events routing
+            if self._calls_registry is not None:
+                self._calls_registry[self.call_id] = self.orchestrator
         self.caller_id = _caller_id(message)
         logger.info("conversation relay setup received")
         parameters = message.get("customParameters")
@@ -566,6 +571,7 @@ async def handle_captain_relay(
     call_block_reason: Callable[[], str | None],
     call_usage: CallUsage | None,
     reconnects: dict[str, RelayReconnect],
+    app_state: object | None = None,
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
@@ -594,13 +600,26 @@ async def handle_captain_relay(
     assert call_usage is not None
     if reconnect is not None:
         del reconnects[token]
+    session = None
     try:
         call = orchestrator.fork_call()
-        app = websocket.scope.get("app")
-        calls = getattr(getattr(app, "state", None), "calls", None)
-        if isinstance(calls, list):
-            calls.append(call)
-        session = CaptainRelaySession(call, reconnect=reconnect)
+        state = app_state if app_state is not None else getattr(websocket.scope.get("app"), "state", None)
+        calls_list = getattr(state, "calls", None)
+        calls_dict = getattr(state, "_calls_by_session", None)
+        if not isinstance(calls_list, list):
+            calls_list = None
+        if not isinstance(calls_dict, dict):
+            calls_dict = None
+        if calls_list is not None:
+            calls_list.append(call)
+        if calls_dict is not None:
+            # A temporary key until _on_setup re-keys the call by its callSid.
+            calls_dict[f"pending-{id(call)}"] = call
+        session = CaptainRelaySession(
+            call,
+            reconnect=reconnect,
+            calls_registry=calls_dict,
+        )
         interrupted = False
         try:
             await websocket.accept()
@@ -609,9 +628,19 @@ async def handle_captain_relay(
             interrupted = enforce_signatures and exc.code in _RECONNECT_CLOSE_CODES
             logger.info("conversation relay socket closed")
         finally:
-            await session.aclose()
+            try:
+                if session is not None:
+                    await session.aclose()
+                else:
+                    await call.aclose()
+            finally:
+                # An ended call leaves both registries even if closing it failed.
+                _unregister_call(call, calls_list, calls_dict)
         if (
-            interrupted and session.preferences is not None and session.call_id != "call"
+            interrupted
+            and session is not None
+            and session.preferences is not None
+            and session.call_id != "call"
             and session.deadline_at is not None
         ):
             expires_at = min(
@@ -627,6 +656,20 @@ async def handle_captain_relay(
             )
     finally:
         call_usage.finish()
+
+
+def _unregister_call(
+    call: CaptainOrchestrator,
+    calls_list: list[CaptainOrchestrator] | None,
+    calls_dict: dict[str, CaptainOrchestrator] | None,
+) -> None:
+    """Drop ``call`` from ``app.state.calls`` and ``app.state._calls_by_session``."""
+
+    if calls_list is not None:
+        calls_list[:] = [entry for entry in calls_list if entry is not call]
+    if calls_dict is not None:
+        for key in [key for key, entry in calls_dict.items() if entry is call]:
+            del calls_dict[key]
 
 
 async def _run_call(
