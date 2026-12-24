@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from voice_ai.tools.grounding import ToolResult, json_number, make_result, number_token
-from voice_ai.tools.snapshots import SnapshotRecord, read_local_snapshot, resolve_snapshot_dir
+from voice_ai.tools.snapshots import (
+    SnapshotRecord,
+    _blank_snapshot,
+    read_local_snapshot,
+    resolve_snapshot_dir,
+)
 from voice_ai.tools.speech import snapshot_status
 from voice_ai.worker.snapshot import GRIB_SUMMARY_NAME, SEA_STATE_NAME
 
@@ -90,8 +95,8 @@ def _unavailable(
     sea: SnapshotRecord | None = None,
     wind: SnapshotRecord | None = None,
 ) -> ToolResult:
-    sea_record = sea if sea is not None else _blank(SEA_STATE_NAME)
-    wind_record = wind if wind is not None else _blank(GRIB_SUMMARY_NAME)
+    sea_record = sea if sea is not None else _blank_snapshot(SEA_STATE_NAME, present=False)
+    wind_record = wind if wind is not None else _blank_snapshot(GRIB_SUMMARY_NAME, present=False)
     facts = {
         "source": "local-snapshot",
         "snapshot_dir_set": snapshot_dir_set,
@@ -117,19 +122,6 @@ def _unavailable(
             "Je n'ai pas de dossier de relevés local, donc je ne peux pas lire la mer ni le vent."
         ]
     return make_result(_TOOL, ok=False, facts=facts, en=en, fr=fr)
-
-
-def _blank(name: str) -> SnapshotRecord:
-    return SnapshotRecord(
-        name=name,
-        present=False,
-        readable=False,
-        stale=None,
-        fetched_at=None,
-        cycle=None,
-        payload=None,
-        error_type=None,
-    )
 
 
 def _side(

@@ -71,14 +71,14 @@ def read_local_snapshot(directory: Path, name: str) -> SnapshotRecord:
 
     path = directory / name
     if not path.is_file():
-        return _missing(name)
+        return _blank_snapshot(name, present=False)
     try:
         document = read_snapshot(directory, name)
     except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
-        return _unreadable(name)
+        return _blank_snapshot(name, present=True)
     payload = document.get("payload")
     if payload is not None and not isinstance(payload, dict):
-        return _unreadable(name)
+        return _blank_snapshot(name, present=True)
     stale = document.get("stale") is not False
     return SnapshotRecord(
         name=name,
@@ -92,23 +92,10 @@ def read_local_snapshot(directory: Path, name: str) -> SnapshotRecord:
     )
 
 
-def _missing(name: str) -> SnapshotRecord:
+def _blank_snapshot(name: str, *, present: bool) -> SnapshotRecord:
     return SnapshotRecord(
         name=name,
-        present=False,
-        readable=False,
-        stale=None,
-        fetched_at=None,
-        cycle=None,
-        payload=None,
-        error_type=None,
-    )
-
-
-def _unreadable(name: str) -> SnapshotRecord:
-    return SnapshotRecord(
-        name=name,
-        present=True,
+        present=present,
         readable=False,
         stale=None,
         fetched_at=None,

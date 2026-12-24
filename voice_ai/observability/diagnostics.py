@@ -17,7 +17,7 @@ from voice_ai.observability.registry import (
     json_number,
     linear_quantile,
 )
-from voice_ai.observability.render import SCHEMA, render_json, render_openmetrics
+from voice_ai.observability.render import SCHEMA, _optional_number, render_json, render_openmetrics
 
 SLO_P50_MS = 800.0
 SLO_P95_MS = 1500.0
@@ -109,8 +109,8 @@ class DiagnosticsReport:
         return {
             "exposition_ok": self.exposition_ok,
             "latency_count": self.latency_count,
-            "latency_p50_ms": _optional(self.latency_p50_ms),
-            "latency_p95_ms": _optional(self.latency_p95_ms),
+            "latency_p50_ms": _optional_number(self.latency_p50_ms),
+            "latency_p95_ms": _optional_number(self.latency_p95_ms),
             "latency_sum": json_number(self.latency_sum),
             "network_calls": self.network_calls,
             "p50_slo_ms": json_number(self.p50_slo_ms),
@@ -348,12 +348,6 @@ def _label_suffix(labels: tuple[tuple[str, str], ...]) -> str:
 
 def _bool(value: bool) -> str:
     return "true" if value else "false"
-
-
-def _optional(value: float | None) -> int | float | None:
-    if value is None:
-        return None
-    return json_number(value)
 
 
 def _optional_text(value: float | None) -> str:

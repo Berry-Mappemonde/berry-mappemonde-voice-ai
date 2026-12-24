@@ -343,18 +343,7 @@ def _check_fact_text(text: str, path: str) -> list[Finding]:
             findings.append(
                 _finding("p0-3", "missing_fact", f"missing official wording {needle!r}", path)
             )
-    for phrase in CONFLATION_PHRASES:
-        index = text.find(phrase)
-        if index >= 0:
-            findings.append(
-                _finding(
-                    "p0-3",
-                    "conflation",
-                    f"{phrase!r} conflates the 2026 simulation with the official departure",
-                    path,
-                    text.count("\n", 0, index) + 1,
-                )
-            )
+    findings.extend(_check_fact_text_conflation_only(text, path))
     return findings
 
 

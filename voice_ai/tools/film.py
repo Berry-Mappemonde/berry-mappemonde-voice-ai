@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from voice_ai.tools.catalog import DEPARTURE_DATE, SIMULATION_YEAR
 from voice_ai.tools.grounding import ToolResult, json_number, make_result, number_token
-from voice_ai.tools.snapshots import SnapshotRecord, read_local_snapshot, resolve_snapshot_dir
+from voice_ai.tools.snapshots import (
+    SnapshotRecord,
+    _blank_snapshot,
+    _timestamp,
+    read_local_snapshot,
+    resolve_snapshot_dir,
+)
 from voice_ai.tools.speech import snapshot_status
 from voice_ai.worker.snapshot import FILM_EN_NAME, FILM_FR_NAME
 
 _TOOL = "get_film_chapter_info"
-_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _FILES = {"en": FILM_EN_NAME, "fr": FILM_FR_NAME}
 
 
@@ -138,19 +142,9 @@ def _closed(
     requested: str | None,
 ) -> ToolResult:
     if record is None:
-        blank = SnapshotRecord(
-            name=_FILES[language],
-            present=False,
-            readable=False,
-            stale=None,
-            fetched_at=None,
-            cycle=None,
-            payload=None,
-            error_type=None,
-        )
         en = ["I have no local snapshot directory, so I cannot read the film."]
         fr = ["Je n'ai pas de dossier de relevés local, donc je ne peux pas lire le film."]
-        film = blank.to_dict()
+        film = _blank_snapshot(_FILES[language], present=False).to_dict()
     else:
         en_status, fr_status = snapshot_status(record, "film")
         en = [en_status]
@@ -225,12 +219,6 @@ def _plain(value: Any) -> str | None:
     if not text or "://" in text:
         return None
     return text
-
-
-def _timestamp(value: Any) -> str | None:
-    if isinstance(value, str) and _TIMESTAMP.fullmatch(value):
-        return value
-    return None
 
 
 def _language(value: str) -> str:
