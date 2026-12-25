@@ -126,16 +126,19 @@ _GROUNDING_LEAD = {
     "en": (
         "Offline logbook passages follow. Speak a figure only when it appears "
         "there or in the official record: departure 15 May 2027, route 38747 "
-        "nautical miles, 10 legs, crew of 6. The embedded NAVIGUIDE film is the "
+        "nautical miles, 20 legs, crew of 6. The first and the last leg go by road "
+        "between Saint-Maur and La Rochelle. The embedded NAVIGUIDE film is the "
         "2026 virtual simulation. 39384 nautical miles is the simulated approach "
         "sum and is not the official route."
     ),
     "fr": (
         "Des passages du journal hors ligne suivent. Ne cite un chiffre que s'il "
         "y figure ou dans le dossier officiel : départ le 15 mai 2027, route de "
-        "38747 milles nautiques, 10 étapes, équipage de 6. Le film NAVIGUIDE "
-        "intégré est la simulation virtuelle de 2026. 39384 milles nautiques est "
-        "la somme des approches simulées et n'est pas la route officielle."
+        "38747 milles nautiques, 20 étapes, équipage de 6. La première et la "
+        "dernière étape se font par la route entre Saint-Maur et La Rochelle. "
+        "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. 39384 "
+        "milles nautiques est la somme des approches simulées et n'est pas la "
+        "route officielle."
     ),
 }
 def redact_stored_text(text: str) -> str:
@@ -267,6 +270,7 @@ class CaptainOrchestrator:
         bus: EventBus | None = None,
         owns_llm: bool = True,
         owns_memory: bool = True,
+        owns_bus: bool = False,
         persist_memory: bool | None = None,
         load_narration: bool = True,
         retriever: OfflineKnowledgeRetriever | None = None,
@@ -319,6 +323,8 @@ class CaptainOrchestrator:
                 memory_path = Path(self._memory_owner.name) / "callers.json"
             memory = JsonMemoryStore(memory_path, ttl_seconds=memory_ttl_seconds)
         self.memory = memory
+        # Only a call's own bus (handed over by fork_call) ends with it.
+        self._owns_bus = owns_bus
         self.bus = bus if bus is not None else EventBus()
         self._recent: list[NarrationEvent] = []
         self.bus.add_listener(self._remember_event)
@@ -374,6 +380,7 @@ class CaptainOrchestrator:
             memory_ttl_seconds=self._memory_ttl_seconds,
             reconnect_window_seconds=self.sessions.window_seconds,
             bus=EventBus(),
+            owns_bus=True,
             owns_llm=False,
             owns_memory=False,
             persist_memory=self._persist_memory,
@@ -536,12 +543,15 @@ class CaptainOrchestrator:
         return await self._play(max_sentences=max_sentences)
 
     def close(self) -> None:
-        """Release this call's film copy. Shared stores stay open."""
+        """Release this call's film copy and its own event bus. Shared stores stay open."""
 
         if self._closed:
             return
         self._closed = True
         self.bus.remove_listener(self._remember_event)
+        if self._owns_bus:
+            # Wakes every /events subscriber with an end-of-stream.
+            self.bus.close()
         if self._owns_memory:
             closer = getattr(self.memory, "close", None)
             if callable(closer):

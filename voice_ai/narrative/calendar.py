@@ -1,4 +1,8 @@
-"""Map the 18 simulation chapters onto the 10 official 2027 legs.
+"""Map the 18 simulation chapters onto the 20 official 2027 legs.
+
+The journey runs from Saint-Maur back to Saint-Maur. Each simulation chapter
+is one official leg. The first and the last official legs are the road between
+Saint-Maur and La Rochelle, and have no chapter of their own.
 
 Chapter distances are the vendored approach figures. Their sum is the
 simulated approach total. The official route is a different figure and is
@@ -26,23 +30,12 @@ DEPARTURE_UTC = "2027-05-15T08:00:00Z"
 _EXPEDITION_PATH = Path(__file__).resolve().parents[1] / "tools" / "data" / "expedition.json"
 
 SIMULATION_CHAPTER_COUNT = 18
-OFFICIAL_LEG_COUNT = 10
+OFFICIAL_LEG_COUNT = 20
 OFFICIAL_DEPARTURE_EN = "15 May 2027"
 OFFICIAL_DEPARTURE_FR = "15 mai 2027"
 
-# Geographic groups of the 18 film chapters. Counts are the groups themselves.
-_LEG_SPECS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    ("2027-01", "Méditerranée", "Mediterranean", ("leg-0",)),
-    ("2027-02", "Atlantique", "Atlantic", ("leg-1",)),
-    ("2027-03", "Caraïbes", "Caribbean", ("leg-2", "leg-3", "leg-4")),
-    ("2027-04", "Guyane", "Guiana", ("leg-5",)),
-    ("2027-05", "Atlantique nord", "North Atlantic", ("leg-6", "leg-7", "leg-8", "leg-9")),
-    ("2027-06", "Pacifique", "Pacific", ("leg-10",)),
-    ("2027-07", "Océanie", "Oceania", ("leg-11", "leg-12")),
-    ("2027-08", "Océan Indien", "Indian Ocean", ("leg-13",)),
-    ("2027-09", "Îles Éparses", "Scattered Islands", ("leg-14", "leg-15", "leg-16")),
-    ("2027-10", "Retour à La Rochelle", "Return to La Rochelle", ("leg-17",)),
-)
+# Where the journey starts and ends. The expedition file has no stop for it.
+ROAD_BASE = "Saint-Maur"
 
 _MONTHS_FR = (
     "janvier",
@@ -219,37 +212,55 @@ def load_chapters() -> tuple[SimulationChapter, ...]:
 
 
 def official_legs(chapters: tuple[SimulationChapter, ...] | None = None) -> tuple[dict, ...]:
-    """Ten official 2027 legs. Each one names the simulation chapters it covers."""
+    """Twenty official 2027 legs: the road out, the 18 chapters, the road back."""
 
     rows = chapters if chapters is not None else load_chapters()
-    by_id = {chapter.id: chapter for chapter in rows}
-    covered: list[str] = []
-    legs: list[dict] = []
-    for leg_id, name_fr, name_en, chapter_ids in _LEG_SPECS:
-        selected = tuple(by_id[chapter_id] for chapter_id in chapter_ids)
-        covered.extend(chapter_ids)
-        simulation_nm = [chapter.approach_nm for chapter in selected if chapter.approach_nm is not None]
-        legs.append(
-            {
-                "id": leg_id,
-                "name_fr": name_fr,
-                "name_en": name_en,
-                "chapter_ids": list(chapter_ids),
-                "from_fr": selected[0].origin.name_fr,
-                "to_fr": selected[-1].dest.name_fr,
-                "from_en": selected[0].origin.name_en,
-                "to_en": selected[-1].dest.name_en,
-                "depart_official": selected[0].depart_official,
-                "arrive_official": selected[-1].arrive_official,
-                "simulation_approach_nm": simulation_nm,
-                "official_route_nm": None,
-            }
-        )
+    first, last = rows[0], rows[-1]
+    legs = [
+        _road_leg(1, ROAD_BASE, first.origin.name_fr, first.depart_official),
+        *(_chapter_leg(number, chapter) for number, chapter in enumerate(rows, start=2)),
+        _road_leg(OFFICIAL_LEG_COUNT, last.dest.name_fr, ROAD_BASE, last.arrive_official),
+    ]
     if len(legs) != OFFICIAL_LEG_COUNT:
         raise RuntimeError("official leg count drifted")
-    if covered != [chapter.id for chapter in rows]:
-        raise RuntimeError("official legs do not cover each simulation chapter once")
     return tuple(legs)
+
+
+def _chapter_leg(number: int, chapter: SimulationChapter) -> dict:
+    return {
+        "id": f"2027-{number:02d}",
+        "transport": chapter.transport,
+        "chapter_ids": [chapter.id],
+        "from_fr": chapter.origin.name_fr,
+        "to_fr": chapter.dest.name_fr,
+        "from_en": chapter.origin.name_en,
+        "to_en": chapter.dest.name_en,
+        "depart_official": chapter.depart_official,
+        "arrive_official": chapter.arrive_official,
+        "simulation_approach_nm": [] if chapter.approach_nm is None else [chapter.approach_nm],
+        "official_route_nm": None,
+    }
+
+
+def _road_leg(number: int, origin: str, dest: str, depart_official: str) -> dict:
+    """One road leg. Both names are the same in French and English.
+
+    No source gives the road distance or the arrival time, so both stay empty.
+    """
+
+    return {
+        "id": f"2027-{number:02d}",
+        "transport": "road",
+        "chapter_ids": [],
+        "from_fr": origin,
+        "to_fr": dest,
+        "from_en": origin,
+        "to_en": dest,
+        "depart_official": depart_official,
+        "arrive_official": None,
+        "simulation_approach_nm": [],
+        "official_route_nm": None,
+    }
 
 
 def alignment_brief(lang: str = "fr") -> str:
@@ -263,7 +274,7 @@ def alignment_brief(lang: str = "fr") -> str:
             f"The official route is {ROUTE_NM} nautical miles. "
             f"The official departure is {OFFICIAL_DEPARTURE_EN}. "
             f"The crew is {CREW_COUNT}. "
-            f"The official 2027 expedition is told in {OFFICIAL_LEG_COUNT} legs."
+            f"The official 2027 expedition has {OFFICIAL_LEG_COUNT} legs."
         )
     return (
         f"La simulation virtuelle de 2026 compte {SIMULATION_CHAPTER_COUNT} chapitres "
@@ -272,7 +283,7 @@ def alignment_brief(lang: str = "fr") -> str:
         f"La route officielle fait {ROUTE_NM} milles nautiques. "
         f"Le départ officiel est le {OFFICIAL_DEPARTURE_FR}. "
         f"L'équipage compte {CREW_COUNT} personnes. "
-        f"L'expédition officielle de 2027 se raconte en {OFFICIAL_LEG_COUNT} étapes."
+        f"L'expédition officielle de 2027 compte {OFFICIAL_LEG_COUNT} étapes."
     )
 
 
@@ -342,7 +353,7 @@ def chapter_record(chapter: SimulationChapter, lang: str, leg_id: str) -> dict:
 
 
 def load_alignment(lang: str = "fr") -> dict:
-    """Chapters, ten official legs, and the separation between the two distances."""
+    """Chapters, twenty official legs, and the separation between the two distances."""
 
     chapters = load_chapters()
     legs = official_legs(chapters)

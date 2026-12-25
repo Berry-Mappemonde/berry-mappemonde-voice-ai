@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        return _code(exc.code)
+        return exc.code if isinstance(exc.code, int) else 2
 
     if args.root is not None and not args.root.is_dir():
         print(f"not a directory: {args.root}", file=sys.stderr)
@@ -68,17 +68,5 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(rendered)
         return report.exit_code
 
-    fmt = args.format or "markdown"
-    if fmt == "text":
-        fmt = "markdown"
-    if fmt not in {"markdown", "json"}:
-        print("manifest accepts --format markdown or json", file=sys.stderr)
-        return 2
-    sys.stdout.write(render_json() if fmt == "json" else render_markdown())
+    sys.stdout.write(render_json() if args.format == "json" else render_markdown())
     return 0
-
-
-def _code(code: object) -> int:
-    if code is None or not isinstance(code, int):
-        return 2
-    return code
