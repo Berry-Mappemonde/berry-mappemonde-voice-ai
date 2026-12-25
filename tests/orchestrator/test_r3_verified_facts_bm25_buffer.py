@@ -66,7 +66,7 @@ def test_verified_table_keeps_p0_3_stopovers_and_separates_the_simulation() -> N
     assert facts["departure_year"] == 2027
     assert facts["route_nm"] == OFFICIAL_ROUTE_NM == 38747
     assert facts["route_distance_nm"] == 38747
-    assert facts["leg_count"] == OFFICIAL_LEG_COUNT == 10
+    assert facts["leg_count"] == OFFICIAL_LEG_COUNT == 20
     assert facts["crew_count"] == 6
     assert facts["crew_members"] == 6
     assert facts["simulated_approach_nm"] == SIMULATED_APPROACH_NM == 39384
@@ -96,7 +96,7 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
         "The official route is 38,747 nautical miles.",
         "The official route is 38747 nautical miles.",
         "The crew is 6.",
-        "The expedition has 10 legs.",
+        "The expedition has 20 legs.",
         "There are 19 stopovers.",
         "The departure day is 15.",
         "The leg is 19 nautical miles.",
@@ -121,6 +121,7 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
         ("The official route is 39,384 nautical miles.", "en"),
         ("La route officielle fait 39384 milles nautiques.", "fr"),
         ("The real departure is in 2026.", "en"),
+        ("The expedition has 10 legs.", "en"),
         ("We counted 424242 dolphins.", "en"),
         ("It is 99 meters deep.", "en"),
         ("The depth is 15.5 meters.", "en"),
@@ -261,7 +262,7 @@ async def test_captain_grounds_free_replies_with_local_bm25(
             "The official departure is 15 May 2027. ",
             "The official route is 38,747 nautical miles. ",
             "The crew is 6. ",
-            "The expedition has 10 legs.",
+            "The expedition has 20 legs.",
         ]
     )
     captain = CaptainOrchestrator(
@@ -281,7 +282,7 @@ async def test_captain_grounds_free_replies_with_local_bm25(
         assert llm.calls[0]["user"] == question
         assert "38747" in turn.text or "38,747" in turn.text
         assert "2027" in turn.text
-        assert "10" in turn.text
+        assert "20 legs" in turn.text
         assert turn.guard.dropped_count == 0
         assert "39384" not in turn.text
     finally:
@@ -420,7 +421,7 @@ def test_app_wires_the_offline_retriever_into_new_captains(
     system = str(llm.calls[0]["system"])
     assert system.startswith(system_prompt("en"))
     assert "Offline logbook passages follow." in system
-    assert "10 legs" in system
+    assert "20 legs" in system
     assert "39384" in system
     assert "not the official route" in system
     assert "6" in turn.text

@@ -19,7 +19,10 @@ from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.speech import clean_speech
 from voice_ai.persona.film import FilmNarration
 
-_LEG_0_STARTS = {"en": [0, 66, 153, 242], "fr": [0, 67, 166, 265]}
+_LEG_0_STARTS = {"en": [0, 66, 166, 255], "fr": [0, 67, 182, 281]}
+# Example value, for this test only. The packaged film gives leg-0 no arrival
+# time, because no source has one, and a moving clock needs two instants.
+_EXAMPLE_ARRIVAL = "2027-05-15T18:00:00Z"
 _OPENING_DATE = {
     "en": "dated the fifteenth of May, twenty twenty-seven.",
     "fr": "à la date du quinze mai deux mille vingt-sept.",
@@ -29,6 +32,21 @@ _OPENING_DATE = {
 def _payload(lang: str) -> dict:
     path = packaged_snapshot_dir() / f"film_chapters.{lang}.json"
     return json.loads(path.read_text(encoding="utf-8"))["payload"]
+
+
+def _with_example_arrival(chapter: dict) -> None:
+    """Arrive at the last sentence of the chapter, at the example time."""
+
+    assert "tB" not in chapter
+    chapter["tB"] = _EXAMPLE_ARRIVAL
+    chapter["anchors"].append(
+        {
+            "charIdx": chapter["sentenceCharIdx"][-1],
+            "t": _EXAMPLE_ARRIVAL,
+            "place": chapter["toName"],
+            "kind": "arrive",
+        }
+    )
 
 
 def _relay_speech(text: str, lang: str) -> str:
@@ -42,6 +60,7 @@ def _relay_speech(text: str, lang: str) -> str:
 def test_char_idx_starts_each_spoken_sentence_of_leg_0(lang: str) -> None:
     payload = _payload(lang)
     chapter = next(item for item in payload["chapters"] if item["id"] == "leg-0")
+    _with_example_arrival(chapter)
     text = chapter["text"]
     lines = [
         line
