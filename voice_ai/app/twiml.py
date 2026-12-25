@@ -36,8 +36,6 @@ from voice_ai.voice import profile as voice_profile
 WELCOME_GREETING = "Captain speaking"
 WELCOME_GREETING_EN = "Captain speaking. Welcome aboard Berry-Mappemonde."
 WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
-# Menu only for this inbound PSTN number when the call has no mode.
-PSTN_WELCOME_MENU_NUMBER = "+15069014525"
 # PSTN welcome menu greetings (when no mode is pre-selected)
 MENU_OPTIONS_EN = (
     "To chat or ask a question, press 1 or simply speak. "
@@ -69,6 +67,7 @@ VOICE_ID_EN_ENV = "ELEVENLABS_VOICE_ID_EN"
 VOICE_ID_FR_ENV = "ELEVENLABS_VOICE_ID_FR"
 LEGACY_VOICE_ID_ENV = "ELEVENLABS_VOICE_ID"
 PUBLIC_BASE_URL_ENV = "PUBLIC_BASE_URL"
+PSTN_WELCOME_MENU_NUMBER_ENV = "PSTN_WELCOME_MENU_NUMBER"
 _VOICE_SETTING_ENVS = (
     ("ELEVENLABS_STABILITY", "stability"),
     ("ELEVENLABS_SIMILARITY", "similarity"),
@@ -195,6 +194,12 @@ async def call_parameters_from_request(request: Request) -> dict[str, str]:
     return call_parameters(values)
 
 
+def configured_welcome_menu_number() -> str | None:
+    """Return the ``PSTN_WELCOME_MENU_NUMBER`` setting, or ``None`` unless it is E.164."""
+    number = _env(PSTN_WELCOME_MENU_NUMBER_ENV)
+    return number if is_e164(number) else None
+
+
 def use_pstn_welcome_menu(
     *,
     called: object,
@@ -204,15 +209,16 @@ def use_pstn_welcome_menu(
 ) -> bool:
     """True when this inbound PSTN call should wait for the DTMF welcome menu.
 
-    The menu is only for ``PSTN_WELCOME_MENU_NUMBER`` when ``mode`` is absent.
-    ``/call`` always sends ``mode``, and every other number keeps the direct start.
+    The menu is only for the ``PSTN_WELCOME_MENU_NUMBER`` setting when ``mode`` is
+    absent. ``/call`` always sends ``mode``, and every other number keeps the direct
+    start. So does every call when the setting is blank or not E.164.
     """
 
     if mode is not None or call_type not in (None, "PSTN"):
         return False
     return (
         isinstance(called, str)
-        and called == PSTN_WELCOME_MENU_NUMBER
+        and called == configured_welcome_menu_number()
         and isinstance(caller, str)
         and is_e164(caller)
     )
@@ -354,6 +360,10 @@ def captain_twiml_problems() -> list[str]:
             build_captain_twiml(websocket_url="wss://voice.invalid/ws?token=probe")
         except (TypeError, ValueError) as exc:
             problems.append(f"the ElevenLabs voice profile cannot be built ({exc})")
+    if _env(PSTN_WELCOME_MENU_NUMBER_ENV) and configured_welcome_menu_number() is None:
+        problems.append(
+            f"{PSTN_WELCOME_MENU_NUMBER_ENV} is not an E.164 number, so calls skip the menu"
+        )
     return problems
 
 

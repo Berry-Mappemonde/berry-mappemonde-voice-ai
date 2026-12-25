@@ -10,14 +10,25 @@ from starlette.testclient import TestClient
 
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
-from voice_ai.app.twiml import PSTN_WELCOME_MENU_NUMBER, WELCOME_MENU_EN, WELCOME_MENU_FR
+from voice_ai.app.twiml import (
+    WELCOME_MENU_EN,
+    WELCOME_MENU_FR,
+    captain_twiml_problems,
+    use_pstn_welcome_menu,
+)
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
 from voice_ai.orchestrator.relay import CaptainRelaySession
 from voice_ai.orchestrator.routing import menu_selects_story
 
 _CALLER = "+15550001111"
-FORM_PSTN = {"CallSid": "CA-PSTN", "From": _CALLER, "To": PSTN_WELCOME_MENU_NUMBER}
+_MENU_NUMBER = "+15550003333"
+FORM_PSTN = {"CallSid": "CA-PSTN", "From": _CALLER, "To": _MENU_NUMBER}
 SIGNATURE_PSTN = compute_signature(AUTH_TOKEN, PUBLIC_BASE_URL.rstrip("/") + "/twiml", FORM_PSTN)
+
+
+@pytest.fixture(autouse=True)
+def menu_number(monkeypatch):
+    monkeypatch.setenv("PSTN_WELCOME_MENU_NUMBER", _MENU_NUMBER)
 
 
 def _pstn_setup(**extra: object) -> str:
@@ -25,7 +36,7 @@ def _pstn_setup(**extra: object) -> str:
         "type": "setup",
         "callSid": "CA-PSTN",
         "from": _CALLER,
-        "to": PSTN_WELCOME_MENU_NUMBER,
+        "to": _MENU_NUMBER,
         "callType": "PSTN",
     }
     payload.update(extra)
@@ -360,7 +371,7 @@ async def test_client_setup_without_mode_still_starts_narration(orchestrator: Ca
                     "type": "setup",
                     "callSid": "CA-WEB",
                     "from": "client:web_abc",
-                    "to": PSTN_WELCOME_MENU_NUMBER,
+                    "to": _MENU_NUMBER,
                 }
             ),
         )
@@ -369,6 +380,48 @@ async def test_client_setup_without_mode_still_starts_narration(orchestrator: Ca
         assert not session._stream_task.done()
     finally:
         await session.aclose()
+
+
+@pytest.mark.parametrize(
+    ("setting", "called", "opens"),
+    [
+        (_MENU_NUMBER, _MENU_NUMBER, True),
+        (f" {_MENU_NUMBER}\n", _MENU_NUMBER, True),
+        (_MENU_NUMBER, "+15550002222", False),
+        ("", _MENU_NUMBER, False),
+        ("", "", False),
+        ("15550003333", "15550003333", False),
+    ],
+)
+def test_menu_opens_only_for_the_configured_number(monkeypatch, setting, called, opens):
+    monkeypatch.setenv("PSTN_WELCOME_MENU_NUMBER", setting)
+    assert use_pstn_welcome_menu(called=called, caller=_CALLER, mode=None) is opens
+
+
+@pytest.mark.asyncio
+async def test_without_a_menu_number_the_call_starts_directly(
+    orchestrator: CaptainOrchestrator, client, monkeypatch
+):
+    monkeypatch.delenv("PSTN_WELCOME_MENU_NUMBER")
+    response = client.post("/twiml", data=FORM_PSTN, headers={"X-Twilio-Signature": SIGNATURE_PSTN})
+    assert 'welcomeGreeting="Captain speaking"' in response.text
+    session = CaptainRelaySession(orchestrator)
+    try:
+        await session.on_message(_ListSocket(), _pstn_setup())
+        assert session._welcome_menu is False
+        assert session._stream_task is not None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.parametrize(
+    ("setting", "reported"), [("", False), (_MENU_NUMBER, False), ("506 555 0133", True)]
+)
+def test_startup_names_an_invalid_menu_number_without_its_value(monkeypatch, setting, reported):
+    monkeypatch.setenv("PSTN_WELCOME_MENU_NUMBER", setting)
+    problems = "; ".join(captain_twiml_problems())
+    assert ("PSTN_WELCOME_MENU_NUMBER" in problems) is reported
+    assert "506 555 0133" not in problems
 
 
 def test_welcome_menu_copy_names_the_bare_story_words():
