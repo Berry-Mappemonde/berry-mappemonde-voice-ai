@@ -95,6 +95,7 @@ def render_demo_page() -> str:
         "__CREW_COUNT__": str(framing["crew_count"]),
         "__PAYMENT_FOOTER__": html.escape(str(payment["footer"])),
         "__STEPS__": _steps(),
+        "__FIRST_STOP__": html.escape(str(stops[0]["name"])),
         "__ROUTE_SVG__": _route_svg(stops),
         "__ROUTE_DATA__": _route_data(stops),
         "__ROUTE_GAPS__": html.escape(_route_gaps()),
@@ -105,22 +106,41 @@ def render_demo_page() -> str:
     return page
 
 
+def _film_chapters() -> list[dict[str, Any]]:
+    """The packaged film chapters, in the order they are told."""
+
+    return json.loads(_FILM_PATH.read_text(encoding="utf-8"))["payload"]["chapters"]
+
+
+def _has_arrival(chapter: dict[str, Any]) -> bool:
+    """True when a chapter carries the position where it ends."""
+
+    return chapter.get("toLatitude") is not None and chapter.get("toLongitude") is not None
+
+
 def route_stops() -> list[dict[str, Any]]:
     """The film's stops in order, from the packaged chapters, as points to draw.
 
     Each chapter starts at its departure position. A chapter that starts where
-    the previous one did (a return to the same port) adds no stop. Longitudes
+    the previous one did (a return to the same port) adds no stop. No chapter
+    follows the last one, so its own arrival position ends the route. Longitudes
     are unwrapped so the voyage runs west around the world in one line. Points
     are in a 1000-unit-wide box, north up.
     """
 
-    document = json.loads(_FILM_PATH.read_text(encoding="utf-8"))
-    chapters = document["payload"]["chapters"]
+    chapters = _film_chapters()
+    points = [
+        (chapter["fromName"], chapter["latitude"], chapter["longitude"], [str(chapter["id"])])
+        for chapter in chapters
+    ]
+    last = chapters[-1]
+    if _has_arrival(last):
+        points.append((last["toName"], last["toLatitude"], last["toLongitude"], []))
     stops: list[dict[str, Any]] = []
-    for chapter in chapters:
-        latitude, longitude = float(chapter["latitude"]), float(chapter["longitude"])
+    for name, north_south, east_west, ids in points:
+        latitude, longitude = float(north_south), float(east_west)
         if stops and (stops[-1]["latitude"], stops[-1]["raw_longitude"]) == (latitude, longitude):
-            stops[-1]["chapters"].append(str(chapter["id"]))
+            stops[-1]["chapters"].extend(ids)
             continue
         if stops:
             previous = stops[-1]["longitude"]
@@ -130,11 +150,11 @@ def route_stops() -> list[dict[str, Any]]:
             )
         stops.append(
             {
-                "name": str(chapter["fromName"]),
+                "name": str(name),
                 "latitude": latitude,
-                "raw_longitude": float(chapter["longitude"]),
+                "raw_longitude": float(east_west),
                 "longitude": longitude,
-                "chapters": [str(chapter["id"])],
+                "chapters": ids,
             }
         )
     west = min(stop["longitude"] for stop in stops)
@@ -160,7 +180,7 @@ def _route_svg(stops: list[dict[str, Any]]) -> str:
             f' {round(height + 2 * pad, 1)}" role="img" aria-labelledby="route-title"'
             ' preserveAspectRatio="xMinYMid meet" focusable="false">'
         ),
-        f'<title id="route-title">Route from the film: {html.escape(names)}</title>',
+        f'<title id="route-title">Official route: {html.escape(names)}</title>',
         f'<polyline class="plan" points="{points}"/>',
     ]
     for index, (start, end) in enumerate(itertools.pairwise(stops)):
@@ -181,18 +201,18 @@ def _route_svg(stops: list[dict[str, Any]]) -> str:
 def _route_gaps() -> str:
     """Name the legs left out of the drawing because their end has no coordinates.
 
-    A chapter carries coordinates only for where it starts, so a place that is
-    only ever a destination cannot be drawn.
+    A chapter ends where the next one starts. A place that no chapter starts
+    from cannot be drawn, and the last chapter needs its own arrival position.
     """
 
-    document = json.loads(_FILM_PATH.read_text(encoding="utf-8"))
-    chapters = document["payload"]["chapters"]
+    chapters = _film_chapters()
     starts = {str(chapter["fromName"]) for chapter in chapters}
     missing: list[str] = []
     for chapter in chapters:
         name = str(chapter.get("toName") or "")
         short = name.split(" (")[0]
-        if name and name not in starts and short not in missing:
+        drawn = _has_arrival(chapter) if chapter is chapters[-1] else name in starts
+        if name and not drawn and short not in missing:
             missing.append(short)
     if not missing:
         return ""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import socket
 import urllib.request
@@ -13,6 +14,7 @@ from starlette.testclient import TestClient
 
 from voice_ai.actions import ALLOWLISTED_URLS
 from voice_ai.demo_ui import create_demo_app, create_demo_router
+from voice_ai.demo_ui import router as demo_router
 from voice_ai.demo_ui.scenarios import SCENARIOS
 from voice_ai.persona import MONEY_REFUSALS
 from voice_ai.resilience import PROMPT_INJECTION
@@ -131,6 +133,67 @@ def test_demo_page_is_local_html(demo_app) -> None:
     assert health.status_code == 200
     assert health.json()["secrets"] == []
     _assert_local_document(health.text)
+
+
+def _film_chapters() -> list[dict]:
+    path = DEMO_ROOT / "packaged" / "film_chapters.en.json"
+    return json.loads(path.read_text(encoding="utf-8"))["payload"]["chapters"]
+
+
+@pytest.fixture
+def page_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Render the page as if the packaged film held the given chapters."""
+
+    def render(chapters: list[dict]) -> str:
+        film = tmp_path / "film_chapters.en.json"
+        film.write_text(json.dumps({"payload": {"chapters": chapters}}), encoding="utf-8")
+        monkeypatch.setattr(demo_router, "_FILM_PATH", film)
+        return demo_router.render_demo_page()
+
+    return render
+
+
+def test_demo_page_uses_the_official_route_and_leg_labels(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        html = client.get("/demo").text
+    assert "<span>Official route</span>" in html
+    assert '<title id="route-title">Official route: Saint-Maur, La Rochelle, ' in html
+    assert '"Official leg: leaving " + route.stops[index]' in html
+    assert "Route from the film" not in html
+    assert "Film chapter:" not in html
+
+
+def test_route_runs_from_the_first_departure_to_the_last_arrival(demo_app) -> None:
+    chapters = _film_chapters()
+    last = chapters[-1]
+    stops = demo_router.route_stops()
+    assert [stop["name"] for stop in stops] == [
+        *(chapter["fromName"] for chapter in chapters),
+        last["toName"],
+    ]
+    assert (stops[-1]["latitude"], stops[-1]["raw_longitude"]) == (
+        last["toLatitude"],
+        last["toLongitude"],
+    )
+    assert stops[-1]["chapters"] == []
+    with TestClient(demo_app) as client:
+        html = client.get("/demo").text
+    assert '<span id="route-place">Starts at Saint-Maur</span>' in html
+    assert html.count('class="leg"') == len(chapters) == 20
+    assert '<p class="route-note"></p>' in html
+
+
+def test_route_caption_takes_the_first_stop_from_the_film(page_for) -> None:
+    html = page_for(_film_chapters()[2:])
+    assert '<span id="route-place">Starts at Ajaccio (Corsica)</span>' in html
+
+
+def test_a_last_leg_without_an_arrival_position_is_named_as_not_drawn(page_for) -> None:
+    chapters = _film_chapters()
+    del chapters[-1]["toLatitude"], chapters[-1]["toLongitude"]
+    html = page_for(chapters)
+    assert html.count('class="leg"') == len(chapters) - 1
+    assert "The leg to Saint-Maur isn&#x27;t drawn" in html
 
 
 def test_scenarios_list_the_five_beats(demo_app) -> None:

@@ -607,7 +607,7 @@
     <main class="stage">
       <div class="show">
         <figure>
-          <figcaption><span>Route from the film</span><span id="route-place">Starts at La Rochelle</span></figcaption>
+          <figcaption><span>Official route</span><span id="route-place">Starts at __FIRST_STOP__</span></figcaption>
           __ROUTE_SVG__
           <p class="route-note">__ROUTE_GAPS__</p>
         </figure>
@@ -944,7 +944,7 @@
       const index = route.chapters[payload.chapter_id];
       if (typeof index !== "number") return;
       moveMarker(index);
-      if (!drawing && state !== "idle") place.textContent = "Film chapter: leaving " + route.stops[index];
+      if (!drawing && state !== "idle") place.textContent = "Official leg: leaving " + route.stops[index];
     }
 
     const source = new EventSource("/events?session_id=demo");
