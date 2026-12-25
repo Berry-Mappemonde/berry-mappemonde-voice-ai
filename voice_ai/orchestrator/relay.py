@@ -17,8 +17,9 @@ absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
 or ``le récit`` starts the film the same way digit 2 does, including a polite
 "please" / "s'il vous plaît" or a leading "tell me" / "raconte-moi". The first
 spoken turn that does not start the film closes the menu. A turn that only
-switches language leaves the menu open. Digits pressed while a turn is still
-streaming are ignored. Every other call ignores DTMF. No payment is taken.
+switches language leaves the menu open, and the options are repeated in the
+new language. Digits pressed while a turn is still streaming are ignored.
+Every other call ignores DTMF. No payment is taken.
 """
 
 from __future__ import annotations
@@ -45,6 +46,8 @@ from voice_ai.app.language import (
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import (
+    MENU_OPTIONS_EN,
+    MENU_OPTIONS_FR,
     call_parameters,
     call_seconds,
     signed_relay_url,
@@ -477,6 +480,10 @@ class CaptainRelaySession:
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
         if token:
             await self._send_text(websocket, generation, token, **extra)
+        if menu_kept:
+            # The menu was played in the old language: repeat its options.
+            options = MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
+            await self._send_text(websocket, generation, " " + options, **extra)
         await self._send_text(websocket, generation, "", last=True, **extra)
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:

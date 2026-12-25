@@ -228,6 +228,8 @@ def wants_narration(text: str) -> bool:
 # folded. Longer sentences stay on the normal router.
 _MENU_STORY_UTTERANCES = frozenset({"story", "the story", "recit", "le recit"})
 # Longest first, so "raconte-moi" is not cut down to "raconte".
+# Polite words a caller may put around the menu word. They are matched on
+# whole words after ``_fold_accents(normalize_utterance(...))``.
 _MENU_LEADING = (
     "tell me",
     "racontez-moi",
@@ -236,20 +238,28 @@ _MENU_LEADING = (
     "raconte moi",
     "racontez",
     "raconte",
+    "yes",
+    "oui",
+    "okay",
+    "ok",
 )
 _MENU_TRAILING = (
     "s il vous plait",
     "s il te plait",
+    "thank you",
     "please",
+    "thanks",
+    "merci",
 )
-_ACCENTS = str.maketrans("àâäéèêëîïôöùûüÿç", "aaaeeeeiioouuuyc")
+# French accents only, so this module keeps its standard-library-light imports.
+_ACCENTS = str.maketrans("àâäçéèêëîïôöùûüÿœ", "aaaceeeeiioouuuyœ")
 
 
 def _fold_accents(text: str) -> str:
     return text.translate(_ACCENTS)
 
 
-def _strip_edge(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
+def _strip_words(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
     changed = True
     while changed and text:
         changed = False
@@ -271,15 +281,17 @@ def menu_selects_story(text: str) -> bool:
     The menu word is ``story``, ``the story``, ``récit``, or ``le récit``,
     in any case, with punctuation ignored. A polite word may wrap it:
     "Story, please", "Tell me the story", "Le récit, s'il vous plaît",
-    "Raconte-moi le récit". "What's the story with the boat?" stays on
-    the normal router.
+    "Raconte-moi le récit", "Yes please, the story". "What's the story
+    with the boat?" and "Tell me the story of the boat" stay on the
+    normal router.
     """
 
     if not isinstance(text, str):
         return False
     folded = _fold_accents(normalize_utterance(text))
-    folded = _strip_edge(folded, _MENU_LEADING, leading=True)
-    folded = _strip_edge(folded, _MENU_TRAILING, leading=False)
+    # "Yes please, the story": a polite word can come first too.
+    folded = _strip_words(folded, _MENU_LEADING + _MENU_TRAILING, leading=True)
+    folded = _strip_words(folded, _MENU_TRAILING, leading=False)
     return bool(folded) and folded in _MENU_STORY_UTTERANCES
 
 

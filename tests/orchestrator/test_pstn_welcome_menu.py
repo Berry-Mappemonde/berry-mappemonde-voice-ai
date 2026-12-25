@@ -410,6 +410,8 @@ def test_menu_selects_story_accepts_bare_menu_words(phrase: str):
         "a story",
         "stories",
         "please",
+        "Okay",
+        "",
     ],
 )
 def test_menu_selects_story_rejects_longer_sentences(phrase: str):
@@ -422,11 +424,15 @@ def test_menu_selects_story_rejects_longer_sentences(phrase: str):
         "Story, please.",
         "The story please",
         "Tell me the story.",
+        "Yes, the story.",
         "Le récit, s'il vous plaît.",
         "Récit s'il vous plaît",
         "le récit s'il te plaît",
         "Raconte-moi le récit.",
         "Raconte le récit",
+        "Oui, le récit, merci.",
+        "Yes please, the story.",
+        "Oui, merci, le récit.",
     ],
 )
 def test_menu_selects_story_accepts_polite_menu_words(phrase: str):
@@ -566,6 +572,8 @@ async def test_language_switch_keeps_the_menu_open(
         await _say(session, socket, phrase, "fr-FR")
         assert session.orchestrator.language == "fr"
         assert session._welcome_menu is True
+        # The options are repeated in the new language.
+        assert "dites récit ou appuyez sur 2" in _spoken(socket.sent)
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
         assert session.preferences is not None
         assert session.preferences.get("mode") == "story"
