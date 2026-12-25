@@ -2,9 +2,11 @@
 
 Money requests are refused by the persona gate before any language model
 runs. A request for the crew opens a warm ticket the same way, with no model
-call. Other questions use a Track 1 tool when the utterance names one, and
-otherwise the fallback model. A free question is grounded on the local
-offline pack: BM25 picks the top passages, and the spoken guard keeps only
+call. On a browser call, a question about joining the association gets a fixed
+line that names the membership link on the caller's page, and a money refusal
+ends with the same link. Other questions use a Track 1 tool when the utterance
+names one, and otherwise the fallback model. A free question is grounded on the
+local offline pack: BM25 picks the top passages, and the spoken guard keeps only
 verified expedition figures. Email addresses and phone numbers are removed
 before the model sees the turn and before history is stored. Every spoken
 answer goes through the number guard. While a figure is still open, the
@@ -43,7 +45,8 @@ from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
-from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
+from voice_ai.narration import CallEvent, DetourTurn, EventBus, LiveNarration, NarrationState
+from voice_ai.narration.events import Event
 from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
 from voice_ai.naviguide_ext import guard_spoken_reply as guard_tracked_reply
 from voice_ai.offline_pack import OfflineKnowledgeRetriever, RetrievalResult
@@ -61,8 +64,13 @@ from voice_ai.orchestrator.routing import (
     wants_public_link,
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
-from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
-from voice_ai.persona.prompts import normalize_language
+from voice_ai.persona.guard import (
+    BROWSER_MONEY_REFUSALS,
+    guard_spoken_reply,
+    is_membership_question,
+    verified_expedition_facts,
+)
+from voice_ai.persona.prompts import BROWSER_CALL_NOTES, normalize_language
 from voice_ai.persona.stream_hold import releasable_prefix
 from voice_ai.resilience import (
     AntiFraudGuard,
@@ -77,6 +85,11 @@ from voice_ai.resilience import (
 )
 from voice_ai.tools import ToolRegistry, captain_registry
 from voice_ai.tools.snapshots import resolve_snapshot_dir
+from voice_ai.webrtc.membership import (
+    MEMBERSHIP_OFFER,
+    MEMBERSHIP_PRICE_EUR,
+    NO_SMS_LINK_ON_PAGE,
+)
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
@@ -326,7 +339,7 @@ class CaptainOrchestrator:
         # Only a call's own bus (handed over by fork_call) ends with it.
         self._owns_bus = owns_bus
         self.bus = bus if bus is not None else EventBus()
-        self._recent: list[NarrationEvent] = []
+        self._recent: list[Event] = []
         self.bus.add_listener(self._remember_event)
         self.snapshot_dir = resolve_snapshot_dir(snapshot_dir)
         self._narration_dir: Path | None = None
@@ -348,7 +361,7 @@ class CaptainOrchestrator:
         return self._narration_dir
 
     @property
-    def recent_events(self) -> tuple[NarrationEvent, ...]:
+    def recent_events(self) -> tuple[Event, ...]:
         return tuple(self._recent)
 
     def health(self) -> dict[str, Any]:
@@ -460,13 +473,18 @@ class CaptainOrchestrator:
 
         if not isinstance(text, str) or not text.strip():
             raise ValueError("utterance must not be empty")
-        handoff_allowed = not caller_id.startswith("client:")
-        if not handoff_allowed:
+        browser_call = caller_id.startswith("client:")
+        if browser_call:
             sms_to = None
-        decision = self.anti_fraud.inspect(caller_id, text)
-        if is_money_request(text):
+        asks_membership = browser_call and is_membership_question(text)
+        # "Adhésion" is a payment word for the fraud gate. Asking about it is not an
+        # attempt to pay, so that turn counts for the rate limit only.
+        decision = self.anti_fraud.inspect(caller_id, "" if asks_membership else text)
+        if asks_membership:
+            draft = self._membership_line(MEMBERSHIP_OFFER)
+        elif is_money_request(text):
             draft = self._refuse_money(
-                text, call_id=call_id, sms_to=sms_to, handoff_allowed=handoff_allowed
+                text, call_id=call_id, sms_to=sms_to, browser_call=browser_call
             )
         elif not decision.allowed:
             draft = self._blocked()
@@ -488,16 +506,22 @@ class CaptainOrchestrator:
                 text,
                 call_id=call_id,
                 sms_to=sms_to,
-                handoff_allowed=handoff_allowed,
+                handoff_allowed=not browser_call,
                 crew_transfer_available=crew_transfer_available,
             )
         elif unavailable_topic(text):
             draft = self._unavailable()
         elif wants_public_link(text):
-            draft = self._public_link(call_id, sms_to)
+            draft = (
+                self._membership_line(NO_SMS_LINK_ON_PAGE)
+                if browser_call
+                else self._public_link(call_id, sms_to)
+            )
         else:
             history = self.history if history_override is None else history_override
-            draft = await self._answer_with_model(text, history=history, token_sink=token_sink)
+            draft = await self._answer_with_model(
+                text, history=history, token_sink=token_sink, browser_call=browser_call
+            )
         detour = self._detour(self.stored_user_text(text), draft.text)
         if commit:
             self._remember(caller_id, text, draft.text)
@@ -603,18 +627,22 @@ class CaptainOrchestrator:
         self._narration_owner = owner
         return narration
 
-    def _remember_event(self, event: NarrationEvent) -> None:
+    def _remember_event(self, event: Event) -> None:
         self._recent.append(event)
         extra = len(self._recent) - _RECENT_LIMIT
         if extra > 0:
             del self._recent[:extra]
 
     def _refuse_money(
-        self, text: str, *, call_id: str, sms_to: str | None, handoff_allowed: bool
+        self, text: str, *, call_id: str, sms_to: str | None, browser_call: bool
     ) -> _Draft:
-        spoken = self._persona.reply(text)
+        if browser_call:
+            spoken = BROWSER_MONEY_REFUSALS[self.language]
+            self._show_membership_link()
+        else:
+            spoken = self._persona.reply(text)
         delivery = self._send_link(call_id, sms_to)
-        ticket = self._open_handoff(text, call_id, sms_to) if handoff_allowed else None
+        ticket = None if browser_call else self._open_handoff(text, call_id, sms_to)
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
@@ -629,6 +657,29 @@ class CaptainOrchestrator:
             sms=delivery,
             handoff=ticket,
         )
+
+    def _membership_line(self, lines: Mapping[str, str]) -> _Draft:
+        """Speak a fixed line that names the membership link on the caller's page."""
+
+        guard = guard_spoken_reply(
+            lines[self.language],
+            verified_expedition_facts({"membership_price_eur": MEMBERSHIP_PRICE_EUR}),
+            lang=self.language,
+        )
+        transparency = _mark(guard.text, source="membership", model=None, engine="membership")
+        logger.info("membership link offered language=%s", self.language)
+        self._show_membership_link()
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+        )
+
+    def _show_membership_link(self) -> None:
+        """Have the caller's page bring its membership link forward."""
+
+        self.bus.publish(CallEvent("membership_offered", self.language))
 
     def _crew_handoff(
         self,
@@ -764,6 +815,7 @@ class CaptainOrchestrator:
         *,
         history: list[dict[str, str]],
         token_sink: Callable[[str], Awaitable[None]] | None = None,
+        browser_call: bool = False,
     ) -> _Draft:
         started = time.perf_counter()
         self.llm_calls += 1
@@ -776,7 +828,7 @@ class CaptainOrchestrator:
             history=safe_history,
             token_sink=token_sink,
             facts=facts,
-            system=self._grounded_system(grounding),
+            system=self._grounded_system(grounding, browser_call=browser_call),
         )
         source, model = self._model_labels()
         model_transparency = _mark(raw, source=source, model=model, engine=source)
@@ -914,15 +966,18 @@ class CaptainOrchestrator:
         )
         return result
 
-    def _grounded_system(self, result: RetrievalResult) -> str:
+    def _grounded_system(self, result: RetrievalResult, *, browser_call: bool = False) -> str:
         """Persona prompt, plus retrieved passages when the phone app asks for them.
 
         Callers that compare the system string to ``system_prompt`` keep that
         exact text unless ``ground_prompts`` is set. The spoken guard still
-        receives the retrieved facts either way.
+        receives the retrieved facts either way. A browser call adds a note:
+        no SMS and no crew there, and a membership link on the page.
         """
 
         base = system_prompt(self.language)
+        if browser_call:
+            base = f"{base}\n{BROWSER_CALL_NOTES[self.language]}"
         if not self.ground_prompts or not result.passages:
             return base
         lines = [base, "", _GROUNDING_LEAD[self.language]]

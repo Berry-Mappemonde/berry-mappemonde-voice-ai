@@ -182,10 +182,13 @@
        column (from --above, measured by the script: everything above the art)
        is whatever is left, at least enough to show the sea and at most enough
        to keep the whole boat clear. In a call the column is top-aligned, so nothing
-       above the suggestions moves when they go. */
+       above the suggestions moves when they go. The membership card keeps it so
+       after the call. */
     @media (max-width: 37.5em) {
-      main:is([data-state="connecting"], [data-state="live"]) { align-self: start; }
-      main:is([data-state="connecting"], [data-state="live"]) .ask { display: none; }
+      main:is([data-state="connecting"], [data-state="live"], [data-offer]) { align-self: start; }
+      main:is([data-state="connecting"], [data-state="live"], [data-offer]) .ask { display: none; }
+      /* The footer comes right under the card here, so its copy of the link goes. */
+      main[data-offer] ~ footer a { display: none; }
       .page:has(main:is([data-state="connecting"], [data-state="live"])) {
         padding-bottom: max(
           clamp(
@@ -496,14 +499,25 @@
       min-height: 65px;
     }
 
-    .ask {
-      margin-top: 32px;
-      transition: opacity 300ms ease-out, visibility 0s;
+    /* The suggestions and the membership card share one cell, so nothing moves
+       when the card takes their place. */
+    .below {
+      display: grid;
+      justify-items: center;
+      align-items: start;
     }
+
+    .below > * { grid-area: 1 / 1; }
+
+    .ask,
+    .offer { margin-top: 32px; }
+
+    .ask { transition: opacity 300ms ease-out, visibility 0s; }
 
     /* Suggestions step aside once a call is under way; the space stays, so nothing moves. */
     [data-state="connecting"] .ask,
-    [data-state="live"] .ask {
+    [data-state="live"] .ask,
+    [data-offer] .ask {
       opacity: 0;
       visibility: hidden;
       transition: opacity 200ms ease-out, visibility 0s linear 200ms;
@@ -537,23 +551,81 @@
       line-height: 1.25rem;
     }
 
+    /* The membership card: the footer's link made bigger. It shows once the
+       Captain names the link, and stays until the next call. */
+    .offer {
+      display: none;
+      align-items: center;
+      gap: 16px;
+      padding: 10px 18px 10px 24px;
+      border: 1px solid rgb(226 227 237 / 0.16);
+      border-radius: 32px;
+      background: var(--control);
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      text-align: left;
+      text-decoration: none;
+      scroll-margin: 16px;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      transition: background-color 150ms ease, scale 150ms ease-out;
+    }
+
+    [data-offer] .offer {
+      display: flex;
+      animation: offer 300ms ease-out;
+    }
+
+    @keyframes offer { from { opacity: 0; } }
+
+    .offer strong {
+      display: block;
+      color: var(--text);
+      font-size: 1rem;
+      font-weight: 480;
+      line-height: 1.5rem;
+    }
+
+    .offer svg {
+      flex: none;
+      width: 20px;
+      height: 20px;
+    }
+
     footer {
       margin-top: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px 16px;
       font-size: 0.75rem;
       letter-spacing: 0.01em;
       color: var(--text-muted);
       text-align: center;
     }
 
+    /* The padding makes the link 44px high to the touch without moving the line. */
+    footer a {
+      margin: -13px -8px;
+      padding: 13px 8px;
+      color: inherit;
+      text-underline-offset: 3px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     .primary:not([aria-disabled="true"]):active,
-    .mute:active { scale: 0.96; }
+    .mute:active,
+    .offer:active { scale: 0.96; }
 
     @media (hover: hover) and (pointer: fine) {
       .primary:not([aria-disabled="true"]):hover { background: var(--accent-hover); }
       [data-lamp="dark"] #call:not([aria-disabled="true"]):hover,
       .mute:not([data-muted="true"]):hover { background: var(--control-hover); }
       .mute[data-muted="true"]:hover { background: var(--control); }
-      .lang button:not(:disabled, [aria-pressed="true"]):hover { color: var(--text); }
+      .lang button:not(:disabled, [aria-pressed="true"]):hover,
+      footer a:hover { color: var(--text); }
+      .offer:hover { background: var(--control-hover); }
     }
 
     @media (min-width: 48em) {
@@ -574,7 +646,7 @@
       .lamp { margin-top: clamp(16px, 3vh, 28px); }
       /* The full column width, so "Ready…" fits on one line. */
       .status { max-width: none; }
-      .ask { margin-top: clamp(20px, 3.5vh, 32px); }
+      .ask, .offer { margin-top: clamp(20px, 3.5vh, 32px); }
       footer { margin-top: clamp(16px, 3.5vh, 32px); }
     }
 
@@ -602,7 +674,7 @@
       .preferences { margin-top: clamp(12px, 2.6vh, 32px); }
       .lamp { margin-top: clamp(12px, 2.6vh, 28px); }
       .status { margin-top: clamp(8px, 1.5vh, 16px); }
-      .ask { margin-top: clamp(12px, 2.6vh, 32px); }
+      .ask, .offer { margin-top: clamp(12px, 2.6vh, 32px); }
       .ask p { margin-bottom: 8px; }
       .chips li { padding-block: 6px; }
       /* The footer sits in the sea band, right of the boat. */
@@ -616,6 +688,8 @@
 
     /* Movement is opt-in. Without it the icons change by opacity alone. */
     @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+
       .slot:last-child { scale: 0.96; transition: opacity 150ms ease-out, scale 150ms ease-out, visibility 0s linear 150ms; }
       [data-state="live"] .slot:last-child { scale: 1; transition: opacity 200ms var(--ease-out), scale 200ms var(--ease-out), visibility 0s; }
 
@@ -681,17 +755,30 @@
       <p class="status" id="status" role="status"><span id="status-text">Loading…</span><span id="voice" aria-hidden="true"></span><span class="dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>
       <div id="turnstile" data-site-key="__TURNSTILE_SITE_KEY__"></div>
 
-      <div class="ask">
-        <p id="ask-label" data-say>Try asking</p>
-        <ul class="chips" aria-labelledby="ask-label">
-          <li data-say>Where’s the boat now?</li>
-          <li data-say>What’s the next stop?</li>
-          <li data-say>Tell me the story in 3 minutes</li>
-          <li lang="fr" data-say data-lang-fr="en">Parlez-vous français ?</li>
-        </ul>
+      <div class="below">
+        <div class="ask">
+          <p id="ask-label" data-say>Try asking</p>
+          <ul class="chips" aria-labelledby="ask-label">
+            <li data-say>Where’s the boat now?</li>
+            <li data-say>What’s the next stop?</li>
+            <li data-say>Tell me the story in 3 minutes</li>
+            <li lang="fr" data-say data-lang-fr="en">Parlez-vous français ?</li>
+          </ul>
+        </div>
+        <a class="offer" href="__MEMBERSHIP_URL__" target="_blank" rel="noopener noreferrer">
+          <span>
+            <strong data-say>Join the association</strong>
+            <span data-say>€10 a year, on HelloAsso</span>
+            <span class="sr-only" data-say>(opens in a new tab)</span>
+          </span>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5"/></svg>
+        </a>
       </div>
     </main>
-    <footer data-say>You’re talking to an AI · Not for navigation</footer>
+    <footer>
+      <span data-say>You’re talking to an AI · Not for navigation</span>
+      <a href="__MEMBERSHIP_URL__" target="_blank" rel="noopener noreferrer"><span data-say>Join the association</span> <span class="sr-only" data-say>(opens in a new tab)</span></a>
+    </footer>
     <div class="art" aria-hidden="true">
       <picture>
         <source media="(max-width: 37.5em)" type="image/avif" srcset="/assets/art/yacht-narrow-800.avif" width="800" height="695">
@@ -719,6 +806,7 @@
     const voiceText = document.querySelector('#voice');
     const timeValue = document.querySelector('#time-value');
     const timeCaption = document.querySelector('#time-caption');
+    const offer = document.querySelector('.offer');
     const challenge = document.querySelector('#turnstile');
     const siteKey = challenge.dataset.siteKey;
 
@@ -776,6 +864,9 @@
       'Tell me the story in 3 minutes': 'Racontez-moi le voyage en 3 minutes',
       // In French, the language chip offers the other language: English.
       'Parlez-vous français ?': 'Do you speak English?',
+      'Join the association': 'Adhérer à l’association',
+      '€10 a year, on HelloAsso': '10\u00a0€ par an, sur HelloAsso',
+      '(opens in a new tab)': '(nouvel onglet)',
       'You’re talking to an AI · Not for navigation': 'Vous parlez à une IA · Ne pas utiliser pour naviguer',
       'Loading…': 'Chargement…',
       'Running a security check…': 'Vérification de sécurité…',
@@ -846,6 +937,7 @@
     let widget;
     let device = null;
     let call = null;
+    let events = null;
     // Bumped whenever a call attempt starts or ends, so a slow step can tell it lost.
     let attempt = 0;
     let microphone = 'prompt';
@@ -961,6 +1053,8 @@
       device = null;
       call = null;
       previousDevice?.destroy();
+      events?.close();
+      events = null;
       stopCountdown();
       callEndsAt = 0;
       speaking = false;
@@ -1070,7 +1164,7 @@
       const callerLine = svg.querySelector('.caller');
       const reduced = matchMedia('(prefers-reduced-motion: reduce)');
       // What the line keeps clear of, besides the hull. A selector, not text.
-      const keepClearOf = 'main :is(p, h1, li, button, select, .time, #turnstile), footer';
+      const keepClearOf = 'main :is(p, h1, li, a, button, select, .time, #turnstile), footer';
       const STEP_MS = 50; // one sample every 50 ms...
       const SPACING = 8; // ...8 px apart, so the line travels 160 px a second
       const KEPT = 90; // samples drawn: 4.5 s of history, then the sea is flat again
@@ -1155,9 +1249,10 @@
         const bow = width * parseFloat(style.getPropertyValue('--boat-to'));
         const stern = width * parseFloat(style.getPropertyValue('--boat-from'));
         const calling = root.dataset.state === 'connecting' || root.dataset.state === 'live';
+        const suggesting = !calling && !('offer' in root.dataset);
         const blocked = [[stern - 4, bow + 4]];
         for (const element of document.querySelectorAll(keepClearOf)) {
-          if (calling && element.closest('.ask')) continue;
+          if (!suggesting && element.closest('.ask')) continue;
           const r = element.getBoundingClientRect();
           if (!r.width || r.bottom < line - 1.25 * swell - 6 || r.top > line + 1.25 * swell + 6) continue;
           blocked.push([r.left - box.left - 12, r.right - box.left + 12]);
@@ -1237,7 +1332,7 @@
 
       new ResizeObserver(layout).observe(art);
       new ResizeObserver(layout).observe(root);
-      new MutationObserver(layout).observe(root, { attributeFilter: ['data-state'] });
+      new MutationObserver(layout).observe(root, { attributeFilter: ['data-state', 'data-offer'] });
       reduced.addEventListener('change', () => draw(performance.now()));
       return { hear };
     })();
@@ -1255,12 +1350,35 @@
       }
     }
 
+    // Shows the membership card when the Captain names the link. That comes on
+    // the call's own event stream, which the server opens just after the call
+    // starts, so a refused connection is tried again. The footer link needs none
+    // of this.
+    function watchForOffer(thisCall, wait = 1000) {
+      const sid = thisCall.parameters?.CallSid;
+      if (!sid || call !== thisCall) return;
+      const stream = new EventSource(`/events?session_id=${encodeURIComponent(sid)}`);
+      events = stream;
+      stream.addEventListener('membership_offered', () => {
+        if ('offer' in root.dataset) return;
+        root.dataset.offer = '';
+        // On a small screen the card can open below the fold.
+        offer.scrollIntoView({ block: 'nearest' });
+      });
+      stream.addEventListener('error', () => {
+        // The browser reconnects a dropped stream by itself, but not a refused one.
+        if (stream.readyState !== EventSource.CLOSED) return;
+        setTimeout(() => watchForOffer(thisCall, Math.min(wait * 2, 16000)), wait);
+      });
+    }
+
     async function startCall() {
       const mine = ++attempt;
       const current = () => mine === attempt;
       const params = { lang: language.dataset.value, mode: mode.dataset.value };
       if (params.mode === 'story') params.duration = duration.value;
       if (!(await microphoneAllowed(current))) return;
+      delete root.dataset.offer;
       show('connecting');
       const token = await getToken(current, params);
       if (!token) return;
@@ -1296,6 +1414,7 @@
           if (call !== nextCall || state === 'live') return;
           show('live');
           if (maxCallSeconds) callEndsAt = startCountdown(maxCallSeconds, 'left');
+          watchForOffer(nextCall);
         };
         nextCall.on('accept', connected);
         nextCall.on('mute', () => {

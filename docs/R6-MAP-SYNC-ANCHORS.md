@@ -55,6 +55,10 @@ bound, frames stay the events already on the bus.
 `tB`, and `sentenceCharIdx` onto the waypoint. Older fixtures without
 `sentenceCharIdx` do not gain those two fields.
 
+The stream of a browser call can also carry `membership_offered`, with `type`
+and `lang` only. It tells `/call` to show its membership card. It has no
+chapter, so a map ignores it.
+
 The demo film is the full script. Its chapter-started frame for leg 0 is
 character 0 at `2027-05-15T08:00:00Z`. A bound 2, 3, 5, or 10 minute window
 emits the clock of the shortened script instead.

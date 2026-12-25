@@ -2,7 +2,8 @@
 
 The prompts are spoken-voice instructions. They forbid every money action
 (payment, pledge, card, PayPal, donation, DTMF). Callers are offered a public
-SMS link or a handoff to the crew instead.
+SMS link or a handoff to the crew instead. A browser call has neither, so it
+gets one more note, about the membership link on its page.
 """
 
 from __future__ import annotations
@@ -34,6 +35,23 @@ Tu proposes un lien public par SMS, ou le passage à l'équipage. Tu ne demandes
 CAPTAIN_SYSTEM_PROMPTS: dict[str, str] = {
     "en": CAPTAIN_SYSTEM_EN,
     "fr": CAPTAIN_SYSTEM_FR,
+}
+
+# Added on a browser call, after the prompt above. The price stays out of it:
+# the number guard would drop the sentence.
+BROWSER_CALL_NOTES: dict[str, str] = {
+    "en": (
+        "This caller is on the expedition's web page, not on a phone. "
+        "This call has no SMS and no handoff to the crew, so offer neither. "
+        "If the caller wants to join or support the association, say that the membership "
+        "link is on this page. Quote no price, and do not bring it up yourself."
+    ),
+    "fr": (
+        "Cet appelant est sur la page web de l'expédition, pas au téléphone. "
+        "Cet appel n'a ni SMS ni passage à l'équipage, donc ne propose ni l'un ni l'autre. "
+        "S'il veut adhérer à l'association ou la soutenir, dis que le lien d'adhésion "
+        "est sur cette page. Ne cite aucun prix, et n'en parle pas de toi-même."
+    ),
 }
 
 

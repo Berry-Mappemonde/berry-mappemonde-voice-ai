@@ -33,6 +33,14 @@ Spoken lines that are fixed in code, and must match the recording:
 | French SMS | "Le capitaine à l'appareil. Page publique Berry-Mappemonde : {url}" | `SMS_TEMPLATES["fr"]` |
 | French page | `https://www.berrymappemonde.org/fr/expedition/` | `PUBLIC_PAGES["project"]["fr"]`, in `ALLOWLISTED_URLS` |
 
+Film the refusal on a phone call or on `/demo`. On `/call` the refusal ends
+with the association's membership link instead of the SMS offer, and that
+names HelloAsso, in the Captain's line and on the card. The
+[official rules](https://twilio.devpost.com/rules) keep third-party
+trademarks out of the video without permission. For the same reason, do not
+ask about membership, support, or a link while filming `/call`. The small
+footer link does not name HelloAsso.
+
 The film sentence is the first sentence of the loaded chapter, not a line
 written for the video. The weather sentence is the grounded tool summary
 from `get_boat_position_and_weather`. The stop sentence is the grounded

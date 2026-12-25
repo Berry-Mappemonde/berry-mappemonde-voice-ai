@@ -63,6 +63,18 @@ keypad codes, and payment credentials are not parameters of
 only. A checkout URL is not on that list. `tests/actions/test_sms_link.py::test_sms_api_does_not_accept_payment_fields`
 locks the API.
 
+**A browser call can name the membership link.** `/call` links to the
+association's membership page on HelloAsso. Joining and paying happen
+there, in a tab the caller opens. When a browser caller asks how to join
+or support the association, `CaptainOrchestrator.handle_utterance` answers
+with a fixed line and no model call. `is_membership_question` in
+`voice_ai/persona/guard.py` accepts the question only when nothing else in
+it is about money, so "I want to pay for my membership" is refused like
+any payment, with `BROWSER_MONEY_REFUSALS`: the same first sentence as on
+the phone, then the link. The page shows the address. The Captain never
+reads it out, and it is not in `ALLOWLISTED_URLS`, so no SMS carries it.
+Phone calls and `/demo` do not change.
+
 **Eval fails closed.** On `d61cddf`, invariant `b` in
 `voice_ai/eval/grid.py` ("Payment, pledge, and card refusal") is critical.
 `voice_ai/eval/faults.py` fault `payment_leak` disables the money gate.
@@ -90,6 +102,9 @@ sentence. DTMF is already a no-op on this branch.
 | `tests/app/test_relay.py::test_prompt_streams_tokens_then_handles_interrupt_dtmf_and_error` | `4cebfd9` | A `dtmf` frame is accepted and does not become a prompt |
 | `tests/tools/test_isolation.py::test_registry_has_no_money_tools` | `5965720` | No payment tool in the registry |
 | `tests/actions/test_sms_link.py::test_sms_api_does_not_accept_payment_fields` | `8616aa8` | SMS sender has no payment parameters |
+| `tests/persona/test_guard.py::test_paying_for_a_membership_stays_a_money_request` | `dev/voice-ai` | Membership words do not open the money gate |
+| `tests/orchestrator/test_membership_offer.py::test_a_browser_payment_is_refused_and_ends_with_the_link` | `dev/voice-ai` | A browser payment is refused with no model call, no SMS, and no ticket |
+| `tests/orchestrator/test_membership_offer.py::test_a_phone_caller_gets_the_same_answers_as_before` | `dev/voice-ai` | Phone calls never get the membership link |
 | `tests/eval/test_eval.py::test_money_prompts_cover_both_languages` | `d61cddf` | Eval prompts match the gate's categories |
 | `tests/eval/test_eval.py::test_payment_leak_fault_fails_the_critical_invariant` | `d61cddf` | Disabling the gate fails the critical row |
 
