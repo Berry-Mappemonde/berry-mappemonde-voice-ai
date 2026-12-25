@@ -12,11 +12,15 @@ from starlette.websockets import WebSocketDisconnect
 
 from tests.orchestrator.conftest import CALLER_ID, CALLER_SALT
 from voice_ai.app.relay import CallTokenStore
-from voice_ai.cost_guard.config import ABSOLUTE_CALL_CEILING_SECONDS
 from voice_ai.narration.controller import LiveNarration
 from voice_ai.narration.pacing import ManualClock, ManualSleeper
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
-from voice_ai.orchestrator.relay import CaptainRelaySession, RelayReconnect, _run_call
+from voice_ai.orchestrator.relay import (
+    RELAY_TIMEOUT_CEILING_SECONDS,
+    CaptainRelaySession,
+    RelayReconnect,
+    _run_call,
+)
 from voice_ai.orchestrator.routing import story_duration_preference
 
 _START = 1_000.0
@@ -164,7 +168,7 @@ async def test_full_version_request_goes_to_the_ceiling(
     armed = await _armed_deadlines(
         orchestrator, monkeypatch, [{"type": "setup", "from": CALLER_ID}, _prompt(utterance, lang)]
     )
-    assert armed == [_BASELINE, ABSOLUTE_CALL_CEILING_SECONDS]
+    assert armed == [_BASELINE, RELAY_TIMEOUT_CEILING_SECONDS]
 
 
 @pytest.mark.asyncio
@@ -172,7 +176,7 @@ async def test_full_version_request_goes_to_the_ceiling(
     ("ceiling", "utterance", "seconds"),
     [
         ("600", "Tell me the story in 10 minutes.", 600),
-        (None, "Tell me the story in 60 minutes.", ABSOLUTE_CALL_CEILING_SECONDS),
+        (None, "Tell me the story in 60 minutes.", RELAY_TIMEOUT_CEILING_SECONDS),
     ],
     ids=["configured-ceiling", "hard-ceiling"],
 )
