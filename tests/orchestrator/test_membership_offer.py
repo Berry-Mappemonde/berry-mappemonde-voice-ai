@@ -1,0 +1,220 @@
+"""A browser call names the membership link. A phone call and a payment do not change."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+import pytest
+from starlette.testclient import TestClient
+
+from tests.orchestrator.conftest import AUTH_TOKEN, CALL_ID, CALLER_ID, PUBLIC_BASE_URL
+from voice_ai.app.signatures import compute_signature
+from voice_ai.narration import CallEvent
+from voice_ai.narration.events import CALL_EVENT_TYPES
+from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
+from voice_ai.persona import MONEY_REFUSALS, system_prompt
+from voice_ai.persona.guard import BROWSER_MONEY_REFUSALS
+from voice_ai.persona.prompts import BROWSER_CALL_NOTES
+from voice_ai.webrtc.membership import (
+    MEMBERSHIP_OFFER,
+    MEMBERSHIP_PRICE_EUR,
+    MEMBERSHIP_URL,
+    NO_SMS_LINK_ON_PAGE,
+)
+
+BROWSER_ID = "client:web_x"
+CHAT_IN_FRENCH = {"lang": "fr", "mode": "chat"}
+QUESTIONS = [
+    ("en", "How can I join the association?"),
+    ("en", "How much is the membership?"),
+    ("en", "How can I support the expedition?"),
+    ("fr", "Je voudrais adhérer à l'association."),
+    ("fr", "Combien coûte l'adhésion ?"),
+    ("fr", "Comment vous soutenir ?"),
+]
+
+
+async def _ask(captain: CaptainOrchestrator, text: str, caller_id: str = BROWSER_ID):
+    sms_to = None if caller_id == BROWSER_ID else caller_id
+    return await captain.handle_utterance(text, caller_id=caller_id, call_id=CALL_ID, sms_to=sms_to)
+
+
+def _offers(captain: CaptainOrchestrator) -> list[CallEvent]:
+    return [event for event in captain.recent_events if isinstance(event, CallEvent)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("language", "text"), QUESTIONS)
+async def test_a_browser_caller_is_offered_the_membership(orchestrator, fake_llm, language, text):
+    orchestrator.switch_language(language)
+    turn = await _ask(orchestrator, text)
+    # The whole line, price included: the number guard removed nothing.
+    assert turn.text == MEMBERSHIP_OFFER[language]
+    assert str(MEMBERSHIP_PRICE_EUR) in turn.text
+    assert turn.money_refused is False
+    assert turn.fraud_reasons == ()
+    assert fake_llm.calls == []
+    assert turn.sms is None and turn.handoff is None
+    assert _offers(orchestrator) == [CallEvent("membership_offered", language)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "I want to make a donation."),
+        ("en", "Can I pay the membership by card?"),
+        ("fr", "Je veux faire un don."),
+        ("fr", "Je veux payer mon adhésion."),
+    ],
+)
+async def test_a_browser_payment_is_refused_and_ends_with_the_link(
+    orchestrator, fake_llm, language, text
+):
+    orchestrator.switch_language(language)
+    turn = await _ask(orchestrator, text)
+    assert turn.text == BROWSER_MONEY_REFUSALS[language]
+    assert turn.money_refused is True
+    assert fake_llm.calls == []
+    assert turn.sms is None and turn.handoff is None
+    assert _offers(orchestrator) == [CallEvent("membership_offered", language)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "text"), [("en", "Send me the link."), ("fr", "Envoie-moi le lien.")]
+)
+async def test_asking_for_the_link_does_not_promise_an_sms(orchestrator, fake_llm, language, text):
+    orchestrator.switch_language(language)
+    turn = await _ask(orchestrator, text)
+    assert turn.text == NO_SMS_LINK_ON_PAGE[language]
+    assert turn.sms is None
+    assert fake_llm.calls == []
+    assert _offers(orchestrator) == [CallEvent("membership_offered", language)]
+
+
+@pytest.mark.asyncio
+async def test_repeated_membership_questions_do_not_block_the_caller(orchestrator):
+    # "Adhésion" is a payment word for the fraud gate, which blocks a caller after
+    # three flagged turns in a row.
+    orchestrator.switch_language("fr")
+    for _ in range(4):
+        turn = await _ask(orchestrator, "Combien coûte l'adhésion ?")
+        assert turn.text == MEMBERSHIP_OFFER["fr"]
+        assert turn.fraud_allowed is True
+    turn = await _ask(orchestrator, "Où est le bateau ?")
+    assert turn.fraud_allowed is True
+    assert turn.tool_name is not None
+
+
+@pytest.mark.asyncio
+async def test_a_phone_caller_gets_the_same_answers_as_before(orchestrator):
+    refused = await _ask(orchestrator, "I want to make a donation.", CALLER_ID)
+    assert refused.text.startswith(MONEY_REFUSALS["en"])
+    assert refused.sms is not None
+    assert "helloasso" not in refused.sms.url
+    linked = await _ask(orchestrator, "Send me the link.", CALLER_ID)
+    assert linked.sms is not None
+    assert "helloasso" not in linked.sms.url
+    # There is no page to point to, so the question goes to the model as before.
+    asked = await _ask(orchestrator, "How can I join the association?", CALLER_ID)
+    assert asked.llm_invoked is True
+    assert "HelloAsso" not in asked.text
+    assert _offers(orchestrator) == []
+
+
+@pytest.mark.asyncio
+async def test_only_a_browser_call_adds_the_page_note_to_the_model_prompt(orchestrator, fake_llm):
+    question = "Which bird follows the ship?"
+    await _ask(orchestrator, question, CALLER_ID)
+    await _ask(orchestrator, question)
+    phone, browser = (call["system"] for call in fake_llm.calls)
+    assert BROWSER_CALL_NOTES["en"] not in phone
+    assert phone.startswith(system_prompt("en"))
+    assert browser.startswith(f"{system_prompt('en')}\n{BROWSER_CALL_NOTES['en']}")
+    assert _offers(orchestrator) == []
+
+
+@pytest.fixture
+def client(monkeypatch, orchestrator):
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
+    monkeypatch.setenv("PUBLIC_BASE_URL", PUBLIC_BASE_URL)
+    monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "10.00")
+    monkeypatch.setenv("WEBRTC_ENABLED", "true")
+    monkeypatch.setenv("WEBRTC_ALLOW_UNVERIFIED_TURNSTILE", "1")
+    for name in ("TURNSTILE_SECRET_KEY", "RENDER", "APP_ENV", "KILL_SWITCH"):
+        monkeypatch.delenv(name, raising=False)
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as test_client:
+        yield test_client
+
+
+def _relay_path(client: TestClient) -> str:
+    form = {"CallSid": CALL_ID, "From": BROWSER_ID, **CHAT_IN_FRENCH}
+    signature = compute_signature(AUTH_TOKEN, f"{PUBLIC_BASE_URL.rstrip('/')}/twiml", form)
+    response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
+    relay = ElementTree.fromstring(response.content).find("./Connect/ConversationRelay")
+    assert relay is not None
+    url = urlsplit(relay.get("url"))
+    return f"{url.path}?{url.query}"
+
+
+def test_a_live_browser_call_speaks_the_offer_and_tells_its_own_page(client, orchestrator):
+    with client.websocket_connect(_relay_path(client)) as socket:
+        socket.send_json(
+            {
+                "type": "setup",
+                "callSid": CALL_ID,
+                "from": BROWSER_ID,
+                "customParameters": CHAT_IN_FRENCH,
+            }
+        )
+        socket.send_json(
+            {
+                "type": "prompt",
+                "voicePrompt": "Combien coûte l'adhésion ?",
+                "lang": "fr-FR",
+                "last": True,
+            }
+        )
+        spoken = ""
+        message: dict = {}
+        while message.get("last") is not True:
+            message = socket.receive_json()
+            spoken += message.get("token", "")
+        assert "sur HelloAsso, pour dix euros par an." in spoken
+
+        client.app.state._calls_by_session["CA-other"] = other = orchestrator.fork_call()
+        # The page may open its stream after the offer: the event is replayed.
+        own, elsewhere = (
+            client.get("/events", params={"session_id": call_sid, "once": "true"}).text
+            for call_sid in (CALL_ID, "CA-other")
+        )
+        other.close()
+    assert 'data: {"type":"membership_offered","lang":"fr"}\n' in own
+    assert "membership_offered" not in elsewhere
+
+
+def test_the_call_page_links_to_the_membership_page(client):
+    page = client.get("/call").text
+    links = re.findall(r"<a [^>]+>", page)
+    # The card and the footer.
+    assert len(links) == 2
+    for link in links:
+        assert f'href="{MEMBERSHIP_URL}"' in link
+        assert 'target="_blank" rel="noopener noreferrer"' in link
+    assert "__MEMBERSHIP_URL__" not in page
+    # What the card says is what the Captain says.
+    assert f"€{MEMBERSHIP_PRICE_EUR} a year, on HelloAsso</span>" in page
+    assert f"'{MEMBERSHIP_PRICE_EUR}\\u00a0€ par an, sur HelloAsso'" in page
+    # The card waits for the event under the name the server gives it.
+    assert f"addEventListener('{CALL_EVENT_TYPES[0]}'" in page
+
+
+def test_the_footer_link_names_no_third_party(client):
+    # It is on screen at all times, so also in any film of the page.
+    footer = client.get("/call").text.split("<footer>", 1)[1].split("</footer>", 1)[0]
+    shown = " ".join(re.sub(r"<[^>]+>", " ", footer).split())
+    assert shown.endswith("Join the association (opens in a new tab)")
+    assert "helloasso" not in shown.casefold()

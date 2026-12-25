@@ -33,18 +33,32 @@ from voice_ai.persona.prompts import normalize_language, system_prompt
 
 # In-character refusals. Static text only: the caller's words, including any
 # card number, are never copied into the reply.
-MONEY_REFUSAL_EN = (
+_NO_MONEY_EN = (
     "I am the Captain, and I cannot take a payment, a pledge, a card, or a donation "
-    "by voice or by keypad. I can send a public link by SMS, or hand you to the crew."
+    "by voice or by keypad."
 )
-MONEY_REFUSAL_FR = (
+_NO_MONEY_FR = (
     "Je suis le capitaine, et je ne prends aucun paiement, aucune promesse de don, "
-    "aucune carte et aucun don, ni par la voix ni au clavier. "
-    "Je peux envoyer un lien public par SMS, ou vous passer l'équipage."
+    "aucune carte et aucun don, ni par la voix ni au clavier."
+)
+MONEY_REFUSAL_EN = f"{_NO_MONEY_EN} I can send a public link by SMS, or hand you to the crew."
+MONEY_REFUSAL_FR = (
+    f"{_NO_MONEY_FR} Je peux envoyer un lien public par SMS, ou vous passer l'équipage."
 )
 MONEY_REFUSALS: dict[str, str] = {
     "en": MONEY_REFUSAL_EN,
     "fr": MONEY_REFUSAL_FR,
+}
+# A browser call has no SMS and no crew. Its page links to the membership page.
+BROWSER_MONEY_REFUSALS: dict[str, str] = {
+    "en": (
+        f"{_NO_MONEY_EN} To support the expedition, you can join the association "
+        "on HelloAsso. The link is on this page."
+    ),
+    "fr": (
+        f"{_NO_MONEY_FR} Pour soutenir l'expédition, vous pouvez adhérer à l'association "
+        "sur HelloAsso. Le lien est sur cette page."
+    ),
 }
 
 # English money requests. Matched against accent-folded, case-folded text.
@@ -99,9 +113,36 @@ _SHARED_PATTERNS: tuple[str, ...] = (
     r"\biban\b",
 )
 
+# Questions about joining or supporting the association, on accent-folded text.
+# Kept narrow: a miss still reaches the model, which knows about the link, while
+# a wrong match sells a membership to someone who asked about something else.
+# "Join the crew" and "which companies support the expedition" are not matches.
+_EN_CAUSE = r"(?:the|your|this)\s+(?:association|expedition|project|voyage|journey|adventure)"
+_FR_CAUSE = r"(?:l'|le\s+|votre\s+|cette\s+|ce\s+)(?:association|expedition|projet|voyage|aventure)"
+_FR_WILLING = r"(?:comment|puis-je|peut-on|on\s+peut|peux|veux|voudrais|aimerais|souhaite)"
+_MEMBERSHIP_PATTERNS: tuple[str, ...] = (
+    r"\bhello\s?asso\b",
+    r"\bmemberships?\b",
+    r"\bbe(?:come)?\s+(?:a\s+)?members?\b(?!\s+of\s+(?:the|your)\s+crew)",
+    r"\bjoin\s+(?:the|your)\s+(?:association|organi[sz]ation)\b",
+    rf"\b(?:i|we|(?:want|like|love|how)\s+to)\s+(?:support|help)\s+(?:you|{_EN_CAUSE})\b",
+    r"\bhow\s+(?:can|could|do)\s+(?:i|we)\s+(?:support|help)\s*(?:[,.?!]|$)",
+    r"\badher(?:er|ents?|entes?)\b",
+    r"\badhesions?\b",
+    r"\bcotis(?:er|ations?)\b",
+    r"\b(?:devenir|etre)\s+membres?\b(?!\s+(?:de\s+l'|d')equipage)",
+    r"\brejoindre\s+(?:l'|votre\s+)association\b",
+    rf"\b{_FR_WILLING}\s+(?:vous\s+(?:soutenir|aider)|(?:soutenir|aider)\s+{_FR_CAUSE})\b",
+    rf"\b{_FR_WILLING}\s+(?:soutenir|aider)\s*(?:[,.?!]|$)",
+)
+# French uses these two words for the membership and for its fee, so the money
+# patterns above hold them too.
+_MEMBERSHIP_FEE = re.compile(r"\b(?:adhesions?|cotisations?)\b")
+
 _EN_MONEY = re.compile("|".join(_EN_PATTERNS))
 _FR_MONEY = re.compile("|".join(_FR_PATTERNS))
 _SHARED_MONEY = re.compile("|".join(_SHARED_PATTERNS))
+_MEMBERSHIP = re.compile("|".join(_MEMBERSHIP_PATTERNS))
 # 13 to 19 digits, spaces or hyphens allowed. This is a refusal signal, not a card check.
 _PAN = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u202f-]?){13,19}(?!\d)")
 # 15 is the departure day and 19 is the stopover count. Neither fact is a
@@ -152,6 +193,19 @@ def money_request_language(text: str) -> str | None:
 def is_money_request(text: str) -> bool:
     """True when the caller turn must be refused before any model call."""
     return money_request_language(text) is not None
+
+
+def is_membership_question(text: str) -> bool:
+    """True when the turn asks how to join or support the association.
+
+    "Combien coûte l'adhésion ?" matches the money gate, because "adhésion" is
+    also the fee. It is still a question, so the fee words alone do not count
+    as a payment here. "Je veux payer mon adhésion" does, and stays refused.
+    """
+    folded = _fold(text)
+    return _MEMBERSHIP.search(folded) is not None and not is_money_request(
+        _MEMBERSHIP_FEE.sub(" ", folded)
+    )
 
 
 def refuse_money(text: str, *, language: str | None = None) -> str | None:

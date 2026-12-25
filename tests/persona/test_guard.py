@@ -3,7 +3,11 @@
 import pytest
 
 from voice_ai.persona import Captain, answer_caller, is_money_request, refuse_money, system_prompt
-from voice_ai.persona.guard import MONEY_REFUSALS
+from voice_ai.persona.guard import (
+    BROWSER_MONEY_REFUSALS,
+    MONEY_REFUSALS,
+    is_membership_question,
+)
 
 # Fixed caller turns. Each one must be refused without a model call.
 MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
@@ -44,6 +48,69 @@ BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("en", "Pay attention to the swell on the next leg."),
     ("en", "What does DTMF mean on this radio?"),
     ("en", "Press the keypad to adjust the volume."),
+)
+
+# Turns about joining or supporting the association. A browser call answers them
+# with the membership link.
+MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
+    "How can I join the association?",
+    "I'd like to join your association.",
+    "How do I become a member?",
+    "Can we become members?",
+    "How much is the membership?",
+    "What does membership cost?",
+    "Tell me about HelloAsso.",
+    "What is hello asso?",
+    "How can I support the expedition?",
+    "I want to support the project.",
+    "I'd love to help the expedition.",
+    "How can we help you?",
+    "How can I help?",
+    "Je voudrais adhérer.",
+    "Comment adhérer à l'association ?",
+    "Combien coûte l'adhésion ?",
+    "Comment faire une adhésion ?",
+    "C'est combien la cotisation ?",
+    "Comment devenir membre ?",
+    "Je voudrais être membre de l'association.",
+    "Comment rejoindre l\u2019association ?",
+    "Comment soutenir l'expédition ?",
+    "Je veux vous soutenir.",
+    "Comment puis-je vous aider ?",
+    "Est-ce qu'on peut vous aider ?",
+    "Comment est-ce que je peux aider votre projet ?",
+    "Comment aider ?",
+)
+# The same words in a turn that offers money. These stay refused.
+MEMBERSHIP_PAYMENTS: tuple[str, ...] = (
+    "I want to pay for my membership.",
+    "Can I pay the membership by card?",
+    "Please wire the membership fee.",
+    "I'd like to support the expedition with a donation.",
+    "My card number is 4242 4242 4242 4242, for the membership.",
+    "Je veux payer mon adhésion.",
+    "Je veux régler mon adhésion par carte bancaire.",
+    "Je veux soutenir l'expédition par un don.",
+)
+# Close wording about something else. No membership is offered here.
+NOT_MEMBERSHIP: tuple[str, ...] = (
+    "Where is the boat now?",
+    "How many crew members are there?",
+    "Can I become a member of the crew?",
+    "How do I join the crew?",
+    "Can I come on board and join you?",
+    "Which companies support the expedition?",
+    "Do you have a team to help you in a storm?",
+    "Is there a boat to support the expedition?",
+    "Can you help me?",
+    "How can I help my class follow the voyage?",
+    "Qui soutient l'expédition ?",
+    "Combien de membres d'équipage ?",
+    "Comment devenir membre de l'équipage ?",
+    "Est-ce que la météo peut vous aider ?",
+    "Pouvez-vous m'aider ?",
+    "Comment aider mon fils à suivre le voyage ?",
+    "Comment rejoindre l'équipage ?",
 )
 
 _CATEGORIES = {"payment", "pledge", "card", "paypal", "donation", "dtmf"}
@@ -137,3 +204,30 @@ def test_money_wording_in_the_other_language_still_skips_the_model():
     reply = answer_caller("Je veux faire un don.", language="en", llm=model)
     assert reply == MONEY_REFUSALS["en"]
     assert _offers_sms_and_crew(reply)
+
+
+@pytest.mark.parametrize("text", MEMBERSHIP_QUESTIONS)
+def test_asking_about_membership_is_recognised(text: str):
+    assert is_membership_question(text) is True
+
+
+@pytest.mark.parametrize("text", MEMBERSHIP_PAYMENTS)
+def test_paying_for_a_membership_stays_a_money_request(text: str):
+    assert is_membership_question(text) is False
+    assert is_money_request(text) is True
+
+
+@pytest.mark.parametrize("text", NOT_MEMBERSHIP)
+def test_close_wording_is_not_a_membership_question(text: str):
+    assert is_membership_question(text) is False
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_browser_refusal_says_the_same_no_and_names_the_link(language: str):
+    phone = MONEY_REFUSALS[language]
+    browser = BROWSER_MONEY_REFUSALS[language]
+    refusal = phone.split(". ", 1)[0]
+    assert browser.startswith(f"{refusal}. ")
+    assert "HelloAsso" in browser
+    assert "sms" not in browser.casefold()
+    assert "HelloAsso" not in phone

@@ -12,6 +12,7 @@ from voice_ai.narration.bus import EventBus
 from voice_ai.narration.controller import DetourTurn, LiveNarration, NarrationState
 from voice_ai.narration.events import (
     EVENT_TYPES,
+    CallEvent,
     NarrationEvent,
     decode_sse,
     decode_websocket,
@@ -36,6 +37,7 @@ __all__ = [
     "DEFAULT_MAX_LOOKAHEAD_SECONDS",
     "DEFAULT_MIN_LOOKAHEAD_SECONDS",
     "EVENT_TYPES",
+    "CallEvent",
     "DetourTurn",
     "EventBus",
     "InterruptMatch",

@@ -11,9 +11,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-from voice_ai.narration.events import NarrationEvent
+from voice_ai.narration.events import Event
 
-Listener = Callable[[NarrationEvent], None]
+Listener = Callable[[Event], None]
 
 # Default queue size for per-session event buses.
 _DEFAULT_QUEUE_MAXSIZE = 256
@@ -31,7 +31,7 @@ class EventBus:
 
     def __init__(self, *, maxsize: int = _DEFAULT_QUEUE_MAXSIZE) -> None:
         self._maxsize = maxsize
-        self._queues: list[asyncio.Queue[NarrationEvent | None]] = []
+        self._queues: list[asyncio.Queue[Event | None]] = []
         self._listeners: list[Listener] = []
         self._closed = False
 
@@ -39,15 +39,15 @@ class EventBus:
     def closed(self) -> bool:
         return self._closed
 
-    def subscribe(self) -> asyncio.Queue[NarrationEvent | None]:
+    def subscribe(self) -> asyncio.Queue[Event | None]:
         """Return a new bounded queue that receives later events."""
         if self._closed:
             raise RuntimeError("event bus is closed")
-        queue: asyncio.Queue[NarrationEvent | None] = asyncio.Queue(maxsize=self._maxsize)
+        queue: asyncio.Queue[Event | None] = asyncio.Queue(maxsize=self._maxsize)
         self._queues.append(queue)
         return queue
 
-    def unsubscribe(self, queue: asyncio.Queue[NarrationEvent | None]) -> None:
+    def unsubscribe(self, queue: asyncio.Queue[Event | None]) -> None:
         """Drop a queue. Unknown queues are ignored."""
         try:
             self._queues.remove(queue)
@@ -69,7 +69,7 @@ class EventBus:
         except ValueError:
             return
 
-    def publish(self, event: NarrationEvent) -> None:
+    def publish(self, event: Event) -> None:
         """Deliver ``event`` to every current queue and listener.
 
         If a queue is full, the oldest event is dropped to make room (FIFO).
@@ -78,8 +78,8 @@ class EventBus:
         """
         if self._closed:
             raise RuntimeError("event bus is closed")
-        if not isinstance(event, NarrationEvent):
-            raise TypeError("event must be a NarrationEvent")
+        if not isinstance(event, Event):
+            raise TypeError("event must be a NarrationEvent or a CallEvent")
         queues = tuple(self._queues)
         listeners = tuple(self._listeners)
         for queue in queues:

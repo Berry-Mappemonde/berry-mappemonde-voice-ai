@@ -426,7 +426,7 @@ def _in_script(line: str):
 
 
 def _in_body(markup: str):
-    return lambda page: page.replace("<footer data-say>", f"{markup}\n    <footer data-say>", 1)
+    return lambda page: page.replace("<footer>", f"{markup}\n    <footer>", 1)
 
 
 def _replace(old: str, new: str):
