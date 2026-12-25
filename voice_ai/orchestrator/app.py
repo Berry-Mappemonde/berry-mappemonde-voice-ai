@@ -406,7 +406,7 @@ def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
 
 
 def _log_twiml_problems() -> None:
-    """Log one error naming every bad voice or ``PUBLIC_BASE_URL`` setting."""
+    """Log one error naming every bad voice, ``PUBLIC_BASE_URL`` or menu number setting."""
 
     problems = captain_twiml_problems()
     if problems:
