@@ -146,6 +146,15 @@ def test_each_stop_has_one_sourced_position() -> None:
     assert positions["en"] == positions["fr"]
 
 
+def test_every_position_is_written_with_three_decimals() -> None:
+    for language in ("en", "fr"):
+        text = (PACKAGED / f"film_chapters.{language}.json").read_text(encoding="utf-8")
+        # Read as text: a parsed number loses a final zero, as in -22.350.
+        written = re.findall(r'"(?:latitude|longitude|toLatitude|toLongitude)": ([^,\n]+)', text)
+        assert len(written) == 2 * (OFFICIAL_LEG_COUNT + 1)
+        assert [value for value in written if not re.fullmatch(r"-?\d+\.\d{3}", value)] == []
+
+
 def test_two_minute_window_still_ends_in_saint_maur() -> None:
     for language in ("en", "fr"):
         chapters = _chapters(f"film_chapters.{language}.json")

@@ -164,7 +164,7 @@
         "toName": "Marigot (Saint-Martin)",
         "transport": "sea",
         "latitude": 17.896,
-        "longitude": -62.85,
+        "longitude": -62.850,
         "coordinatesSource": "GeoNames 3579132",
         "sentenceCharIdx": [
           0
@@ -511,8 +511,8 @@
         "fromName": "Saint-Gilles (La Réunion)",
         "toName": "Europa (TAAF)",
         "transport": "sea",
-        "latitude": -21.06,
-        "longitude": 55.22,
+        "latitude": -21.055,
+        "longitude": 55.223,
         "coordinatesSource": "Wikidata Q3398547",
         "sentenceCharIdx": [
           0
@@ -540,8 +540,8 @@
         "fromName": "Europa (TAAF)",
         "toName": "La Rochelle",
         "transport": "sea",
-        "latitude": -22.35,
-        "longitude": 40.36,
+        "latitude": -22.350,
+        "longitude": 40.360,
         "coordinatesSource": "GeoNames 933909",
         "sentenceCharIdx": [
           0
