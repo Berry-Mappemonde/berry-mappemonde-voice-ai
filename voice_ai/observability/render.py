@@ -131,8 +131,8 @@ def _family_json(family: MetricFamily) -> dict[str, object]:
         return {
             "help": family.help,
             "name": family.name,
-            "p50": _optional_number(family.p50),
-            "p95": _optional_number(family.p95),
+            "p50": optional_number(family.p50),
+            "p95": optional_number(family.p95),
             "series": series,
             "type": family.type,
         }
@@ -160,14 +160,14 @@ def _histogram_json(sample: HistogramSample) -> dict[str, object]:
         "buckets": buckets,
         "count": sample.count,
         "labels": dict(sample.labels),
-        "p50": _optional_number(sample.p50),
-        "p95": _optional_number(sample.p95),
+        "p50": optional_number(sample.p50),
+        "p95": optional_number(sample.p95),
         "retained_samples": sample.retained,
         "sum": json_number(sample.sum),
     }
 
 
-def _optional_number(value: float | None) -> int | float | None:
+def optional_number(value: float | None) -> int | float | None:
     if value is None:
         return None
     return json_number(value)

@@ -55,6 +55,7 @@ packages = [
     "voice_ai.submission",
     "voice_ai.tools",
     "voice_ai.twilio_config",
+    "voice_ai.ui_assets",
     "voice_ai.upstream",
     "voice_ai.voice",
     "voice_ai.webrtc",
@@ -72,6 +73,7 @@ packages = [
 "voice_ai.offline_pack" = ["knowledge.json"]
 "voice_ai.submission" = ["pack/*.md"]
 "voice_ai.webrtc" = ["page.html"]
+"voice_ai.ui_assets" = ["static/art/*.avif", "static/art/*.webp", "static/fonts/*.woff2", "static/fonts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

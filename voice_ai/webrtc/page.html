@@ -5,10 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#171721">
   <title>Call the Captain</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,480&family=IBM+Plex+Sans:wght@400..480&display=swap">
+  <link rel="preload" href="/assets/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/instrument-serif-regular.woff2" as="font" type="font/woff2" crossorigin>
   <style>
+    /* Instrument Serif, self-hosted. SIL Open Font License 1.1: /assets/fonts/InstrumentSerif-OFL.txt */
+    @font-face {
+      font-family: "Instrument Serif";
+      src: url("/assets/fonts/instrument-serif-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    /* IBM Plex Sans, latin subset, self-hosted. SIL Open Font License 1.1: /assets/fonts/IBMPlexSans-OFL.txt */
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("/assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      font-weight: 400 480;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
     :root {
       color-scheme: dark;
       --canvas: #171721;
@@ -17,10 +35,16 @@
       --border: #e2e3ed;
       --text-muted: #c3c3cc;
       --text: #ededf3;
-      --accent: #5266eb;
-      --accent-hover: #4a5de0;
+      /* Burnt orange from the lanterns in the art. White text on it is 5.2:1. */
+      --accent: #b54d17;
+      /* Hover lifts the lamp a touch rather than darkening it, so the ready
+         button never reads duller than the accent. White on it is 4.79:1. */
+      --accent-hover: #bd5219;
       --on-accent: #ffffff;
-      --font-display: "Archivo", system-ui, sans-serif;
+      /* The caller's colour on the horizon line: the lantern orange, light
+         enough to read as a 1px line on the night sea. */
+      --caller: #e07b39;
+      --font-display: "Instrument Serif", Georgia, serif;
       --font-body: "IBM Plex Sans", system-ui, sans-serif;
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
       --ease-swap: cubic-bezier(0.2, 0, 0, 1);
@@ -67,6 +91,26 @@
     }
 
     .page {
+      /* Art geometry, all as fractions of the image itself: its aspect ratio,
+         the sea line in the art, the top of the mast, and how much of the image
+         (from the bottom) the content keeps clear of. Below laptop width the
+         boat sits under the column, so the content clears the whole boat. */
+      --ratio: 3.1256;
+      --horizon: 0.8174;
+      --mast: 0.244;
+      /* Where the hull crosses the sea line, as fractions of the image width.
+         The horizon line leaves this stretch out. */
+      --boat-from: 0.235;
+      --boat-to: 0.415;
+      --clear: 0.79;
+      --fade: 20%;
+      --col: clamp(480px, 44vw, 640px);
+      /* Height the Turnstile widget takes when the challenge is switched on. */
+      --widget: 0px;
+      --art-height: calc(100vw / var(--ratio));
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
       min-height: 100dvh;
       display: grid;
       grid-template-rows: 1fr auto;
@@ -74,23 +118,145 @@
       padding:
         max(32px, env(safe-area-inset-top))
         max(20px, env(safe-area-inset-right))
-        max(24px, env(safe-area-inset-bottom))
+        max(calc(var(--art-height) * var(--clear) + 16px), env(safe-area-inset-bottom))
         max(20px, env(safe-area-inset-left));
     }
 
-    main {
-      /* The call button, the rings and the side controls all scale from --lamp.
-         It holds at 104px on phones and grows from about 900px wide, as far as
-         the viewport height leaves room for the rest of the page. */
-      --lamp: clamp(104px, min(12.4vw, 40vh - 200px - 0.46 * var(--widget)), 160px);
-      /* Gap between rings. The first term keeps the dial and both side controls
-         inside a 320px screen. The second widens the rings as the lamp grows. */
-      --step: clamp(6px, min((100vw - 284px) / 6, (var(--lamp) - 104px) * 0.25 + 12px), 24px);
-      --side: clamp(72px, var(--lamp) * 0.55, 88px);
-      /* Height the Turnstile widget takes when the challenge is switched on. */
-      --widget: 0px;
+    /* The art: the yacht crop sits on the bottom edge at full width. Its box keeps
+       the image's own aspect ratio, so anything placed by --horizon (the sea line
+       in the art, as a fraction of the image height) stays on it at any size. */
+    .art {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: -1;
+      aspect-ratio: var(--ratio);
+      container-type: inline-size;
+      pointer-events: none;
+    }
+
+    .art img {
+      display: block;
       width: 100%;
-      max-width: clamp(480px, 44vw, 640px);
+      height: auto;
+      /* The one fade: the top of the sky dissolves into the page colour. */
+      mask-image: linear-gradient(to bottom, transparent, #000 var(--fade));
+    }
+
+    /* The horizon line: on the art's own sea line (--horizon of the image's
+       height), so it follows the image at any window size. The script draws
+       the call's real loudness on it; with nothing to draw it is flat. */
+    .horizon {
+      --swell: clamp(6px, 100cqw / var(--ratio) * 0.033, 14px);
+      position: absolute;
+      left: 0;
+      top: calc(var(--horizon) * 100% - var(--swell));
+      width: 100%;
+      height: calc(2 * var(--swell));
+      overflow: visible;
+    }
+
+    .horizon path {
+      fill: none;
+      stroke-width: 1.25;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .horizon .sea {
+      stroke: var(--text);
+      opacity: 0.35;
+      transition: opacity 400ms ease, stroke 300ms ease;
+    }
+
+    .horizon .caller { stroke: var(--caller); }
+    main[data-state="live"] ~ .art .horizon .sea { opacity: 0.75; }
+
+    /* Without motion the line stays flat and only its colour says who is talking. */
+    @media (prefers-reduced-motion: reduce) {
+      .horizon[data-voice="captain"] .sea { opacity: 1; }
+      .horizon[data-voice="caller"] .sea { stroke: var(--caller); opacity: 1; }
+    }
+
+    /* Phones in a call: the suggestions give their space to the sea, so the
+       line and the water are in view without scrolling. The space under the
+       column (from --above, measured by the script: everything above the art)
+       is whatever is left, at least enough to show the sea and at most enough
+       to keep the whole boat clear. In a call the column is top-aligned, so nothing
+       above the suggestions moves when they go. */
+    @media (max-width: 37.5em) {
+      main:is([data-state="connecting"], [data-state="live"]) { align-self: start; }
+      main:is([data-state="connecting"], [data-state="live"]) .ask { display: none; }
+      .page:has(main:is([data-state="connecting"], [data-state="live"])) {
+        padding-bottom: max(
+          clamp(
+            calc(var(--art-height) * (1 - var(--horizon)) + 12px),
+            100dvh - var(--above, 100dvh),
+            calc(var(--art-height) * var(--clear) + 16px)
+          ),
+          env(safe-area-inset-bottom)
+        );
+      }
+      /* On a short phone the mast can rise behind these; a halo keeps them readable. */
+      .status, footer { text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas); }
+    }
+
+    @media (max-width: 37.5em) {
+      .page {
+        --ratio: 1.1516; --horizon: 0.761; --mast: 0.295; --clear: 0.705; --fade: 27%;
+        --boat-from: 0.305; --boat-to: 0.705;
+      }
+    }
+
+    /* Laptops: the boat sits in the left margin, beside the column. The art is
+       sized so its right edge meets the window's and the boat's centre (--boat,
+       a fraction of the image width) lands in the middle of that margin. The
+       content keeps clear of the sea band; only the footer sits in it. */
+    @media (min-width: 64em) {
+      .page {
+        --boat: 0.3255;
+        --gutter: calc((100vw - var(--col)) / 2);
+        --art-width: calc((100vw - var(--gutter) / 2) / (1 - var(--boat)));
+        --art-height: calc(var(--art-width) / var(--ratio));
+        --sea: calc(var(--art-height) * (1 - var(--horizon)));
+      }
+      .art { left: auto; width: var(--art-width); }
+    }
+
+    /* A few faint stars, drawn here rather than in the image. */
+    .page::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: -2;
+      width: 1px;
+      height: 1px;
+      border-radius: 50%;
+      color: rgb(237 237 243 / 0.5);
+      /* Phones: only the strip above the brand line and the outer edges. */
+      box-shadow:
+        9vw 14px, 27vw 30px, 52vw 10px, 71vw 24px, 90vw 12px,
+        3vw 34vh, 97vw 22vh, 2vw 52vh 0 0.5px rgb(237 237 243 / 0.32);
+    }
+
+    @media (min-width: 48em) {
+      /* Laptops: the side margins, clear of the centred column. */
+      .page::before {
+        /* Left-side stars stay above the top of the mast. */
+        box-shadow:
+          6vw 8vh, 14vw 17vh, 4vw 26vh, 19vw 5vh, 10vw 31vh,
+          88vw 7vh, 94vw 18vh, 83vw 29vh, 96vw 38vh, 86vw 47vh, 91vw 58vh,
+          11vw 22vh 0 0.5px rgb(237 237 243 / 0.32), 91vw 26vh 0 0.5px rgb(237 237 243 / 0.32);
+      }
+    }
+
+    main {
+      /* The call button and the side controls scale from --lamp. It holds at
+         104px on phones and grows from about 840px wide, up to 160px. */
+      --lamp: clamp(104px, 12.4vw, 160px);
+      --side: clamp(72px, var(--lamp) * 0.55, 88px);
+      width: 100%;
+      max-width: var(--col);
       align-self: center;
       display: flex;
       flex-direction: column;
@@ -106,9 +272,8 @@
 
     h1 {
       margin: 12px 0 0;
-      font: 480 clamp(1.625rem, 8.2vw, 2rem) / 1.15 var(--font-display);
-      font-stretch: 118%;
-      letter-spacing: 0.01em;
+      font: 400 clamp(2.5rem, 12vw, 3rem) / 1 var(--font-display);
+      letter-spacing: -0.005em;
     }
 
     .lede {
@@ -171,39 +336,20 @@
 
     .duration:disabled { opacity: 0.4; }
 
-    /* The lamp: time left, the call button inside its rings, then Mute. */
+    /* The lamp: time left, the call button, then Mute. */
     .lamp {
-      margin-top: 20px;
+      margin-top: 24px;
       width: 100%;
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
-      gap: clamp(6px, 2vw, 24px);
+      gap: clamp(16px, 4vw, 32px);
     }
 
     .dial {
-      position: relative;
-      width: calc(var(--lamp) + 6 * var(--step));
-      aspect-ratio: 1;
       display: grid;
       place-items: center;
     }
-
-    /* Rings are off until a call is live, then follow the Captain's voice. */
-    .ring {
-      position: absolute;
-      border: 1px solid var(--text);
-      border-radius: 50%;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 300ms ease-out, scale 300ms ease-out;
-    }
-
-    .ring:nth-child(1) { inset: calc(2 * var(--step)); --rest: 0.2; --peak: 0.8; --swell: 0.02; --lag: 0ms; }
-    .ring:nth-child(2) { inset: var(--step); --rest: 0.11; --peak: 0.5; --swell: 0.035; --lag: 40ms; }
-    .ring:nth-child(3) { inset: 0; --rest: 0.05; --peak: 0.26; --swell: 0.05; --lag: 80ms; }
-
-    [data-state="live"] .ring { opacity: var(--rest); }
 
     .primary {
       grid-area: 1 / 1;
@@ -326,6 +472,9 @@
       text-wrap: balance;
     }
 
+    /* In a call the line says who is talking, so it reads at full strength. */
+    [data-state="live"] .status { color: var(--text); }
+
     .dots { display: none; }
     [data-state="connecting"] .dots { display: inline; }
 
@@ -340,14 +489,25 @@
     [data-beat="3"] .dots i { opacity: 1; }
 
     /* The widget's height is reserved up front, so it does not push the page when it loads. */
-    main:has(#turnstile:not([data-site-key=""])) { --widget: 73px; }
+    .page:has(#turnstile:not([data-site-key=""])) { --widget: 73px; }
 
     #turnstile:not([data-site-key=""]) {
       margin-top: 8px;
       min-height: 65px;
     }
 
-    .ask { margin-top: 32px; }
+    .ask {
+      margin-top: 32px;
+      transition: opacity 300ms ease-out, visibility 0s;
+    }
+
+    /* Suggestions step aside once a call is under way; the space stays, so nothing moves. */
+    [data-state="connecting"] .ask,
+    [data-state="live"] .ask {
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 200ms ease-out, visibility 0s linear 200ms;
+    }
 
     .ask p {
       margin: 0 0 12px;
@@ -366,8 +526,10 @@
       max-width: 30rem;
     }
 
+    /* Solid, so they stay readable over the art. */
     .chips li {
       padding: 8px 14px;
+      border: 1px solid rgb(226 227 237 / 0.08);
       border-radius: 32px;
       background: var(--control);
       color: var(--text-muted);
@@ -395,10 +557,13 @@
     }
 
     @media (min-width: 48em) {
-      .page { padding-top: clamp(24px, 5vh, 40px); padding-bottom: 32px; }
+      .page {
+        padding-top: clamp(24px, 5vh, 40px);
+        padding-bottom: max(calc(var(--art-height) * var(--clear) + 16px), 32px);
+      }
       h1 {
         margin-top: 16px;
-        font-size: clamp(2.625rem, 1.05rem + 2.8vw, 3.5rem);
+        font-size: clamp(3.5rem, 1.5rem + 3.6vw, 4.75rem);
       }
       .lede {
         margin-top: 16px;
@@ -406,19 +571,51 @@
         font-size: clamp(1rem, 0.79rem + 0.44vw, 1.125rem);
       }
       .preferences { margin-top: clamp(20px, 4vh, 32px); }
-      .lamp { margin-top: clamp(12px, 3vh, 24px); }
+      .lamp { margin-top: clamp(16px, 3vh, 28px); }
+      /* The full column width, so "Ready…" fits on one line. */
+      .status { max-width: none; }
       .ask { margin-top: clamp(20px, 3.5vh, 32px); }
       footer { margin-top: clamp(16px, 3.5vh, 32px); }
     }
 
-    /* Movement is opt-in. Without it the rings and icons change by opacity alone. */
-    @media (prefers-reduced-motion: no-preference) {
-      [data-state="live"] .ring {
-        opacity: calc(var(--rest) + var(--level, 0) * (var(--peak) - var(--rest)));
-        scale: calc(1 + var(--level, 0) * var(--swell));
-        transition: opacity 140ms ease-out var(--lag), scale 140ms ease-out var(--lag);
+    /* Laptops: the whole page fits on one screen. The gaps follow the window
+       height first; the button shrinks only once they are at their smallest.
+       --fixed is the column's height without the button, plus the top padding.
+       The script measures it; the value here is only the first-paint estimate.
+       --room is what is left for the button and the space under the column.
+       The column keeps clear of the sea when there is room, and otherwise
+       sinks into the open sea right of the boat rather than scroll. */
+    @media (min-width: 64em) {
+      .page {
+        --fixed: calc(290px + 21vh);
+        --room: calc(100dvh - var(--fixed) - var(--widget));
+        --lamp-fit: clamp(104px, min(12.4vw, var(--room) - 48px), 160px);
+        padding-top: clamp(16px, 4vh, 40px);
+        padding-bottom: clamp(48px, var(--room) - var(--lamp-fit), var(--sea) + 8px);
       }
+      main { --lamp: var(--lamp-fit); }
+      /* Below about 1240px wide the lede takes two lines. */
+      @media (max-width: 77.5em) { .page { --fixed: calc(318px + 21vh); } }
+      h1 { font-size: clamp(3.25rem, min(1.5rem + 3.6vw, 9.5vh), 4.75rem); }
+      h1 { margin-top: clamp(6px, 1.2vh, 16px); }
+      .lede { margin-top: clamp(6px, 1.2vh, 16px); }
+      .preferences { margin-top: clamp(12px, 2.6vh, 32px); }
+      .lamp { margin-top: clamp(12px, 2.6vh, 28px); }
+      .status { margin-top: clamp(8px, 1.5vh, 16px); }
+      .ask { margin-top: clamp(12px, 2.6vh, 32px); }
+      .ask p { margin-bottom: 8px; }
+      .chips li { padding-block: 6px; }
+      /* The footer sits in the sea band, right of the boat. */
+      footer {
+        position: absolute;
+        inset: auto 0 max(14px, env(safe-area-inset-bottom));
+        margin: 0;
+        text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas);
+      }
+    }
 
+    /* Movement is opt-in. Without it the icons change by opacity alone. */
+    @media (prefers-reduced-motion: no-preference) {
       .slot:last-child { scale: 0.96; transition: opacity 150ms ease-out, scale 150ms ease-out, visibility 0s linear 150ms; }
       [data-state="live"] .slot:last-child { scale: 1; transition: opacity 200ms var(--ease-out), scale 200ms var(--ease-out), visibility 0s; }
 
@@ -429,7 +626,6 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      [data-state="live"][data-voice="speaking"] .ring { opacity: var(--peak); }
       [data-state="connecting"] .dots { display: none; }
       [data-state="connecting"] #status-text::after { content: "…"; }
     }
@@ -438,25 +634,25 @@
 <body>
   <div class="page">
     <main data-state="loading">
-      <p class="brand">Berry-Mappemonde · 2027 expedition</p>
-      <h1>Call the Captain</h1>
-      <p class="lede">Ask where the boat is, what’s next, or hear the story of the voyage.</p>
+      <p class="brand" data-say>Berry-Mappemonde · 2027 expedition</p>
+      <h1 data-say>Call the Captain</h1>
+      <p class="lede" data-say>Ask where the boat is, what’s next, or hear the story of the voyage.</p>
 
       <div class="preferences">
-        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-value="en">
+        <div class="lang" id="language" role="group" aria-label="Captain’s language" data-say-label data-value="en">
           <button type="button" value="en" aria-pressed="true" aria-label="English">EN</button>
           <button type="button" value="fr" aria-pressed="false" aria-label="Français" lang="fr">FR</button>
         </div>
-        <div class="lang" id="mode" role="group" aria-label="Call mode" data-value="chat">
-          <button type="button" value="chat" aria-pressed="true">Chat</button>
-          <button type="button" value="story" aria-pressed="false">Story</button>
+        <div class="lang" id="mode" role="group" aria-label="Call mode" data-say-label data-value="chat">
+          <button type="button" value="chat" aria-pressed="true" data-say>Chat</button>
+          <button type="button" value="story" aria-pressed="false" data-say>Story</button>
         </div>
-        <select class="duration" id="duration" aria-label="Story length" hidden>
+        <select class="duration" id="duration" aria-label="Story length" data-say-label hidden>
           <option value="2">2 min</option>
           <option value="3">3 min</option>
           <option value="5" selected>5 min</option>
           <option value="10">10 min</option>
-          <option value="integral">Full story</option>
+          <option value="integral" data-say>Full story</option>
         </select>
       </div>
 
@@ -468,7 +664,6 @@
           </div>
         </div>
         <div class="dial" id="dial">
-          <span class="ring"></span><span class="ring"></span><span class="ring"></span>
           <button type="button" class="primary" id="call" aria-disabled="true">Call</button>
           <button type="button" class="primary" id="hang-up" hidden>Hang up</button>
         </div>
@@ -487,16 +682,25 @@
       <div id="turnstile" data-site-key="__TURNSTILE_SITE_KEY__"></div>
 
       <div class="ask">
-        <p id="ask-label">Try asking</p>
+        <p id="ask-label" data-say>Try asking</p>
         <ul class="chips" aria-labelledby="ask-label">
-          <li>Where’s the boat now?</li>
-          <li>What’s the next stop?</li>
-          <li>Tell me the story in 3 minutes</li>
-          <li lang="fr">Parlez-vous français ?</li>
+          <li data-say>Where’s the boat now?</li>
+          <li data-say>What’s the next stop?</li>
+          <li data-say>Tell me the story in 3 minutes</li>
+          <li lang="fr" data-say data-lang-fr="en">Parlez-vous français ?</li>
         </ul>
       </div>
     </main>
-    <footer>You’re talking to an AI · Not for navigation</footer>
+    <footer data-say>You’re talking to an AI · Not for navigation</footer>
+    <div class="art" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 37.5em)" type="image/avif" srcset="/assets/art/yacht-narrow-800.avif" width="800" height="695">
+        <source media="(max-width: 37.5em)" type="image/webp" srcset="/assets/art/yacht-narrow-800.webp" width="800" height="695">
+        <source type="image/avif" srcset="/assets/art/yacht-wide-1600.avif 1600w, /assets/art/yacht-wide-2688.avif 2688w" sizes="(min-width: 64em) 128vw, 100vw">
+        <img src="/assets/art/yacht-wide-1600.webp" srcset="/assets/art/yacht-wide-1600.webp 1600w, /assets/art/yacht-wide-2688.webp 2688w" sizes="(min-width: 64em) 128vw, 100vw" width="1600" height="512" alt="" decoding="async">
+      </picture>
+      <svg class="horizon" focusable="false"><path class="sea" d=""/><path class="caller" d=""/></svg>
+    </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.18.5/dist/twilio.min.js"
           integrity="sha384-LUG7DmzDPWNKRYoqyGpV4d/IByMLiya/oUhMSc/4/6hi0wbzO/8PffM4lzeFEYS8"
@@ -551,6 +755,91 @@
     const TIME_UP = 'That’s the time limit. Call again to keep talking.';
     const MIC_TROUBLE = 'Couldn’t reach your microphone. Check it’s connected.';
 
+    // French for every string the page shows. The English text is the key, so
+    // the markup and the call flow stay in one language; picking FR in the
+    // language switch shows these. Markup strings carry data-say (text) or
+    // data-say-label (aria-label). tests/orchestrator/test_call_page_french.py
+    // fails if a visible string has no entry here.
+    const FR = {
+      'Call the Captain': 'Appelez le Capitaine',
+      'Berry-Mappemonde · 2027 expedition': 'Berry-Mappemonde · expédition 2027',
+      'Ask where the boat is, what’s next, or hear the story of the voyage.': 'Demandez où est le bateau, quelle est la prochaine escale, ou écoutez le récit du voyage.',
+      'Captain’s language': 'Langue du Capitaine',
+      'Call mode': 'Mode d’appel',
+      Chat: 'Discuter',
+      Story: 'Récit',
+      'Story length': 'Durée du récit',
+      'Full story': 'Récit intégral',
+      'Try asking': 'Essayez de demander',
+      'Where’s the boat now?': 'Où est le bateau en ce moment\u00a0?',
+      'What’s the next stop?': 'Quelle est la prochaine escale\u00a0?',
+      'Tell me the story in 3 minutes': 'Racontez-moi le voyage en 3 minutes',
+      // In French, the language chip offers the other language: English.
+      'Parlez-vous français ?': 'Do you speak English?',
+      'You’re talking to an AI · Not for navigation': 'Vous parlez à une IA · Ne pas utiliser pour naviguer',
+      'Loading…': 'Chargement…',
+      'Running a security check…': 'Vérification de sécurité…',
+      'Ready. Your browser will ask to use your microphone.': 'Prêt. Votre navigateur va demander le micro.',
+      'Ready.': 'Prêt.',
+      'Allow the microphone to start the call.': 'Autorisez le micro pour lancer l’appel.',
+      'Microphone blocked. Allow it in your browser’s site settings.': 'Micro bloqué. Autorisez-le dans les réglages du site.',
+      'Connecting to the Captain': 'Connexion au Capitaine',
+      'Connected to the Captain.': 'Connecté au Capitaine.',
+      'The Captain is speaking.': 'Le Capitaine parle.',
+      'The Captain is listening.': 'Le Capitaine vous écoute.',
+      'Connection lost. Reconnecting…': 'Connexion perdue. Reconnexion…',
+      'Reconnected.': 'Reconnecté.',
+      'You’re muted. The Captain can’t hear you.': 'Micro coupé. Le Capitaine ne vous entend pas.',
+      'Microphone on.': 'Micro activé.',
+      '30 seconds left.': 'Encore 30 secondes.',
+      'Call ended.': 'Appel terminé.',
+      'Call cancelled.': 'Appel annulé.',
+      'That’s the time limit. Call again to keep talking.': 'Temps écoulé. Rappelez pour continuer.',
+      'The call didn’t connect.': 'L’appel n’a pas abouti.',
+      'The call dropped.': 'L’appel a été coupé.',
+      'Couldn’t reach your microphone. Check it’s connected.': 'Micro introuvable. Vérifiez qu’il est branché.',
+      'Couldn’t reach the Captain. Check your connection.': 'Impossible de joindre le Capitaine. Vérifiez votre connexion.',
+      'The calling service disconnected. Try again.': 'Le service d’appel s’est déconnecté. Réessayez.',
+      'The calling service failed to load.': 'Le service d’appel n’a pas pu se charger.',
+      'The security check didn’t pass.': 'La vérification de sécurité a échoué.',
+      'The security check failed to load.': 'La vérification de sécurité n’a pas pu se charger.',
+      'The Captain can’t take calls right now. Try again when the countdown ends.': 'Le Capitaine ne peut pas répondre. Réessayez à la fin du décompte.',
+      'Too many tries. Try again when the countdown ends.': 'Trop de tentatives. Réessayez à la fin du décompte.',
+      'Calls aren’t allowed from this web address.': 'Les appels ne sont pas autorisés depuis cette adresse.',
+      Call: 'Appeler',
+      'Call again': 'Rappeler',
+      'Try again': 'Réessayer',
+      Reload: 'Recharger',
+      'Hang up': 'Raccrocher',
+      Cancel: 'Annuler',
+      Mute: 'Couper',
+      Unmute: 'Rétablir',
+      left: 'restant',
+      wait: 'attente',
+    };
+    const say = (text) => (language.dataset.value === 'fr' && FR[text]) || text;
+
+    // Sets the markup strings, the tab title and the page language. The English
+    // originals are kept in data-say / data-say-label the first time round. A
+    // data-lang-fr element (the language chip) takes that language in French.
+    function translateMarkup() {
+      const french = language.dataset.value === 'fr';
+      document.documentElement.lang = french ? 'fr' : 'en';
+      document.title = say('Call the Captain');
+      for (const element of document.querySelectorAll('[data-say]')) {
+        element.dataset.say ||= element.textContent;
+        element.dataset.langEn ??= element.getAttribute('lang') ?? '';
+        element.textContent = say(element.dataset.say);
+        const lang = french ? element.dataset.langFr : element.dataset.langEn;
+        if (lang) element.lang = lang;
+        else element.removeAttribute('lang');
+      }
+      for (const element of document.querySelectorAll('[data-say-label]')) {
+        element.dataset.sayLabel ||= element.getAttribute('aria-label');
+        element.setAttribute('aria-label', say(element.dataset.sayLabel));
+      }
+    }
+
     let state = 'loading';
     let view = {};
     let challengeToken = '';
@@ -566,23 +855,25 @@
     let beat = 0;
     let speaking = false;
     let reconnecting = false;
-    let level = 0;
     let lastLoud = 0;
-    let lastPaint = 0;
+    // The last line passed to announce(), in English, so a language switch can redraw it.
+    let announced = '';
 
     // Says `text` in the status line, to screen readers too.
     function announce(text) {
+      announced = text;
+      const shown = say(text);
       statusText.classList.remove('sr-only');
       voiceText.textContent = '';
-      if (statusText.textContent !== text) statusText.textContent = text;
+      if (statusText.textContent !== shown) statusText.textContent = shown;
     }
 
     // Shows who is talking without announcing every turn over the call audio.
     // `spoken` is announced once, when it changes.
     function showVoice(text, spoken) {
       statusText.classList.add('sr-only');
-      if (spoken && statusText.textContent !== spoken) statusText.textContent = spoken;
-      voiceText.textContent = text;
+      if (spoken && statusText.textContent !== say(spoken)) statusText.textContent = say(spoken);
+      voiceText.textContent = say(text);
     }
 
     function updateControls() {
@@ -597,7 +888,7 @@
       const muted = call?.isMuted() ?? false;
       muteButton.disabled = state !== 'live';
       muteButton.dataset.muted = String(muted);
-      muteLabel.textContent = muted ? 'Unmute' : 'Mute';
+      muteLabel.textContent = say(muted ? 'Unmute' : 'Mute');
     }
 
     function show(next, overrides) {
@@ -605,8 +896,8 @@
       view = { ...VIEWS[next], ...overrides };
       root.dataset.state = next;
       root.dataset.lamp = view.dark ? 'dark' : 'lit';
-      callButton.textContent = view.label ?? 'Call';
-      hangUpButton.textContent = next === 'connecting' ? 'Cancel' : 'Hang up';
+      callButton.textContent = say(view.label ?? 'Call');
+      hangUpButton.textContent = say(next === 'connecting' ? 'Cancel' : 'Hang up');
 
       // #call and #hang-up share one spot. Keep keyboard focus on whichever shows.
       const hangUpShows = next === 'connecting' || next === 'live';
@@ -643,14 +934,14 @@
       stopCountdown();
       const endsAt = Date.now() + seconds * 1000;
       let warned = false;
-      timeCaption.textContent = caption;
+      timeCaption.textContent = say(caption);
       root.dataset.timer = caption;
       const tick = () => {
         const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
         timeValue.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
         if (state === 'live' && left === 30 && !warned && seconds > 30) {
           warned = true;
-          if (!reconnecting && !call?.isMuted()) statusText.textContent = '30 seconds left.';
+          if (!reconnecting && !call?.isMuted()) statusText.textContent = say('30 seconds left.');
         }
         if (!left) onZero?.();
       };
@@ -674,8 +965,6 @@
       callEndsAt = 0;
       speaking = false;
       reconnecting = false;
-      level = 0;
-      dial.style.removeProperty('--level');
       delete root.dataset.voice;
       show(next, overrides);
     }
@@ -768,15 +1057,196 @@
       return null;
     }
 
-    function onVolume(_inputVolume, outputVolume) {
+    // The horizon line. It lies on the art's sea line and draws the call's real
+    // loudness, from Twilio's volume event, travelling out across the sea from
+    // the boat: each point is how loud a voice was a moment ago, newest at the
+    // hull. Sea-white where the Captain is louder, orange where the caller is,
+    // flat in silence. The up-and-down alternation is how a level is drawn; the
+    // SDK gives levels, not the audio waveform. Nothing else feeds it.
+    const horizon = (() => {
+      const art = document.querySelector('.art');
+      const svg = art.querySelector('.horizon');
+      const sea = svg.querySelector('.sea');
+      const callerLine = svg.querySelector('.caller');
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      // What the line keeps clear of, besides the hull. A selector, not text.
+      const keepClearOf = 'main :is(p, h1, li, button, select, .time, #turnstile), footer';
+      const STEP_MS = 50; // one sample every 50 ms...
+      const SPACING = 8; // ...8 px apart, so the line travels 160 px a second
+      const KEPT = 90; // samples drawn: 4.5 s of history, then the sea is flat again
+      const REACH = 420; // px over which a ripple dies away from the boat
+      const FLOOR = 0.08; // a level below this is drawn flat
+      const SPOKEN = 0.3; // a level above this counts as someone speaking
+      const GATE = 0.02; // volume this close to a voice's quiet floor is silence
+      const HOLD_MS = 600; // without motion, the colour holds across gaps between words
+      const TAPER = 24; // px over which the line eases to flat at each end
+      let captain = 0;
+      let caller = 0;
+      let heardAt = -Infinity;
+      let captainSpokeAt = -Infinity;
+      let callerSpokeAt = -Infinity;
+      let samples = []; // newest first: [captain, caller, who was talking]
+      let taken = 0; // samples so far, so the alternation travels with them
+      let lastStep = 0;
+      let frame = 0;
+      let width = 0;
+      let swell = 0;
+      let runs = []; // stretches of open sea: [from, to, origin, direction]
+
+      // Turns one voice's volume readings into a 0-1 level for drawing. The
+      // SDK's volume is a decibel-scaled average (fftSize 32, read every 50 ms),
+      // so steady room noise reads well above zero (about 0.05 to 0.15) and
+      // speech sits at 0.2 to 0.3 depending on the line's bandwidth. Each voice
+      // keeps its quiet floor (it follows the quietest readings down at once and
+      // rises only slowly) and its typical speech height above that floor (a
+      // running average of speech, kept between 0.1 and 0.3 so noise is never
+      // blown up). Normal speech then draws at about 0.6, quiet speech still
+      // shows, and readings at the floor draw flat. Each call starts afresh.
+      function meter() {
+        let floor = Infinity;
+        let typical = 0.15;
+        return (volume) => {
+          floor = volume < floor ? volume : floor + (volume - floor) * 0.005;
+          const above = volume - floor;
+          if (above > GATE) typical = Math.min(0.3, Math.max(0.1, typical + (above - typical) * 0.02));
+          return Math.min(1, Math.max(0, (above - GATE) / (typical * 1.45)));
+        };
+      }
+      let captainMeter = meter();
+      let callerMeter = meter();
+      const ease = (level, target) => level + (target - level) * (target > level ? 0.6 : 0.15);
+
+      // Whoever spoke last, held across the gaps between words: 'caller',
+      // 'captain', or '' after a real pause.
+      function talking(now) {
+        const callerHeard = now - callerSpokeAt < HOLD_MS;
+        const captainHeard = now - captainSpokeAt < HOLD_MS;
+        if (callerHeard && (!captainHeard || callerSpokeAt >= captainSpokeAt)) return 'caller';
+        return captainHeard ? 'captain' : '';
+      }
+
+      // Called with each volume event: the caller's level, then the Captain's.
+      function hear(input, output) {
+        const now = performance.now();
+        if (now - heardAt > 2000) {
+          captainMeter = meter();
+          callerMeter = meter();
+        }
+        captain = ease(captain, captainMeter(output));
+        caller = ease(caller, callerMeter(input));
+        heardAt = now;
+        if (captain > SPOKEN) captainSpokeAt = heardAt;
+        if (caller > SPOKEN) callerSpokeAt = heardAt;
+        if (!frame) {
+          lastStep = heardAt;
+          frame = requestAnimationFrame(tick);
+        }
+      }
+
+      // Finds the open stretches of the sea line: not the hull, and not near
+      // any text or control. Suggestions count only while they are shown.
+      function layout() {
+        const box = art.getBoundingClientRect();
+        const style = getComputedStyle(art);
+        width = box.width;
+        swell = svg.getBoundingClientRect().height / 2;
+        svg.setAttribute('viewBox', `0 0 ${width} ${2 * swell}`);
+        const line = box.top + box.height * parseFloat(style.getPropertyValue('--horizon'));
+        const bow = width * parseFloat(style.getPropertyValue('--boat-to'));
+        const stern = width * parseFloat(style.getPropertyValue('--boat-from'));
+        const calling = root.dataset.state === 'connecting' || root.dataset.state === 'live';
+        const blocked = [[stern - 4, bow + 4]];
+        for (const element of document.querySelectorAll(keepClearOf)) {
+          if (calling && element.closest('.ask')) continue;
+          const r = element.getBoundingClientRect();
+          if (!r.width || r.bottom < line - 1.25 * swell - 6 || r.top > line + 1.25 * swell + 6) continue;
+          blocked.push([r.left - box.left - 12, r.right - box.left + 12]);
+        }
+        blocked.sort((a, b) => a[0] - b[0]);
+        runs = [];
+        let x = 0;
+        for (const [from, to] of [...blocked, [width, width]]) {
+          if (from - x > TAPER) {
+            const right = x >= bow - 1;
+            runs.push([x, Math.min(from, width), right ? bow : stern, right ? 1 : -1]);
+          }
+          x = Math.max(x, to);
+        }
+        draw(performance.now());
+      }
+
+      function draw(now) {
+        const still = reduced.matches;
+        const shift = still ? 0 : Math.min(1, (now - lastStep) / STEP_MS) * SPACING;
+        let seaPath = '';
+        let callerPath = '';
+        for (const [from, to, origin, direction] of runs) {
+          // One point per sample that falls in this stretch, plus its two ends.
+          const points = [];
+          const first = Math.max(0, Math.ceil(((direction > 0 ? from - origin : origin - to) - shift) / SPACING));
+          const last = Math.floor(((direction > 0 ? to - origin : origin - from) - shift) / SPACING);
+          for (let i = first; i <= last; i += 1) {
+            const x = origin + direction * (i * SPACING + shift);
+            const [voice, you, who] = still ? [0, 0, ''] : samples[i] ?? [0, 0, ''];
+            const reach = Math.exp(-(i * SPACING + shift) / REACH);
+            const taper = Math.min(1, (x - from) / TAPER, (to - x) / TAPER) * reach;
+            const side = (taken - i) % 2 ? 1 : -1;
+            points.push([x, swell - side * Math.max(voice, you) * swell * taper, who === 'caller']);
+          }
+          if (direction < 0) points.reverse();
+          points.unshift([from, swell, false]);
+          points.push([to, swell, false]);
+          // A smooth curve that passes through every point (Catmull-Rom), so
+          // each sample is drawn at its full height. Each piece starts at a
+          // sample, so the caller's pieces can be drawn again in orange
+          // exactly on top of the sea-white line.
+          const at = (point) => `${point[0].toFixed(1)} ${point[1].toFixed(1)}`;
+          seaPath += `M${at(points[0])}`;
+          for (let k = 0; k < points.length - 1; k += 1) {
+            const [before, start, end, after] = [points[k - 1] ?? points[k], points[k], points[k + 1], points[k + 2] ?? points[k + 1]];
+            const lead = [start[0] + (end[0] - before[0]) / 6, start[1] + (end[1] - before[1]) / 6];
+            const trail = [end[0] - (after[0] - start[0]) / 6, end[1] - (after[1] - start[1]) / 6];
+            const piece = `C${at(lead)} ${at(trail)} ${at(end)}`;
+            seaPath += piece;
+            if (start[2]) callerPath += `M${at(start)}${piece}`;
+          }
+        }
+        sea.setAttribute('d', seaPath);
+        callerLine.setAttribute('d', callerPath);
+        // Without motion, the colour alone says who is talking.
+        const voice = talking(now);
+        if (svg.dataset.voice !== voice) svg.dataset.voice = voice;
+      }
+
+      function tick(now) {
+        frame = 0;
+        if (now - heardAt > 250) captain = caller = 0;
+        if (now - lastStep > 1000) lastStep = now - STEP_MS;
+        while (now - lastStep >= STEP_MS) {
+          lastStep += STEP_MS;
+          samples.unshift([captain > FLOOR ? captain : 0, caller > FLOOR ? caller : 0, talking(lastStep)]);
+          taken += 1;
+        }
+        samples.length = Math.min(samples.length, KEPT);
+        draw(now);
+        // Keep going while a call is heard or the last words are still crossing the sea.
+        if (now - heardAt <= HOLD_MS || samples.some(([voice, you, who]) => voice || you || who)) {
+          frame = requestAnimationFrame(tick);
+        }
+      }
+
+      new ResizeObserver(layout).observe(art);
+      new ResizeObserver(layout).observe(root);
+      new MutationObserver(layout).observe(root, { attributeFilter: ['data-state'] });
+      reduced.addEventListener('change', () => draw(performance.now()));
+      return { hear };
+    })();
+
+    function onVolume(inputVolume, outputVolume) {
       const now = performance.now();
       const target = Math.min(1, outputVolume * 3);
-      level += (target - level) * (target > level ? 0.6 : 0.15);
       if (target > 0.08) lastLoud = now;
-      if (now - lastPaint > 50) {
-        lastPaint = now;
-        dial.style.setProperty('--level', level.toFixed(2));
-      }
+      horizon.hear(inputVolume, outputVolume);
       // Hold "speaking" across the gaps between words.
       const nowSpeaking = now - lastLoud < 600;
       if (nowSpeaking !== speaking) {
@@ -881,14 +1351,14 @@
           for (const other of group.querySelectorAll('button')) {
             other.setAttribute('aria-pressed', String(other === option));
           }
-          const french = language.dataset.value === 'fr';
-          mode.lang = duration.lang = language.dataset.value;
-          mode.setAttribute('aria-label', french ? 'Mode d’appel' : 'Call mode');
-          mode.querySelector('[value="chat"]').textContent = french ? 'Discuter' : 'Chat';
-          mode.querySelector('[value="story"]').textContent = french ? 'Récit' : 'Story';
-          duration.setAttribute('aria-label', french ? 'Durée du récit' : 'Story length');
-          duration.querySelector('[value="integral"]').textContent = french ? 'Récit intégral' : 'Full story';
           duration.hidden = mode.dataset.value !== 'story';
+          // Redraw the page, the state's line and its labels in the chosen language.
+          // The switch is locked during a call, so the line on screen came from announce().
+          translateMarkup();
+          callButton.textContent = say(view.label ?? 'Call');
+          if (root.dataset.timer) timeCaption.textContent = say(root.dataset.timer);
+          if (announced) announce(announced);
+          updateControls();
         });
       }
     }
@@ -935,6 +1405,22 @@
       });
       document.head.append(script);
     }
+
+    // Measures the column without the button (and without the Turnstile space,
+    // which the CSS counts on its own) so the laptop layout fits whatever
+    // language and state is showing. The CSS --fixed is the first-paint estimate.
+    const page = document.querySelector('.page');
+    new ResizeObserver(() => {
+      const widget = parseFloat(getComputedStyle(page).getPropertyValue('--widget')) || 0;
+      const top = parseFloat(getComputedStyle(page).paddingTop);
+      const column = root.getBoundingClientRect().height - dial.getBoundingClientRect().height;
+      page.style.setProperty('--fixed', `${Math.ceil(column - widget + top)}px`);
+      // Phones: everything above the art (padding, column, footer), for the in-call layout.
+      const footer = document.querySelector('footer');
+      const above = root.getBoundingClientRect().bottom - page.getBoundingClientRect().top
+        + footer.offsetHeight + parseFloat(getComputedStyle(footer).marginTop);
+      page.style.setProperty('--above', `${Math.ceil(above)}px`);
+    }).observe(root);
 
     readMicrophonePermission().then(boot);
   </script>

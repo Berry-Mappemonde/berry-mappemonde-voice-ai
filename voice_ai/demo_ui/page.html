@@ -1,348 +1,957 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Captain speaking — judge demo</title>
-<style>
-:root {
-  --ink: #14261c;
-  --paper: #f4f0e6;
-  --foam: #e5f0ea;
-  --sea: #1c4c5a;
-  --deep: #10252c;
-  --brass: #8c5a12;
-  --stamp: #8d1d22;
-  --line: #c9bfa8;
-  --ok: #1e6b45;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  color: var(--ink);
-  background:
-    radial-gradient(circle at top left, #f7f3ea 0, transparent 36%),
-    linear-gradient(180deg, var(--foam), #d5e4dc 42%, #c9d7cf);
-  font: 16px/1.45 "Iowan Old Style", Palatino, Georgia, serif;
-}
-header, main, footer { width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
-header { padding: 28px 0 8px; }
-.eyebrow {
-  margin: 0;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  font: 12px/1.2 "Segoe UI", sans-serif;
-  color: var(--sea);
-}
-h1 { margin: 6px 0 8px; font-size: 42px; line-height: 1; }
-h2 {
-  margin: 0 0 10px;
-  font: 13px/1.2 "Segoe UI", sans-serif;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--sea);
-}
-.stamp, .badge {
-  display: inline-block;
-  border: 2px solid var(--stamp);
-  color: var(--stamp);
-  background: #fff7f4;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font: 700 12px/1.3 "Segoe UI", sans-serif;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0;
-  padding: 0;
-  list-style: none;
-}
-.facts li {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 8px 12px;
-  min-width: 160px;
-}
-.facts strong { display: block; font-size: 20px; }
-.frame-note { max-width: 68ch; }
-.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
-.badge { border-color: var(--sea); color: var(--deep); background: #f3faf7; }
-.badge[data-state="clear"], .badge[data-state="local"] { border-color: var(--ok); color: var(--ok); }
-.badge[data-state="refused"], .badge[data-state="fallback"] { border-color: var(--stamp); color: var(--stamp); }
-.layout { display: grid; grid-template-columns: 280px 1fr 1fr; gap: 16px; }
-.panel {
-  background: rgba(255, 252, 246, 0.92);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 14px;
-  min-height: 180px;
-}
-.beats { display: flex; flex-direction: column; gap: 8px; }
-button, textarea {
-  font: 15px/1.3 "Segoe UI", sans-serif;
-}
-.beat, .action {
-  border: 1px solid var(--deep);
-  background: var(--deep);
-  color: #f6f3ea;
-  border-radius: 14px;
-  text-align: left;
-  padding: 10px 12px;
-  cursor: pointer;
-}
-.beat { display: grid; gap: 2px; }
-.beat-index { color: #f0c36a; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
-.beat-clock { color: #d5e4ea; font-size: 12px; }
-.action { background: var(--brass); border-color: var(--brass); }
-.action.secondary { background: transparent; color: var(--deep); }
-.action.live { background: var(--stamp); border-color: var(--stamp); }
-.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-textarea {
-  width: 100%;
-  min-height: 76px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  padding: 10px;
-  background: white;
-  resize: vertical;
-}
-#transcript, #event-log {
-  margin: 0;
-  max-height: 360px;
-  overflow: auto;
-}
-#transcript { padding-left: 18px; }
-#transcript li { margin: 0 0 8px; }
-.caller { color: var(--brass); }
-.sms, .handoff {
-  margin-top: 4px;
-  font: 13px/1.35 "Segoe UI", sans-serif;
-}
-#event-log {
-  white-space: pre-wrap;
-  font: 12px/1.4 ui-monospace, "Cascadia Code", monospace;
-  background: var(--deep);
-  color: #d7f3e4;
-  border-radius: 12px;
-  padding: 10px;
-  min-height: 180px;
-}
-svg { width: 100%; height: 180px; background: #d7ebe4; border-radius: 12px; }
-#narration-status { font: 14px/1.4 "Segoe UI", sans-serif; }
-footer {
-  padding: 8px 0 20px;
-}
-.footer-bar {
-  background: #fff7f4;
-  border: 2px solid var(--stamp);
-  border-radius: 14px;
-  padding: 8px 12px;
-  color: var(--stamp);
-  font: 700 13px/1.35 "Segoe UI", sans-serif;
-}
-@media (max-width: 900px) {
-  h1 { font-size: 32px; }
-  .layout { grid-template-columns: 1fr; }
-}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171721">
+  <title>Captain speaking — judge demo</title>
+  <style>
+    /* Fonts are served by this app from /assets. SIL Open Font License 1.1:
+       /assets/fonts/InstrumentSerif-OFL.txt and /assets/fonts/IBMPlexSans-OFL.txt */
+    @font-face {
+      font-family: "Instrument Serif";
+      src: url("/assets/fonts/instrument-serif-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "IBM Plex Sans";
+      src: url("/assets/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      font-weight: 400 480;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+
+    /* The same palette, type and button as /call. */
+    :root {
+      color-scheme: dark;
+      --canvas: #171721;
+      --control: #272735;
+      --control-hover: #2f2f40;
+      --border: #e2e3ed;
+      --rule: rgb(226 227 237 / 0.12);
+      --text-muted: #c3c3cc;
+      --text: #ededf3;
+      --accent: #b54d17;
+      --accent-hover: #bd5219;
+      --on-accent: #ffffff;
+      --caller: #e07b39;
+      --font-display: "Instrument Serif", Georgia, serif;
+      --font-body: "IBM Plex Sans", system-ui, sans-serif;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      background: var(--canvas);
+      color: var(--text);
+      font: 400 1rem/1.5 var(--font-body);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body { margin: 0; }
+
+    button, textarea {
+      margin: 0;
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      border: 0;
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+
+    /* Phones first: one column, the boat below everything. */
+    .page {
+      /* Art geometry, as on /call: the image's aspect ratio, the sea line,
+         where the hull crosses it, and how much of the image the content
+         keeps clear of (from the bottom). */
+      --ratio: 1.1516;
+      --horizon: 0.761;
+      --boat-to: 0.705;
+      --clear: 0.705;
+      --fade: 27%;
+      --art-height: calc(100vw / var(--ratio));
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      min-height: 100dvh;
+      padding:
+        max(28px, env(safe-area-inset-top))
+        max(20px, env(safe-area-inset-right))
+        max(calc(var(--art-height) * var(--clear) + 16px), env(safe-area-inset-bottom))
+        max(20px, env(safe-area-inset-left));
+    }
+
+    .art {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: -1;
+      aspect-ratio: var(--ratio);
+      pointer-events: none;
+    }
+
+    .art img {
+      display: block;
+      width: 100%;
+      height: auto;
+      mask-image: linear-gradient(to bottom, transparent, #000 var(--fade));
+    }
+
+    .page::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: -2;
+      width: 1px;
+      height: 1px;
+      border-radius: 50%;
+      color: rgb(237 237 243 / 0.5);
+      box-shadow:
+        9vw 14px, 27vw 30px, 52vw 10px, 71vw 24px, 90vw 12px,
+        3vw 34vh, 97vw 22vh, 2vw 52vh 0 0.5px rgb(237 237 243 / 0.32);
+    }
+
+    header { max-width: 40rem; }
+
+    .brand {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    h1 {
+      margin: 8px 0 0;
+      font: 400 clamp(2.5rem, 12vw, 3rem) / 1 var(--font-display);
+      letter-spacing: -0.005em;
+    }
+
+    /* The facts wrap on narrow screens. Every fact has a leading dot, and the
+       row is shifted left by one dot so the dot that starts a line is clipped. */
+    .facts {
+      margin: 12px 0 0;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+    }
+
+    .facts-row {
+      display: flex;
+      flex-wrap: wrap;
+      margin-left: -1.5em;
+    }
+
+    .facts-row span { white-space: nowrap; }
+
+    .facts-row span::before {
+      content: "·";
+      display: inline-block;
+      width: 1.5em;
+      text-align: center;
+      color: var(--text-muted);
+    }
+
+    .disclaimer {
+      margin: 4px 0 0;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .stage {
+      margin-top: 28px;
+      display: grid;
+      gap: 28px;
+    }
+
+    .show {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* The route: the film's stops, drawn leg by leg during the first step. */
+    figure {
+      margin: 0;
+    }
+
+    figcaption {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 2px 16px;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    #route-place {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .route-note {
+      margin: 4px 0 0;
+      font-size: 0.75rem;
+      line-height: 1.3;
+      color: var(--text-muted);
+    }
+
+    .route-note:empty { display: none; }
+
+    .route {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-top: 8px;
+      overflow: visible;
+    }
+
+    .route .plan {
+      fill: none;
+      stroke: rgb(237 237 243 / 0.22);
+      stroke-width: 2;
+      stroke-dasharray: 2 8;
+      stroke-linecap: round;
+    }
+
+    .route .leg {
+      fill: none;
+      stroke: var(--text);
+      stroke-width: 2.5;
+      stroke-linecap: round;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      transition: stroke-dashoffset 600ms var(--ease-out);
+    }
+
+    .route .leg.drawn { stroke-dashoffset: 0; }
+
+    .route .stop {
+      fill: var(--canvas);
+      stroke: rgb(237 237 243 / 0.4);
+      stroke-width: 2;
+      transition: fill 200ms ease, stroke 200ms ease;
+    }
+
+    .route .stop.reached {
+      fill: var(--text);
+      stroke: var(--text);
+    }
+
+    .route .marker {
+      fill: none;
+      stroke: var(--caller);
+      stroke-width: 3;
+      transition: cx 400ms var(--ease-out), cy 400ms var(--ease-out);
+    }
+
+    /* Captions: who is talking, then what they said, large. */
+    /* On laptops the captions take the height left between the route and the
+       button; the script steps the type down only when a long line would not fit. */
+    .captions {
+      margin: 0;
+      min-height: calc(1.25rem + 3 * 1.35 * 1.5rem);
+    }
+
+    .speaker {
+      display: block;
+      min-height: 1.25rem;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .speaker[data-who="caller"] { color: var(--caller); }
+
+    .said {
+      display: block;
+      margin-top: 4px;
+      font-size: 1.5rem;
+      line-height: 1.35;
+      text-wrap: pretty;
+    }
+
+    .said[data-idle] { color: var(--text-muted); }
+
+    .said.fresh { animation: arrive 220ms var(--ease-out); }
+
+    @keyframes arrive {
+      from { opacity: 0; translate: 0 4px; }
+    }
+
+    .aside {
+      display: block;
+      margin-top: 8px;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+      overflow-wrap: anywhere;
+    }
+
+    .aside:empty { display: none; }
+
+    /* The lamp: the one button, and the step it is on. */
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .primary {
+      flex: none;
+      width: 88px;
+      height: 88px;
+      padding: 0 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 1rem;
+      font-weight: 480;
+      line-height: 1.2;
+      transition: background-color 200ms ease, scale 150ms ease-out;
+    }
+
+    .primary:active { scale: 0.96; }
+
+    .progress {
+      margin: 0;
+      min-width: 0;
+    }
+
+    .progress strong {
+      display: block;
+      font-weight: 480;
+    }
+
+    /* Five short bars: done, current, still to come. */
+    .bars {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+
+    .bars i {
+      width: 20px;
+      height: 3px;
+      border-radius: 2px;
+      background: rgb(237 237 243 / 0.18);
+      transition: background-color 200ms ease;
+    }
+
+    .bars i[data-done] { background: var(--text-muted); }
+    .bars i[data-current] { background: var(--caller); }
+
+    .checks {
+      display: block;
+      margin-top: 4px;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    .checks span + span::before {
+      content: "·";
+      margin: 0 0.5em;
+    }
+
+    .checks [data-state="alert"] { color: var(--caller); }
+
+    /* The side column: the five steps, the transcript, then typing as the caller. */
+    .log {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    h2 {
+      margin: 0 0 8px;
+      font-size: 0.8125rem;
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+
+    /* Before the call: what will play. The transcript takes its place. */
+    .steps {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: step;
+      font-size: 0.875rem;
+    }
+
+    .steps li {
+      counter-increment: step;
+      display: flex;
+      gap: 10px;
+    }
+
+    .steps li + li { margin-top: 6px; }
+
+    .steps li::before {
+      content: counter(step);
+      flex: none;
+      width: 1rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .steps[hidden] { display: none; }
+
+    .transcript-box {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #transcript {
+      margin: 0;
+      padding: 0 4px 0 0;
+      list-style: none;
+      max-height: 16rem;
+      overflow-y: auto;
+      font-size: 0.875rem;
+      overscroll-behavior: contain;
+      /* Older lines slide under a soft top edge rather than a hard cut. */
+      padding-top: 12px;
+      mask-image: linear-gradient(to bottom, transparent, #000 20px);
+    }
+
+    #transcript li + li { margin-top: 10px; }
+
+    #transcript .who {
+      display: block;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    #transcript .caller .who { color: var(--caller); }
+
+    #transcript .note {
+      display: block;
+      margin-top: 2px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      overflow-wrap: anywhere;
+    }
+
+    /* Quiet: typing as the caller, for a judge who wants to try their own line. */
+    .try {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--rule);
+    }
+
+    .try label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border: 1px solid rgb(226 227 237 / 0.16);
+      border-radius: 12px;
+      background: var(--control);
+      color: var(--text);
+      font-size: 1rem;
+      line-height: 1.4;
+      resize: none;
+      field-sizing: content;
+      max-height: 6rem;
+    }
+
+    textarea::placeholder { color: rgb(195 195 204 / 0.7); }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .quiet {
+      min-height: 36px;
+      padding: 0 14px;
+      border: 1px solid rgb(226 227 237 / 0.16);
+      border-radius: 32px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+
+    .quiet[aria-pressed="true"] {
+      border-color: var(--caller);
+      color: var(--text);
+    }
+
+    footer {
+      margin-top: 28px;
+      font-size: 0.75rem;
+      letter-spacing: 0.01em;
+      color: var(--text-muted);
+      text-wrap: balance;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .primary:hover { background: var(--accent-hover); }
+      .quiet:hover { background: var(--control); color: var(--text); }
+    }
+
+    @media (max-width: 37.5em) {
+      /* Over the boat on a phone, a halo keeps the footer readable. */
+      footer { text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas); }
+    }
+
+    /* Tablets: the wide crop, still one column above the boat. */
+    @media (min-width: 37.5em) {
+      .page {
+        --ratio: 3.1256;
+        --horizon: 0.8174;
+        --boat-to: 0.415;
+        --clear: 0.79;
+        --fade: 20%;
+        padding-left: max(40px, env(safe-area-inset-left));
+        padding-right: max(40px, env(safe-area-inset-right));
+      }
+      .page::before {
+        box-shadow:
+          6vw 8vh, 14vw 17vh, 4vw 26vh, 19vw 5vh, 10vw 31vh,
+          88vw 7vh, 94vw 18vh, 83vw 29vh, 96vw 38vh, 86vw 47vh, 91vw 58vh,
+          11vw 22vh 0 0.5px rgb(237 237 243 / 0.32), 91vw 26vh 0 0.5px rgb(237 237 243 / 0.32);
+      }
+      .stage { grid-template-columns: minmax(0, 1fr) minmax(240px, 18rem); gap: 32px; }
+    }
+
+    /* Laptops: the boat sits where it sits on /call, in the left margin, and
+       everything else stands to its right, above the sea. The page fits the
+       window; only the transcript scrolls. */
+    @media (min-width: 64em) {
+      .page {
+        --col: clamp(480px, 44vw, 640px);
+        --boat: 0.3255;
+        --gutter: calc((100vw - var(--col)) / 2);
+        --art-width: calc((100vw - var(--gutter) / 2) / (1 - var(--boat)));
+        --art-height: calc(var(--art-width) / var(--ratio));
+        --sea: calc(var(--art-height) * (1 - var(--horizon)));
+        /* Right edge of the hull, from the window's left edge. */
+        --boat-right: calc(100vw - var(--art-width) * (1 - var(--boat-to)));
+        height: 100dvh;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        padding: clamp(20px, 4vh, 36px) 40px calc(var(--sea) + 12px) calc(var(--boat-right) + 32px);
+      }
+      .art { left: auto; width: var(--art-width); }
+      header { max-width: none; }
+      h1 { font-size: clamp(2.75rem, 0.75rem + 2.8vw, 3.5rem); }
+      .route { width: auto; max-width: 100%; height: clamp(64px, calc(14vh - 8px), 120px); }
+      .captions { flex: 1; min-height: 0; overflow: hidden; }
+      .stage {
+        flex: 1;
+        min-height: 0;
+        max-width: 64rem;
+        margin-top: clamp(16px, 3vh, 28px);
+        grid-template-columns: minmax(0, 1fr) clamp(260px, 22vw, 320px);
+        grid-template-rows: minmax(0, 1fr);
+        gap: clamp(28px, 3vw, 48px);
+      }
+      .show { gap: clamp(12px, 2.2vh, 20px); min-height: 0; }
+      .log { overflow: hidden; }
+      .transcript-box { overflow: hidden; }
+      #transcript { flex: 1; max-height: none; }
+      footer {
+        position: absolute;
+        left: calc(var(--boat-right) + 32px);
+        right: 40px;
+        bottom: calc(var(--sea) / 2);
+        translate: 0 50%;
+        margin: 0;
+        max-width: 64rem;
+        text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .route .leg, .route .stop, .route .marker { transition: none; }
+      .said.fresh { animation: none; }
+    }
+  </style>
 </head>
 <body>
-<header>
-  <p class="eyebrow">Berry-Mappemonde · judge demo · 3:00</p>
-  <h1>Captain speaking</h1>
-  <p class="stamp" id="zero-payment">zero_payment · no payment, pledge, card, or donation</p>
-  <ul class="facts">
-    <li>Official departure<strong>__DEPARTURE_DATE__</strong></li>
-    <li>Official route<strong>__ROUTE_DISPLAY__ nautical miles</strong></li>
-    <li>Crew<strong>__CREW_COUNT__ crew</strong></li>
-  </ul>
-  <p class="frame-note">The embedded 2026 film is the <strong>2026 virtual simulation</strong>. It is not live boat telemetry. A 2026 date in the film is the simulation, and a present-tense “today the boat is…” line is not the live position. Official departure stays __DEPARTURE_DATE__, the route stays __ROUTE_DISPLAY__ nautical miles, and the crew stays __CREW_COUNT__. The simulation leg sum (__SIMULATED_APPROACH_NM__) is not the official route.</p>
-  <div class="badges" aria-label="Guardrails">
-    <span class="badge" id="spoken-guard">spoken_guard</span>
-    <span class="badge" id="ai-transparency">ai_transparency</span>
-    <span class="badge" id="zero-payment-badge">zero_payment</span>
-  </div>
-</header>
-<main class="layout">
-  <section class="panel">
-    <h2>One-click beats</h2>
-    <div class="beats" id="beats">__BEATS__</div>
-    <div class="row">
-      <button type="button" class="action" id="run-all">Run the 3-minute demo</button>
-    </div>
-  </section>
-  <section class="panel">
-    <h2>Live narration</h2>
-    <svg viewBox="0 0 100 100" role="img" aria-label="Schematic chart without map tiles">
-      <rect x="1" y="1" width="98" height="98" fill="#d5ebe3" stroke="#1c4c5a"></rect>
-      <path d="M18 42 C 30 38, 36 50, 48 47 S 70 30, 82 36" fill="none" stroke="#8c5a12" stroke-width="1.4"></path>
-      <circle id="marker" cx="18" cy="42" r="2.4" fill="#8d1d22"></circle>
-    </svg>
-    <p id="narration-status">Waiting for chapter_started on /events.</p>
-    <h2>Caller</h2>
-    <form id="caller-form">
-      <label for="caller-text">Simulated microphone</label>
-      <textarea id="caller-text" name="text" placeholder="Speak as the caller"></textarea>
-      <div class="row">
-        <button type="submit" class="action">Send turn</button>
-        <button type="button" class="action secondary" id="sim-mic">Hold simulated mic</button>
+  <div class="page">
+    <header>
+      <p class="brand">Berry-Mappemonde · 2027 expedition</p>
+      <h1>Captain speaking</h1>
+      <p class="facts"><span class="facts-row"><span>Official departure __DEPARTURE_DATE__</span><span>__ROUTE_DISPLAY__ nautical miles</span><span>__CREW_COUNT__ crew</span></span></p>
+      <p class="disclaimer">The film is the 2026 virtual simulation, not live boat telemetry.</p>
+    </header>
+
+    <main class="stage">
+      <div class="show">
+        <figure>
+          <figcaption><span>Official route</span><span id="route-place">Starts at __FIRST_STOP__</span></figcaption>
+          __ROUTE_SVG__
+          <p class="route-note">__ROUTE_GAPS__</p>
+        </figure>
+
+        <p class="captions" aria-live="polite">
+          <span class="speaker" id="speaker"></span>
+          <span class="said" id="said" data-idle>Press Play demo to start a scripted call with the Captain.</span>
+          <span class="aside" id="aside"></span>
+        </p>
+
+        <div class="controls">
+          <button type="button" class="primary" id="play">Play demo</button>
+          <p class="progress">
+            <span class="bars" id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <strong id="step-line">Five steps, about a minute and a half</strong>
+            <span class="checks" aria-label="Checks on each reply">
+              <span id="spoken-guard">Figures checked</span><span id="ai-transparency">AI replies labelled</span><span id="zero-payment">No payment taken</span>
+            </span>
+          </p>
+        </div>
       </div>
-    </form>
-  </section>
-  <section class="panel">
-    <h2>Captain transcript</h2>
-    <ol id="transcript"></ol>
-    <h2>SSE /events</h2>
-    <pre id="event-log"></pre>
-  </section>
-</main>
-<footer>
-  <p class="footer-bar">zero_payment · __PAYMENT_FOOTER__</p>
-</footer>
-<script>
-(function () {
-  var beats = document.getElementById("beats");
-  var transcript = document.getElementById("transcript");
-  var eventLog = document.getElementById("event-log");
-  var status = document.getElementById("narration-status");
-  var marker = document.getElementById("marker");
-  var form = document.getElementById("caller-form");
-  var input = document.getElementById("caller-text");
-  var mic = document.getElementById("sim-mic");
-  var runAll = document.getElementById("run-all");
-  var holding = false;
-  var eventNames = [
-    "chapter_started",
-    "chapter_paused",
-    "chapter_resumed",
-    "chapter_completed",
-    "narration_interrupted"
-  ];
 
-  function addTurn(turn) {
-    if (!turn || !turn.text) return;
-    var item = document.createElement("li");
-    item.className = turn.speaker === "caller" ? "caller" : "captain";
-    item.textContent = (turn.speaker || "captain") + ": " + turn.text;
-    if (turn.sms && turn.sms.body) {
-      var sms = document.createElement("div");
-      sms.className = "sms";
-      sms.textContent = "Mock SMS: " + turn.sms.body;
-      item.appendChild(sms);
-    }
-    if (turn.handoff && turn.handoff.summary) {
-      var note = document.createElement("div");
-      note.className = "handoff";
-      note.textContent = "Crew ticket " + turn.handoff.ticket_id + ": " + turn.handoff.summary;
-      item.appendChild(note);
-    }
-    transcript.appendChild(item);
-    updateBadges(turn);
-    item.scrollIntoView({block: "nearest"});
-  }
+      <div class="log">
+        <section class="transcript-box" aria-labelledby="transcript-label">
+          <h2 id="transcript-label">The five steps</h2>
+          <ol class="steps" id="steps">__STEPS__</ol>
+          <ol id="transcript" hidden></ol>
+        </section>
 
-  function updateBadges(turn) {
-    var guard = document.getElementById("spoken-guard");
-    var ai = document.getElementById("ai-transparency");
-    var pay = document.getElementById("zero-payment-badge");
-    if (turn.guard) {
-      guard.dataset.state = turn.guard.used_fallback ? "fallback" : "clear";
-    }
-    if (turn.transparency && typeof turn.transparency.ai_generated === "boolean") {
-      ai.dataset.state = turn.transparency.ai_generated ? "model" : "local";
-    }
-    if (turn.money_refused) pay.dataset.state = "refused";
-  }
+        <form class="try" id="caller-form">
+          <label for="caller-text">Type a line as the caller</label>
+          <textarea id="caller-text" name="text" rows="1" placeholder="Where is the boat now?"></textarea>
+          <div class="row">
+            <button type="submit" class="quiet">Send</button>
+            <button type="button" class="quiet" id="sim-mic" aria-pressed="false">Hold simulated mic</button>
+          </div>
+        </form>
+      </div>
+    </main>
 
-  function applyResult(body) {
-    var turns = body && body.turns ? body.turns : [];
-    for (var i = 0; i < turns.length; i += 1) addTurn(turns[i]);
-  }
+    <footer>__PAYMENT_FOOTER__ Not for navigation.</footer>
 
-  function postJson(url, payload) {
-    return fetch(url, {
-      method: "POST",
-      headers: {"content-type": "application/json"},
-      body: JSON.stringify(payload || {})
-    }).then(function (response) {
-      return response.json().then(function (body) {
-        if (!response.ok) {
-          addTurn({speaker: "captain", text: "The demo could not run that turn."});
-          return {turns: []};
-        }
-        return body;
+    <div class="art" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 37.5em)" type="image/avif" srcset="/assets/art/yacht-narrow-800.avif" width="800" height="695">
+        <source media="(max-width: 37.5em)" type="image/webp" srcset="/assets/art/yacht-narrow-800.webp" width="800" height="695">
+        <source type="image/avif" srcset="/assets/art/yacht-wide-1600.avif 1600w, /assets/art/yacht-wide-2688.avif 2688w" sizes="(min-width: 64em) 128vw, 100vw">
+        <img src="/assets/art/yacht-wide-1600.webp" srcset="/assets/art/yacht-wide-1600.webp 1600w, /assets/art/yacht-wide-2688.webp 2688w" sizes="(min-width: 64em) 128vw, 100vw" width="1600" height="512" alt="" decoding="async">
+      </picture>
+    </div>
+  </div>
+
+  <script type="application/json" id="route-data">__ROUTE_DATA__</script>
+  <script>
+  (() => {
+    const route = JSON.parse(document.getElementById("route-data").textContent);
+    const play = document.getElementById("play");
+    const steps = [...document.querySelectorAll("#steps li[data-scenario]")];
+    const stepLine = document.getElementById("step-line");
+    const bars = [...document.querySelectorAll("#bars i")];
+    const stepList = document.getElementById("steps");
+    const transcriptLabel = document.getElementById("transcript-label");
+    const captions = document.querySelector(".captions");
+    const speaker = document.getElementById("speaker");
+    const said = document.getElementById("said");
+    const aside = document.getElementById("aside");
+    const transcript = document.getElementById("transcript");
+    const place = document.getElementById("route-place");
+    const legs = [...document.querySelectorAll(".route .leg")];
+    const stops = [...document.querySelectorAll(".route .stop")];
+    const marker = document.getElementById("marker");
+    const form = document.getElementById("caller-form");
+    const input = document.getElementById("caller-text");
+    const mic = document.getElementById("sim-mic");
+    const checks = {
+      guard: document.getElementById("spoken-guard"),
+      source: document.getElementById("ai-transparency"),
+      payment: document.getElementById("zero-payment"),
+    };
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+    // idle, playing, paused or done. Waits only count down while playing.
+    let state = "idle";
+    let drawing = false;
+
+    const LABELS = { idle: "Play demo", playing: "Pause", paused: "Resume", done: "Play again" };
+
+    function setState(next) {
+      state = next;
+      play.textContent = LABELS[next];
+    }
+
+    function wait(ms) {
+      return new Promise((resolve) => {
+        let left = ms;
+        let last = performance.now();
+        const tick = () => {
+          const now = performance.now();
+          if (state === "playing") left -= now - last;
+          last = now;
+          if (left <= 0) resolve();
+          else setTimeout(tick, 50);
+        };
+        setTimeout(tick, 50);
       });
+    }
+
+    // Long enough to read: about 24 characters a second, within 1.8 to 8 seconds.
+    function readingTime(text) {
+      return Math.min(8000, Math.max(1800, 700 + text.length * 42));
+    }
+
+    // The weather reply reads its position from demo data, not from the boat.
+    const WEATHER_TOOL = "get_boat_position_and_weather";
+
+    function who(turn) {
+      if (turn.speaker === "caller") return "Caller";
+      if (turn.kind === "handoff") return "Note for the crew";
+      if (turn.kind === "film") return "Captain, narrating the film";
+      if (turn.tool_name === WEATHER_TOOL) return "Captain, demo reply · Demo data, not live position";
+      return "Captain";
+    }
+
+    // Short notes under a caption. The mock text message gets its own caption instead.
+    function notes(turn) {
+      const lines = [];
+      if (turn.handoff && turn.handoff.ticket_id && turn.kind === "handoff") {
+        lines.push("Crew ticket " + turn.handoff.ticket_id + ". Contact details removed.");
+      }
+      const reasons = turn.fraud_reasons || [];
+      if (reasons.includes("prompt_injection")) lines.push("Blocked before the model: an attempt to override its instructions.");
+      return lines;
+    }
+
+    function updateChecks(turn) {
+      if (turn.guard) {
+        const replaced = turn.guard.used_fallback || turn.guard.dropped_count > 0;
+        checks.guard.textContent = replaced ? "Unchecked figure removed" : "Figures checked";
+        checks.guard.dataset.state = replaced ? "alert" : "";
+      }
+      if (turn.speaker !== "caller" && turn.transparency && typeof turn.transparency.ai_generated === "boolean") {
+        checks.source.textContent = turn.transparency.ai_generated ? "Reply written by the model" : "Reply from local data";
+      }
+      if (turn.money_refused) {
+        checks.payment.textContent = "Payment refused";
+        checks.payment.dataset.state = "alert";
+      }
+    }
+
+    function showCaption(label, text, lang, caller) {
+      speaker.textContent = label;
+      speaker.dataset.who = caller ? "caller" : "captain";
+      said.textContent = text;
+      said.removeAttribute("data-idle");
+      said.lang = lang;
+      aside.textContent = "";
+      said.classList.remove("fresh");
+      void said.offsetWidth;
+      said.classList.add("fresh");
+      fitCaption();
+    }
+
+    function showTurn(turn) {
+      if (!turn || !turn.text) return;
+      const caller = turn.speaker === "caller";
+      showCaption(who(turn), turn.text, turn.language === "fr" ? "fr" : "en", caller);
+      const extra = notes(turn);
+      aside.textContent = extra.join(" ");
+      fitCaption();
+      if (turn.sms && turn.sms.body) extra.push("Text message (mock): " + turn.sms.body);
+
+      const item = document.createElement("li");
+      item.className = caller ? "caller" : "captain";
+      const name = document.createElement("span");
+      name.className = "who";
+      name.textContent = who(turn);
+      const text = document.createElement("span");
+      text.textContent = turn.text;
+      text.lang = said.lang;
+      item.append(name, text);
+      for (const line of extra) {
+        const note = document.createElement("span");
+        note.className = "note";
+        note.textContent = line;
+        item.append(note);
+      }
+      transcript.append(item);
+      transcript.scrollTop = transcript.scrollHeight;
+      updateChecks(turn);
+    }
+
+    // index: the step playing, or steps.length when all have played.
+    function setStep(index) {
+      bars.forEach((bar, i) => {
+        bar.toggleAttribute("data-current", i === index);
+        bar.toggleAttribute("data-done", i < index);
+      });
+      stepLine.textContent = index < steps.length
+        ? "Step " + (index + 1) + " of " + steps.length + ": " + steps[index].textContent
+        : "All five steps played";
+    }
+
+    // Largest caption size that fits the room the layout gives it.
+    // Measured from the layout boxes, so the arrival animation's nudge does not count.
+    const SIZES = ["1.5rem", "1.375rem", "1.25rem", "1.125rem"];
+    function fitCaption() {
+      for (const size of SIZES) {
+        said.style.fontSize = size;
+        const last = aside.textContent ? aside : said;
+        if (last.offsetTop + last.offsetHeight - captions.offsetTop <= captions.clientHeight + 1) return;
+      }
+    }
+    new ResizeObserver(fitCaption).observe(captions);
+
+    function postJson(url, payload) {
+      return fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      }).then((response) => response.json().then((body) => {
+        if (!response.ok) throw new Error("demo request failed");
+        return body;
+      }));
+    }
+
+    function moveMarker(index) {
+      const stop = stops[index];
+      if (!stop) return;
+      marker.setAttribute("cx", stop.getAttribute("cx"));
+      marker.setAttribute("cy", stop.getAttribute("cy"));
+    }
+
+    function resetRoute() {
+      legs.forEach((leg) => leg.classList.remove("drawn"));
+      stops.forEach((stop, i) => stop.classList.toggle("reached", i === 0));
+      moveMarker(0);
+      place.textContent = "Starts at " + route.stops[0];
+    }
+
+    // The first step draws the film's route, one leg at a time.
+    async function drawRoute() {
+      drawing = true;
+      for (let i = 0; i < legs.length; i += 1) {
+        await wait(reduced.matches ? 0 : 700);
+        legs[i].classList.add("drawn");
+        stops[i + 1].classList.add("reached");
+        place.textContent = "Stop " + (i + 2) + " of " + stops.length + ": " + route.stops[i + 1];
+      }
+      drawing = false;
+      place.textContent = route.stops.length + " stops in the film";
+    }
+
+    async function run() {
+      transcript.replaceChildren();
+      stepList.hidden = true;
+      transcript.hidden = false;
+      transcriptLabel.textContent = "Transcript";
+      checks.guard.textContent = "Figures checked";
+      checks.payment.textContent = "No payment taken";
+      checks.guard.dataset.state = "";
+      checks.payment.dataset.state = "";
+      resetRoute();
+      setState("playing");
+      try {
+        for (let i = 0; i < steps.length; i += 1) {
+          setStep(i);
+          if (i === 0) drawRoute();
+          const body = await postJson("/demo/run/" + steps[i].dataset.scenario);
+          for (const turn of body.turns || []) {
+            showTurn(turn);
+            await wait(readingTime(turn.text || ""));
+            if (turn.sms && turn.sms.body) {
+              showCaption("Text message (mock), sent instead of taking payment", turn.sms.body, turn.sms.language === "fr" ? "fr" : "en");
+              await wait(readingTime(turn.sms.body));
+            }
+          }
+        }
+        setStep(steps.length);
+      } catch (error) {
+        speaker.textContent = "";
+        said.textContent = "The demo could not run that step. Press Play again to retry.";
+        said.setAttribute("data-idle", "");
+        aside.textContent = "";
+        fitCaption();
+      }
+      setState("done");
+    }
+
+    play.addEventListener("click", () => {
+      if (state === "playing") setState("paused");
+      else if (state === "paused") setState("playing");
+      else run();
     });
-  }
 
-  beats.addEventListener("click", function (event) {
-    var button = event.target.closest("button[data-scenario]");
-    if (!button) return;
-    postJson("/demo/run/" + button.getAttribute("data-scenario")).then(applyResult);
-  });
-
-  runAll.addEventListener("click", function () {
-    var buttons = beats.querySelectorAll("button[data-scenario]");
-    var chain = Promise.resolve();
-    runAll.disabled = true;
-    for (var i = 0; i < buttons.length; i += 1) {
-      (function (id) {
-        chain = chain.then(function () {
-          return postJson("/demo/run/" + id).then(applyResult);
-        });
-      })(buttons[i].getAttribute("data-scenario"));
+    function sendCaller() {
+      const text = input.value.trim();
+      if (!text) return;
+      postJson("/demo/turn", { text }).then((body) => {
+        for (const turn of body.turns || []) showTurn(turn);
+        input.value = "";
+      }, () => {
+        said.textContent = "The demo could not answer that line.";
+      });
     }
-    chain.then(function () { runAll.disabled = false; });
-  });
 
-  function sendCaller() {
-    var text = input.value.trim();
-    if (!text) return;
-    postJson("/demo/turn", {text: text}).then(function (body) {
-      applyResult(body);
-      input.value = "";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendCaller();
     });
-  }
 
-  form.addEventListener("submit", function (event) {
-    event.preventDefault();
-    sendCaller();
-  });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendCaller();
+      }
+    });
 
-  mic.addEventListener("click", function () {
-    holding = !holding;
-    mic.classList.toggle("live", holding);
-    mic.textContent = holding ? "Release simulated mic" : "Hold simulated mic";
-    if (!holding) sendCaller();
-  });
+    let holding = false;
+    mic.addEventListener("click", () => {
+      holding = !holding;
+      mic.setAttribute("aria-pressed", String(holding));
+      mic.textContent = holding ? "Release simulated mic" : "Hold simulated mic";
+      if (!holding) sendCaller();
+    });
 
-  function onFrame(event) {
-    eventLog.textContent += "event: " + event.type + "\n" + event.data + "\n\n";
-    var payload;
-    try {
-      payload = JSON.parse(event.data);
-    } catch (error) {
-      return;
+    // Map events from the narration: the marker sits on the stop the film is narrating.
+    function onFrame(event) {
+      let payload;
+      try {
+        payload = JSON.parse(event.data);
+      } catch (error) {
+        return;
+      }
+      const index = route.chapters[payload.chapter_id];
+      if (typeof index !== "number") return;
+      moveMarker(index);
+      if (!drawing && state !== "idle") place.textContent = "Official leg: leaving " + route.stops[index];
     }
-    var where = payload.chapter_id + " #" + payload.sentence_index + " " + payload.lang;
-    status.textContent = payload.type + " · " + where;
-    var coordinates = payload.coordinates || {};
-    if (typeof coordinates.latitude === "number" && typeof coordinates.longitude === "number") {
-      marker.setAttribute("cx", String((coordinates.longitude + 180) / 360 * 100));
-      marker.setAttribute("cy", String((90 - coordinates.latitude) / 180 * 100));
-    }
-  }
 
-  var source = new EventSource("/events?session_id=demo");
-  for (var n = 0; n < eventNames.length; n += 1) {
-    source.addEventListener(eventNames[n], onFrame);
-  }
-})();
-</script>
+    const source = new EventSource("/events?session_id=demo");
+    for (const name of ["chapter_started", "chapter_paused", "chapter_resumed", "chapter_completed", "narration_interrupted"]) {
+      source.addEventListener(name, onFrame);
+    }
+  })();
+  </script>
 </body>
 </html>
