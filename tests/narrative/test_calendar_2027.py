@@ -1,4 +1,4 @@
-"""2026 virtual simulation chapters aligned to the ten official 2027 legs."""
+"""2026 virtual simulation chapters aligned to the twenty official 2027 legs."""
 
 from __future__ import annotations
 
@@ -17,19 +17,65 @@ from voice_ai.narrative.calendar import (
     shift_year,
 )
 from voice_ai.narrative.stops import nova_scotia, same_stop, territory_label
+from voice_ai.persona import guard
 
 _SEPARATION_FR = "n'est pas la route officielle"
 _SEPARATION_EN = "is not the official route"
+# The journey as Association Berry-Mappemonde counts it.
+_OFFICIAL_LEGS = (
+    ("Saint-Maur", "La Rochelle", "road"),
+    ("La Rochelle", "Ajaccio", "sea"),
+    ("Ajaccio", "Fort-de-France", "sea"),
+    ("Fort-de-France", "Pointe-à-Pitre", "sea"),
+    ("Pointe-à-Pitre", "Gustavia", "sea"),
+    ("Gustavia", "Marigot", "sea"),
+    ("Marigot", "Cayenne", "sea"),
+    ("Cayenne", "Halifax", "flight"),
+    ("Halifax", "Saint-Pierre", "sea"),
+    ("Saint-Pierre", "Halifax", "sea"),
+    ("Halifax", "Cayenne", "flight"),
+    ("Cayenne", "Papeete", "sea"),
+    ("Papeete", "Mata-Utu", "sea"),
+    ("Mata-Utu", "Nouméa", "sea"),
+    ("Nouméa", "Dzaoudzi", "sea"),
+    ("Dzaoudzi", "Tromelin", "sea"),
+    ("Tromelin", "Saint-Gilles", "sea"),
+    ("Saint-Gilles", "Europa", "sea"),
+    ("Europa", "La Rochelle", "sea"),
+    ("La Rochelle", "Saint-Maur", "road"),
+)
 
 
-def test_eighteen_chapters_map_onto_ten_official_legs() -> None:
+def test_official_legs_run_from_saint_maur_back_to_saint_maur() -> None:
+    legs = official_legs()
+    assert [leg["id"] for leg in legs] == [f"2027-{number:02d}" for number in range(1, 21)]
+    assert [
+        (leg["from_fr"].split(" (")[0], leg["to_fr"].split(" (")[0], leg["transport"]) for leg in legs
+    ] == list(_OFFICIAL_LEGS)
+
+
+def test_eighteen_chapters_map_onto_twenty_official_legs() -> None:
     chapters = load_chapters()
     legs = official_legs(chapters)
     assert len(chapters) == SIMULATION_CHAPTER_COUNT == 18
-    assert len(legs) == OFFICIAL_LEG_COUNT == 10
+    assert len(legs) == OFFICIAL_LEG_COUNT == guard.OFFICIAL_LEG_COUNT == 20
     covered = [chapter_id for leg in legs for chapter_id in leg["chapter_ids"]]
     assert covered == [chapter.id for chapter in chapters]
     assert len(set(covered)) == 18
+
+
+def test_road_legs_have_no_chapter_and_no_invented_figure() -> None:
+    chapters = load_chapters()
+    out, *passages, back = official_legs(chapters)
+    assert out["depart_official"] == chapters[0].depart_official
+    assert back["depart_official"] == chapters[-1].arrive_official
+    for road in (out, back):
+        assert road["transport"] == "road"
+        assert road["chapter_ids"] == []
+        assert road["arrive_official"] is None
+        assert road["simulation_approach_nm"] == []
+        assert road["official_route_nm"] is None
+    assert all(leg["arrive_official"] is not None for leg in passages)
 
 
 def test_simulation_sum_stays_apart_from_the_official_route() -> None:

@@ -126,16 +126,19 @@ _GROUNDING_LEAD = {
     "en": (
         "Offline logbook passages follow. Speak a figure only when it appears "
         "there or in the official record: departure 15 May 2027, route 38747 "
-        "nautical miles, 10 legs, crew of 6. The embedded NAVIGUIDE film is the "
+        "nautical miles, 20 legs, crew of 6. The first and the last leg go by road "
+        "between Saint-Maur and La Rochelle. The embedded NAVIGUIDE film is the "
         "2026 virtual simulation. 39384 nautical miles is the simulated approach "
         "sum and is not the official route."
     ),
     "fr": (
         "Des passages du journal hors ligne suivent. Ne cite un chiffre que s'il "
         "y figure ou dans le dossier officiel : départ le 15 mai 2027, route de "
-        "38747 milles nautiques, 10 étapes, équipage de 6. Le film NAVIGUIDE "
-        "intégré est la simulation virtuelle de 2026. 39384 milles nautiques est "
-        "la somme des approches simulées et n'est pas la route officielle."
+        "38747 milles nautiques, 20 étapes, équipage de 6. La première et la "
+        "dernière étape se font par la route entre Saint-Maur et La Rochelle. "
+        "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. 39384 "
+        "milles nautiques est la somme des approches simulées et n'est pas la "
+        "route officielle."
     ),
 }
 def redact_stored_text(text: str) -> str:

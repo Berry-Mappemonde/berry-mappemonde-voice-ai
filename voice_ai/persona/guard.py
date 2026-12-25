@@ -196,7 +196,7 @@ class Captain:
 
 # Free replies may quote this many official legs. Departure, route, and crew
 # stay the P0-3 figures from the offline pack.
-OFFICIAL_LEG_COUNT = 10
+OFFICIAL_LEG_COUNT = 20
 
 _LOCKED_FACTS = frozenset(
     {
@@ -254,7 +254,7 @@ def verified_expedition_facts(extra: Mapping[str, Any] | None = None) -> dict[st
     """Official P0-3 table for a free reply, plus retrieved offline-pack facts.
 
     Departure is 15 May 2027, the route is 38747 nautical miles, the crew is
-    6, and the verified leg count is 10. Stopover names come from the local
+    6, and the verified leg count is 20. Stopover names come from the local
     pack. ``39384`` stays the 2026 virtual-simulation approach sum and is not
     written over the official route. Keys in ``extra`` add retrieved figures
     such as one call's approach. They cannot replace the locked official keys.

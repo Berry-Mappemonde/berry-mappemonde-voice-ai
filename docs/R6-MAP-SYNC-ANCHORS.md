@@ -10,7 +10,7 @@ string, which never reaches `/events`. `clean_speech` spells out numbers and
 dates, so a spoken line is longer than its written sentence. Event sentence
 `i` is spoken line `i`, and its `charIdx` is where that line's written
 sentence starts. Counting in spoken characters would move the boat ahead of
-the narration: on EN leg 0 it would reach Ajaccio one sentence early.
+the narration.
 
 ## Anchor rules
 
@@ -62,12 +62,28 @@ emits the clock of the shortened script instead.
 ## Demo fixture
 
 `voice_ai/demo_ui/packaged/film_chapters.en.json` and
-`film_chapters.fr.json` are the 2027 judge film, ten official legs:
+`film_chapters.fr.json` are the 2027 judge film, one chapter for each of the
+twenty official legs, from Saint-Maur back to Saint-Maur:
 
 - official departure `2027-05-15` (15 May 2027)
-- official route 38,747 nautical miles, 10 official legs, crew of 6
+- official route 38,747 nautical miles, 20 official legs, crew of 6
 - the 2026 film's 39,384 nautical miles is the 2026 virtual simulation and is
   not the official route
+- `transport` is `road`, `sea`, or `flight`. Names and times of the sea and
+  flight legs are those of `voice_ai/tools/data/expedition.json`
+- the first and the last leg are the road between Saint-Maur and La Rochelle.
+  They have no `tB` and no distance, because no source gives them. `leg-0` and
+  `leg-1` both open at `2027-05-15T08:00:00Z`, the one departure time on record
+- ids run from `leg-0` to `leg-19`, one ahead of the 18 simulation chapters:
+  La Rochelle to Ajaccio is `leg-1` here and `leg-0` there
 
-The same separation is in the spoken lines. A 2026 date in those lines is the
-simulation, not the departure.
+The 2026 and 2027 figures stay apart in the spoken lines too. A 2026 date in
+those lines is the simulation, not the departure.
+
+`latitude` and `longitude` are where the leg starts. The last leg also has
+`toLatitude` and `toLongitude`, because no leg follows it. `coordinatesSource`
+names the record a position comes from, rounded to three decimals:
+[GeoNames](https://www.geonames.org/) (CC BY 4.0), or
+[Wikidata](https://www.wikidata.org/wiki/Q3398547) (CC0) for the port of
+Saint-Gilles. The positions place a dot on a small map. They are not for
+navigation.
