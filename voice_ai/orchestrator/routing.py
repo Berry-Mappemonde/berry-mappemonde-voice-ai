@@ -224,6 +224,65 @@ def wants_narration(text: str) -> bool:
     return _contains(normalize_utterance(text), _NARRATION)
 
 
+# Whole utterances the open PSTN menu treats as digit 2, after accents are
+# folded. Longer sentences stay on the normal router.
+_MENU_STORY_UTTERANCES = frozenset({"story", "the story", "recit", "le recit"})
+# Longest first, so "raconte-moi" is not cut down to "raconte".
+_MENU_LEADING = (
+    "tell me",
+    "racontez-moi",
+    "raconte-moi",
+    "racontez moi",
+    "raconte moi",
+    "racontez",
+    "raconte",
+)
+_MENU_TRAILING = (
+    "s il vous plait",
+    "s il te plait",
+    "please",
+)
+_ACCENTS = str.maketrans("àâäéèêëîïôöùûüÿç", "aaaeeeeiioouuuyc")
+
+
+def _fold_accents(text: str) -> str:
+    return text.translate(_ACCENTS)
+
+
+def _strip_edge(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
+    changed = True
+    while changed and text:
+        changed = False
+        for phrase in phrases:
+            if leading and (text == phrase or text.startswith(phrase + " ")):
+                text = text[len(phrase) :].strip()
+                changed = True
+                break
+            if not leading and (text == phrase or text.endswith(" " + phrase)):
+                text = text[: -len(phrase)].strip()
+                changed = True
+                break
+    return text
+
+
+def menu_selects_story(text: str) -> bool:
+    """True when an open PSTN menu should treat ``text`` as pressing 2.
+
+    The menu word is ``story``, ``the story``, ``récit``, or ``le récit``,
+    in any case, with punctuation ignored. A polite word may wrap it:
+    "Story, please", "Tell me the story", "Le récit, s'il vous plaît",
+    "Raconte-moi le récit". "What's the story with the boat?" stays on
+    the normal router.
+    """
+
+    if not isinstance(text, str):
+        return False
+    folded = _fold_accents(normalize_utterance(text))
+    folded = _strip_edge(folded, _MENU_LEADING, leading=True)
+    folded = _strip_edge(folded, _MENU_TRAILING, leading=False)
+    return bool(folded) and folded in _MENU_STORY_UTTERANCES
+
+
 def unavailable_topic(text: str) -> bool:
     """True when the caller asks for ETA, marina, or zone data we do not have."""
 
