@@ -67,6 +67,9 @@ _EN_PATTERNS: tuple[str, ...] = (
 )
 
 # French money requests, written without accents because the text is folded.
+# The "don" of the English "don't" is not a donation. "Pouvez-vous me donner la
+# météo ?" asks the Captain for something, so "me donner" and "nous donner"
+# count only beside a money or account word.
 _FR_PATTERNS: tuple[str, ...] = (
     r"\bpaiements?\b",
     r"\bpayer\b",
@@ -76,8 +79,9 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bpromesse\s+de\s+don\b",
     r"\bfaire\s+un\s+don\b",
     r"\bun\s+don\b",
-    r"\bdons?\b",
-    r"\bdonner\b",
+    r"\bdons?\b(?!'t\b)",
+    r"(?<!\bme )(?<!\bnous )\bdonner\b",
+    r"\bdonner\b.{0,60}\b(?:argent|euros?|dollars?|comptes?|rib)\b",
     r"\bcotisations?\b",
     r"\badhesions?\b",
     r"\bcarte\s+(?:bancaire|bleue|de\s+credit|de\s+debit)\b",
