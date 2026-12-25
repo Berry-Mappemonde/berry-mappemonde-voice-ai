@@ -5,3 +5,6 @@ This product includes software from NAVIGUIDE (https://github.com/Berry-Mappemon
 Copyright (c) 2026 Berry-Mappemonde, licensed under the MIT License
 (see vendor/naviguide/LICENSE-NAVIGUIDE-MIT).
 tests/naviguide/test_longitude.py and tests/naviguide/test_ai_transparency.py are copied from NAVIGUIDE under the MIT License (see vendor/naviguide/LICENSE-NAVIGUIDE-MIT).
+Stop positions in voice_ai/demo_ui/packaged/film_chapters.en.json and film_chapters.fr.json come from GeoNames
+(https://www.geonames.org/), licensed under CC BY 4.0 and rounded to three decimals. The port of Saint-Gilles comes from
+Wikidata (CC0).

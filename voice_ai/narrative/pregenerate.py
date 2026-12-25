@@ -9,6 +9,7 @@ from voice_ai.narrative.budget import resolve_duration
 from voice_ai.narrative.cache import NarrativeCache
 from voice_ai.narrative.calendar import (
     CREW_COUNT,
+    OFFICIAL_LEG_COUNT,
     ROUTE_NM,
     SIMULATED_APPROACH_NM,
     SIMULATION_YEAR,
@@ -54,7 +55,7 @@ def _brief_allowed() -> set[str]:
         str(ROUTE_NM),
         str(CREW_COUNT),
         "18",
-        "10",
+        str(OFFICIAL_LEG_COUNT),
         "15",
         "5",
     }
@@ -87,7 +88,7 @@ def pregenerate_plan(
     selected = "en" if str(lang or "").lower().startswith("en") else "fr"
     length = resolve_duration(seconds)
     store = cache if cache is not None else NarrativeCache()
-    key = f"narrative-v1|{selected}|{length}|{SIMULATED_APPROACH_NM}|{ROUTE_NM}"
+    key = f"narrative-v1|{selected}|{length}|{SIMULATED_APPROACH_NM}|{ROUTE_NM}|{OFFICIAL_LEG_COUNT}"
     cached = store.get_json(key)
     if isinstance(cached, dict) and cached.get("chapters"):
         return cached

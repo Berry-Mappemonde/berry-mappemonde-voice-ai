@@ -68,8 +68,8 @@ def test_repository_corpus_is_stable() -> None:
     first = audit_repository()
     second = audit_repository()
     assert render_report(first) == render_report(second)
-    assert len(first.results) == 97
-    assert first.passed == 97
+    assert len(first.results) == 115
+    assert first.passed == 115
     assert first.failed == 0
     assert first.exit_code == 0
     assert first.network_calls == 0
@@ -138,7 +138,7 @@ def test_module_cli_exits_when_the_audit_fails() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert completed.stderr == ""
-    assert "samples: 97" in completed.stdout
-    assert "passed: 97" in completed.stdout
+    assert "samples: 115" in completed.stdout
+    assert "passed: 115" in completed.stdout
     assert "failed: 0" in completed.stdout
     assert "network_calls: 0" in completed.stdout

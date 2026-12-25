@@ -8,7 +8,7 @@
     "style": "spoken",
     "departure_date": "2027-05-15",
     "route_nm": 38747,
-    "official_legs": 10,
+    "official_legs": 20,
     "crew_count": 6,
     "simulation_year": 2026,
     "simulation_label": "2026 virtual simulation",
@@ -18,16 +18,40 @@
       {
         "id": "leg-0",
         "tA": "2027-05-15T08:00:00Z",
-        "tB": "2027-06-01T22:13:28Z",
-        "fromName": "La Rochelle",
-        "toName": "Ajaccio (Corsica)",
-        "latitude": 46.159,
-        "longitude": -1.152,
+        "fromName": "Saint-Maur",
+        "toName": "La Rochelle",
+        "transport": "road",
+        "latitude": 46.807,
+        "longitude": 1.639,
+        "coordinatesSource": "GeoNames 2978184",
         "sentenceCharIdx": [
           0,
           66,
-          153,
-          242
+          166,
+          255
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-05-15T08:00:00Z",
+            "place": "Saint-Maur",
+            "kind": "depart"
+          }
+        ],
+        "text": "The official expedition departs on 15 May 2027, dated 2027-05-15. The official route is 38,747 nautical miles and the journey has 20 official legs, with a crew of 6. The 2026 virtual simulation sums to 39,384 nautical miles and is not the official route. The first official leg goes by road from Saint-Maur to La Rochelle."
+      },
+      {
+        "id": "leg-1",
+        "tA": "2027-05-15T08:00:00Z",
+        "tB": "2027-06-01T22:13:28Z",
+        "fromName": "La Rochelle",
+        "toName": "Ajaccio (Corsica)",
+        "transport": "sea",
+        "latitude": 46.163,
+        "longitude": -1.152,
+        "coordinatesSource": "GeoNames 3006787",
+        "sentenceCharIdx": [
+          0
         ],
         "anchors": [
           {
@@ -37,22 +61,24 @@
             "kind": "depart"
           },
           {
-            "charIdx": 242,
+            "charIdx": 63,
             "t": "2027-06-01T22:13:28Z",
             "place": "Ajaccio (Corsica)",
             "kind": "arrive"
           }
         ],
-        "text": "The official expedition departs on 15 May 2027, dated 2027-05-15. The official route is 38,747 nautical miles across 10 official legs, with a crew of 6. The 2026 virtual simulation sums to 39,384 nautical miles and is not the official route. This official leg leaves La Rochelle for Ajaccio (Corsica)."
+        "text": "The next official leg leaves La Rochelle for Ajaccio (Corsica)."
       },
       {
-        "id": "leg-1",
+        "id": "leg-2",
         "tA": "2027-06-01T22:13:28Z",
         "tB": "2027-07-14T17:57:14Z",
         "fromName": "Ajaccio (Corsica)",
         "toName": "Fort-de-France (Martinique)",
+        "transport": "sea",
         "latitude": 41.919,
-        "longitude": 8.739,
+        "longitude": 8.738,
+        "coordinatesSource": "GeoNames 3038334",
         "sentenceCharIdx": [
           0
         ],
@@ -64,22 +90,24 @@
             "kind": "depart"
           },
           {
-            "charIdx": 79,
+            "charIdx": 69,
             "t": "2027-07-14T17:57:14Z",
             "place": "Fort-de-France (Martinique)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Ajaccio (Corsica) for Fort-de-France (Martinique)."
+        "text": "The next official leg leaves Ajaccio for Fort-de-France (Martinique)."
       },
       {
-        "id": "leg-2",
+        "id": "leg-3",
         "tA": "2027-07-14T17:57:14Z",
         "tB": "2027-07-18T19:40:22Z",
         "fromName": "Fort-de-France (Martinique)",
         "toName": "Pointe-à-Pitre (Guadeloupe)",
+        "transport": "sea",
         "latitude": 14.604,
         "longitude": -61.074,
+        "coordinatesSource": "GeoNames 3570675",
         "sentenceCharIdx": [
           0
         ],
@@ -91,22 +119,24 @@
             "kind": "depart"
           },
           {
-            "charIdx": 89,
+            "charIdx": 76,
             "t": "2027-07-18T19:40:22Z",
             "place": "Pointe-à-Pitre (Guadeloupe)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Fort-de-France (Martinique) for Pointe-à-Pitre (Guadeloupe)."
+        "text": "The next official leg leaves Fort-de-France for Pointe-à-Pitre (Guadeloupe)."
       },
       {
-        "id": "leg-3",
+        "id": "leg-4",
         "tA": "2027-07-18T19:40:22Z",
-        "tB": "2027-07-27T08:58:13Z",
+        "tB": "2027-07-23T11:23:54Z",
         "fromName": "Pointe-à-Pitre (Guadeloupe)",
-        "toName": "Marigot (Saint Martin)",
-        "latitude": 16.241,
-        "longitude": -61.533,
+        "toName": "Gustavia (Saint-Barthélemy)",
+        "transport": "sea",
+        "latitude": 16.236,
+        "longitude": -61.535,
+        "coordinatesSource": "GeoNames 3578599",
         "sentenceCharIdx": [
           0
         ],
@@ -118,22 +148,53 @@
             "kind": "depart"
           },
           {
-            "charIdx": 84,
+            "charIdx": 76,
+            "t": "2027-07-23T11:23:54Z",
+            "place": "Gustavia (Saint-Barthélemy)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Pointe-à-Pitre for Gustavia (Saint-Barthélemy)."
+      },
+      {
+        "id": "leg-5",
+        "tA": "2027-07-23T11:23:54Z",
+        "tB": "2027-07-27T08:58:13Z",
+        "fromName": "Gustavia (Saint-Barthélemy)",
+        "toName": "Marigot (Saint Martin)",
+        "transport": "sea",
+        "latitude": 17.896,
+        "longitude": -62.85,
+        "coordinatesSource": "GeoNames 3579132",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-07-23T11:23:54Z",
+            "place": "Gustavia (Saint-Barthélemy)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 65,
             "t": "2027-07-27T08:58:13Z",
             "place": "Marigot (Saint Martin)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Pointe-à-Pitre (Guadeloupe) for Marigot (Saint Martin)."
+        "text": "The next official leg leaves Gustavia for Marigot (Saint Martin)."
       },
       {
-        "id": "leg-4",
+        "id": "leg-6",
         "tA": "2027-07-27T08:58:13Z",
         "tB": "2027-08-15T20:20:47Z",
         "fromName": "Marigot (Saint Martin)",
         "toName": "Cayenne (French Guiana)",
-        "latitude": 18.07,
-        "longitude": -63.085,
+        "transport": "sea",
+        "latitude": 18.068,
+        "longitude": -63.083,
+        "coordinatesSource": "GeoNames 3578851",
         "sentenceCharIdx": [
           0
         ],
@@ -145,22 +206,24 @@
             "kind": "depart"
           },
           {
-            "charIdx": 80,
+            "charIdx": 65,
             "t": "2027-08-15T20:20:47Z",
             "place": "Cayenne (French Guiana)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Marigot (Saint Martin) for Cayenne (French Guiana)."
+        "text": "The next official leg leaves Marigot for Cayenne (French Guiana)."
       },
       {
-        "id": "leg-5",
+        "id": "leg-7",
         "tA": "2027-08-15T20:20:47Z",
-        "tB": "2027-08-28T20:31:05Z",
+        "tB": "2027-08-19T04:28:25Z",
         "fromName": "Cayenne (French Guiana)",
         "toName": "Halifax (Nova Scotia)",
-        "latitude": 4.922,
-        "longitude": -52.313,
+        "transport": "flight",
+        "latitude": 4.938,
+        "longitude": -52.335,
+        "coordinatesSource": "GeoNames 3382160",
         "sentenceCharIdx": [
           0
         ],
@@ -172,22 +235,111 @@
             "kind": "depart"
           },
           {
-            "charIdx": 79,
+            "charIdx": 72,
+            "t": "2027-08-19T04:28:25Z",
+            "place": "Halifax (Nova Scotia)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg is a flight from Cayenne to Halifax (Nova Scotia)."
+      },
+      {
+        "id": "leg-8",
+        "tA": "2027-08-19T04:28:25Z",
+        "tB": "2027-08-21T18:34:56Z",
+        "fromName": "Halifax (Nova Scotia)",
+        "toName": "Saint-Pierre (Saint Pierre and Miquelon)",
+        "transport": "sea",
+        "latitude": 44.643,
+        "longitude": -63.577,
+        "coordinatesSource": "GeoNames 6324729",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-08-19T04:28:25Z",
+            "place": "Halifax (Nova Scotia)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 82,
+            "t": "2027-08-21T18:34:56Z",
+            "place": "Saint-Pierre (Saint Pierre and Miquelon)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Halifax for Saint-Pierre (Saint Pierre and Miquelon)."
+      },
+      {
+        "id": "leg-9",
+        "tA": "2027-08-21T18:34:56Z",
+        "tB": "2027-08-28T20:31:05Z",
+        "fromName": "Saint-Pierre (Saint Pierre and Miquelon)",
+        "toName": "Halifax (Nova Scotia)",
+        "transport": "sea",
+        "latitude": 46.779,
+        "longitude": -56.177,
+        "coordinatesSource": "GeoNames 3424934",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-08-21T18:34:56Z",
+            "place": "Saint-Pierre (Saint Pierre and Miquelon)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 68,
             "t": "2027-08-28T20:31:05Z",
             "place": "Halifax (Nova Scotia)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Cayenne (French Guiana) for Halifax (Nova Scotia)."
+        "text": "The next official leg leaves Saint-Pierre for Halifax (Nova Scotia)."
       },
       {
-        "id": "leg-6",
+        "id": "leg-10",
+        "tA": "2027-08-28T20:31:05Z",
+        "tB": "2027-08-29T04:31:05Z",
+        "fromName": "Halifax (Nova Scotia)",
+        "toName": "Cayenne (French Guiana)",
+        "transport": "flight",
+        "latitude": 44.643,
+        "longitude": -63.577,
+        "coordinatesSource": "GeoNames 6324729",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-08-28T20:31:05Z",
+            "place": "Halifax (Nova Scotia)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 74,
+            "t": "2027-08-29T04:31:05Z",
+            "place": "Cayenne (French Guiana)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg is a flight from Halifax to Cayenne (French Guiana)."
+      },
+      {
+        "id": "leg-11",
         "tA": "2027-08-29T04:31:05Z",
         "tB": "2027-10-14T03:34:42Z",
         "fromName": "Cayenne (French Guiana)",
         "toName": "Papeete (French Polynesia)",
-        "latitude": 4.922,
-        "longitude": -52.313,
+        "transport": "sea",
+        "latitude": 4.938,
+        "longitude": -52.335,
+        "coordinatesSource": "GeoNames 3382160",
         "sentenceCharIdx": [
           0
         ],
@@ -199,22 +351,24 @@
             "kind": "depart"
           },
           {
-            "charIdx": 84,
+            "charIdx": 68,
             "t": "2027-10-14T03:34:42Z",
             "place": "Papeete (French Polynesia)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Cayenne (French Guiana) for Papeete (French Polynesia)."
+        "text": "The next official leg leaves Cayenne for Papeete (French Polynesia)."
       },
       {
-        "id": "leg-7",
+        "id": "leg-12",
         "tA": "2027-10-14T03:34:42Z",
-        "tB": "2027-11-07T15:57:44Z",
+        "tB": "2027-10-27T13:55:18Z",
         "fromName": "Papeete (French Polynesia)",
-        "toName": "Noumea (New Caledonia)",
-        "latitude": -17.552,
-        "longitude": -149.558,
+        "toName": "Mata-Utu (Wallis and Futuna)",
+        "transport": "sea",
+        "latitude": -17.535,
+        "longitude": -149.568,
+        "coordinatesSource": "GeoNames 4033936",
         "sentenceCharIdx": [
           0
         ],
@@ -226,22 +380,53 @@
             "kind": "depart"
           },
           {
-            "charIdx": 83,
+            "charIdx": 70,
+            "t": "2027-10-27T13:55:18Z",
+            "place": "Mata-Utu (Wallis and Futuna)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Papeete for Mata-Utu (Wallis and Futuna)."
+      },
+      {
+        "id": "leg-13",
+        "tA": "2027-10-27T13:55:18Z",
+        "tB": "2027-11-07T15:57:44Z",
+        "fromName": "Mata-Utu (Wallis and Futuna)",
+        "toName": "Noumea (New Caledonia)",
+        "transport": "sea",
+        "latitude": -13.282,
+        "longitude": -176.175,
+        "coordinatesSource": "GeoNames 4034821",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-10-27T13:55:18Z",
+            "place": "Mata-Utu (Wallis and Futuna)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 65,
             "t": "2027-11-07T15:57:44Z",
             "place": "Noumea (New Caledonia)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Papeete (French Polynesia) for Noumea (New Caledonia)."
+        "text": "The next official leg leaves Mata-Utu for Noumea (New Caledonia)."
       },
       {
-        "id": "leg-8",
+        "id": "leg-14",
         "tA": "2027-11-07T15:57:44Z",
-        "tB": "2028-02-21T14:02:26Z",
+        "tB": "2027-12-31T04:25:31Z",
         "fromName": "Noumea (New Caledonia)",
-        "toName": "Europa",
-        "latitude": -22.276,
-        "longitude": 166.458,
+        "toName": "Dzaoudzi (Mayotte)",
+        "transport": "sea",
+        "latitude": -22.274,
+        "longitude": 166.449,
+        "coordinatesSource": "GeoNames 2139521",
         "sentenceCharIdx": [
           0
         ],
@@ -253,22 +438,111 @@
             "kind": "depart"
           },
           {
-            "charIdx": 63,
-            "t": "2028-02-21T14:02:26Z",
-            "place": "Europa",
+            "charIdx": 59,
+            "t": "2027-12-31T04:25:31Z",
+            "place": "Dzaoudzi (Mayotte)",
             "kind": "arrive"
           }
         ],
-        "text": "The next official leg leaves Noumea (New Caledonia) for Europa."
+        "text": "The next official leg leaves Noumea for Dzaoudzi (Mayotte)."
       },
       {
-        "id": "leg-9",
+        "id": "leg-15",
+        "tA": "2027-12-31T04:25:31Z",
+        "tB": "2028-01-21T11:19:02Z",
+        "fromName": "Dzaoudzi (Mayotte)",
+        "toName": "Tromelin (French Southern and Antarctic Lands)",
+        "transport": "sea",
+        "latitude": -12.783,
+        "longitude": 45.257,
+        "coordinatesSource": "GeoNames 921900",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2027-12-31T04:25:31Z",
+            "place": "Dzaoudzi (Mayotte)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 89,
+            "t": "2028-01-21T11:19:02Z",
+            "place": "Tromelin (French Southern and Antarctic Lands)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Dzaoudzi for Tromelin (French Southern and Antarctic Lands)."
+      },
+      {
+        "id": "leg-16",
+        "tA": "2028-01-21T11:19:02Z",
+        "tB": "2028-01-27T07:32:22Z",
+        "fromName": "Tromelin (French Southern and Antarctic Lands)",
+        "toName": "Saint-Gilles (Réunion)",
+        "transport": "sea",
+        "latitude": -15.892,
+        "longitude": 54.523,
+        "coordinatesSource": "GeoNames 933907",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2028-01-21T11:19:02Z",
+            "place": "Tromelin (French Southern and Antarctic Lands)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 65,
+            "t": "2028-01-27T07:32:22Z",
+            "place": "Saint-Gilles (Réunion)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Tromelin for Saint-Gilles (Réunion)."
+      },
+      {
+        "id": "leg-17",
+        "tA": "2028-01-27T07:32:22Z",
+        "tB": "2028-02-21T14:02:26Z",
+        "fromName": "Saint-Gilles (Réunion)",
+        "toName": "Europa (French Southern and Antarctic Lands)",
+        "transport": "sea",
+        "latitude": -21.06,
+        "longitude": 55.22,
+        "coordinatesSource": "Wikidata Q3398547",
+        "sentenceCharIdx": [
+          0
+        ],
+        "anchors": [
+          {
+            "charIdx": 0,
+            "t": "2028-01-27T07:32:22Z",
+            "place": "Saint-Gilles (Réunion)",
+            "kind": "depart"
+          },
+          {
+            "charIdx": 91,
+            "t": "2028-02-21T14:02:26Z",
+            "place": "Europa (French Southern and Antarctic Lands)",
+            "kind": "arrive"
+          }
+        ],
+        "text": "The next official leg leaves Saint-Gilles for Europa (French Southern and Antarctic Lands)."
+      },
+      {
+        "id": "leg-18",
         "tA": "2028-02-21T14:02:26Z",
         "tB": "2028-05-31T22:50:43Z",
-        "fromName": "Europa",
+        "fromName": "Europa (French Southern and Antarctic Lands)",
         "toName": "La Rochelle",
-        "latitude": -22.367,
-        "longitude": 40.367,
+        "transport": "sea",
+        "latitude": -22.35,
+        "longitude": 40.36,
+        "coordinatesSource": "GeoNames 933909",
         "sentenceCharIdx": [
           0
         ],
@@ -276,7 +550,7 @@
           {
             "charIdx": 0,
             "t": "2028-02-21T14:02:26Z",
-            "place": "Europa",
+            "place": "Europa (French Southern and Antarctic Lands)",
             "kind": "depart"
           },
           {
@@ -286,15 +560,20 @@
             "kind": "arrive"
           }
         ],
-        "text": "The last official leg leaves Europa and returns to La Rochelle."
+        "text": "The next official leg leaves Europa and returns to La Rochelle."
       },
       {
-        "id": "leg-10",
+        "id": "leg-19",
         "tA": "2028-05-31T22:50:43Z",
         "fromName": "La Rochelle",
         "toName": "Saint-Maur",
-        "latitude": 46.159,
+        "transport": "road",
+        "latitude": 46.163,
         "longitude": -1.152,
+        "coordinatesSource": "GeoNames 3006787",
+        "toLatitude": 46.807,
+        "toLongitude": 1.639,
+        "toCoordinatesSource": "GeoNames 2978184",
         "sentenceCharIdx": [
           0
         ],
@@ -306,7 +585,7 @@
             "kind": "depart"
           }
         ],
-        "text": "The expedition returns from La Rochelle to Saint-Maur, completing the voyage."
+        "text": "The last official leg returns by road from La Rochelle to Saint-Maur, completing the voyage."
       }
     ]
   }

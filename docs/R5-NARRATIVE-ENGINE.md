@@ -26,23 +26,39 @@ Les 18 chapitres (`leg-0` à `leg-17`) sont lus dans
 pas de vitesse, de durée de mer ni de distance absente du fichier. Les étapes
 en avion n'ont pas de mille.
 
-## Dix étapes officielles de 2027
+## Vingt étapes officielles de 2027
 
-Les dix étapes ne reçoivent pas une part de `38747`. Chacune porte les
-chapitres simulés qu'elle regroupe, et la somme officielle reste à part.
+Le voyage part de Saint-Maur et y revient, en vingt étapes. L'association
+Berry-Mappemonde a confirmé cette liste le 25 décembre 2026. Les étapes ne
+reçoivent pas une part de `38747`, et la somme officielle reste à part.
 
-| Étape | Chapitres simulés | Sens |
-|---|---|---|
-| `2027-01` | `leg-0` | Méditerranée |
-| `2027-02` | `leg-1` | Atlantique |
-| `2027-03` | `leg-2` `leg-3` `leg-4` | Caraïbes |
-| `2027-04` | `leg-5` | Guyane |
-| `2027-05` | `leg-6` `leg-7` `leg-8` `leg-9` | Atlantique nord |
-| `2027-06` | `leg-10` | Pacifique |
-| `2027-07` | `leg-11` `leg-12` | Océanie |
-| `2027-08` | `leg-13` | Océan Indien |
-| `2027-09` | `leg-14` `leg-15` `leg-16` | Îles Éparses |
-| `2027-10` | `leg-17` | Retour à La Rochelle |
+| Étape | De | À | Transport | Chapitre simulé |
+|---|---|---|---|---|
+| `2027-01` | Saint-Maur | La Rochelle | route | aucun |
+| `2027-02` | La Rochelle | Ajaccio | mer | `leg-0` |
+| `2027-03` | Ajaccio | Fort-de-France | mer | `leg-1` |
+| `2027-04` | Fort-de-France | Pointe-à-Pitre | mer | `leg-2` |
+| `2027-05` | Pointe-à-Pitre | Gustavia | mer | `leg-3` |
+| `2027-06` | Gustavia | Marigot | mer | `leg-4` |
+| `2027-07` | Marigot | Cayenne | mer | `leg-5` |
+| `2027-08` | Cayenne | Halifax | avion | `leg-6` |
+| `2027-09` | Halifax | Saint-Pierre | mer | `leg-7` |
+| `2027-10` | Saint-Pierre | Halifax | mer | `leg-8` |
+| `2027-11` | Halifax | Cayenne | avion | `leg-9` |
+| `2027-12` | Cayenne | Papeete | mer | `leg-10` |
+| `2027-13` | Papeete | Mata-Utu | mer | `leg-11` |
+| `2027-14` | Mata-Utu | Nouméa | mer | `leg-12` |
+| `2027-15` | Nouméa | Dzaoudzi | mer | `leg-13` |
+| `2027-16` | Dzaoudzi | Tromelin | mer | `leg-14` |
+| `2027-17` | Tromelin | Saint-Gilles | mer | `leg-15` |
+| `2027-18` | Saint-Gilles | Europa | mer | `leg-16` |
+| `2027-19` | Europa | La Rochelle | mer | `leg-17` |
+| `2027-20` | La Rochelle | Saint-Maur | route | aucun |
+
+Les deux étapes par la route n'ont pas leur propre chapitre. La simulation
+raconte la route jusqu'à La Rochelle au début de `leg-0`, et elle s'arrête à
+La Rochelle. La distance et l'heure d'arrivée de ces deux étapes restent
+vides, faute de source.
 
 ## Durées
 
