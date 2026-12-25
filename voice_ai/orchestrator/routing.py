@@ -225,8 +225,21 @@ def wants_narration(text: str) -> bool:
 
 
 # Whole utterances the open PSTN menu treats as digit 2, after accents are
-# folded. Longer sentences stay on the normal router.
-_MENU_STORY_UTTERANCES = frozenset({"story", "the story", "recit", "le recit"})
+# folded. The greeting says "the expedition story" and "le récit de
+# l'expédition", so callers repeat both. Longer sentences stay on the normal
+# router.
+_MENU_STORY_UTTERANCES = frozenset(
+    {
+        "story",
+        "the story",
+        "expedition story",
+        "the expedition story",
+        "recit",
+        "le recit",
+        "recit de l expedition",
+        "le recit de l expedition",
+    }
+)
 # Longest first, so "raconte-moi" is not cut down to "raconte".
 # Polite words a caller may put around the menu word. They are matched on
 # whole words after ``_fold_accents(normalize_utterance(...))``.
@@ -242,6 +255,35 @@ _MENU_LEADING = (
     "oui",
     "okay",
     "ok",
+)
+# Ways to ask for the menu word: "I'd like to hear the story", "Je voudrais
+# écouter le récit". They only count when nothing but the menu word is left.
+_MENU_ASKING = (
+    "i would like",
+    "i d like",
+    "i want",
+    "i ll take",
+    "can i",
+    "could i",
+    "can you",
+    "could you",
+    "let s go with",
+    "let s hear",
+    "to hear",
+    "hear",
+    "have",
+    "give me",
+    "play",
+    "je voudrais",
+    "je veux",
+    "j aimerais",
+    "je prends",
+    "donnez-moi",
+    "donne-moi",
+    "donnez moi",
+    "donne moi",
+    "ecouter",
+    "entendre",
 )
 _MENU_TRAILING = (
     "s il vous plait",
@@ -279,10 +321,12 @@ def menu_selects_story(text: str) -> bool:
     """True when an open PSTN menu should treat ``text`` as pressing 2.
 
     The menu word is ``story``, ``the story``, ``récit``, or ``le récit``,
-    in any case, with punctuation ignored. A polite word may wrap it:
+    or its full name in the greeting (``the expedition story``), in any case,
+    with punctuation ignored. A polite word may wrap it:
     "Story, please", "Tell me the story", "Le récit, s'il vous plaît",
-    "Raconte-moi le récit", "Yes please, the story". "What's the story
-    with the boat?" and "Tell me the story of the boat" stay on the
+    "Raconte-moi le récit", "Yes please, the story". So may a plain request:
+    "I'd like the story, please", "Je voudrais écouter le récit". "What's the
+    story with the boat?" and "Tell me the story of the boat" stay on the
     normal router.
     """
 
@@ -290,9 +334,19 @@ def menu_selects_story(text: str) -> bool:
         return False
     folded = _fold_accents(normalize_utterance(text))
     # "Yes please, the story": a polite word can come first too.
-    folded = _strip_words(folded, _MENU_LEADING + _MENU_TRAILING, leading=True)
+    folded = _strip_words(folded, _MENU_LEADING + _MENU_ASKING + _MENU_TRAILING, leading=True)
     folded = _strip_words(folded, _MENU_TRAILING, leading=False)
     return bool(folded) and folded in _MENU_STORY_UTTERANCES
+
+
+def menu_names_story(text: str) -> bool:
+    """True when ``text`` holds the menu word, in any sentence.
+
+    That is not always a choice ("What's the story with the boat?"), but the
+    caller may still want the film, so an open menu should stay open.
+    """
+
+    return _contains(_fold_accents(normalize_utterance(text)), ("story", "recit"))
 
 
 def unavailable_topic(text: str) -> bool:

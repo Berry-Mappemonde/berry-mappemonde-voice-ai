@@ -15,10 +15,12 @@ A resume then starts with a short English or French cue.
 DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
 absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
 or ``le récit`` starts the film the same way digit 2 does, including a polite
-"please" / "s'il vous plaît" or a leading "tell me" / "raconte-moi". The first
-spoken turn that does not start the film closes the menu. A turn that only
-switches language leaves the menu open, and the options are repeated in the
-new language. Digits pressed while a turn is still streaming are ignored.
+"please" / "s'il vous plaît", a leading "tell me" / "raconte-moi", or a plain
+request such as "I'd like the story" / "je voudrais le récit". The first
+spoken turn that does not start the film closes the menu, with two exceptions:
+a turn that only switches language, and a turn that names the story without
+choosing it. Those leave the menu open, and the options are repeated in the
+current language. Digits pressed while a turn is still streaming are ignored.
 Every other call ignores DTMF. No payment is taken.
 """
 
@@ -78,6 +80,7 @@ from voice_ai.orchestrator.captain import (
     redact_stored_text,
 )
 from voice_ai.orchestrator.routing import (
+    menu_names_story,
     menu_selects_story,
     story_duration_preference,
     wants_narration,
@@ -89,6 +92,12 @@ from voice_ai.voice.glossary import normalize_lang
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+
+
+def _keeps_menu_open(voice: str) -> bool:
+    """True when an utterance is not a menu choice yet, so 1 and 2 must still work."""
+
+    return language_only_request(voice) or menu_names_story(voice)
 
 
 def _spoken_story_request(voice: str) -> bool:
@@ -353,11 +362,12 @@ class CaptainRelaySession:
         if (
             self._welcome_menu
             and not _spoken_story_request(voice)
-            and not language_only_request(voice)
+            and not _keeps_menu_open(voice)
         ):
             # A question is the caller's choice. Close the menu before the
             # answer streams, so a later digit cannot start the film. A bare
-            # language switch is not a choice, so the menu stays open.
+            # language switch is not a choice, and a sentence that names the
+            # story may still lead to it, so the menu stays open for both.
             self._welcome_menu = False
         prior = [dict(turn) for turn in self.orchestrator.history]
         self.orchestrator.history.append(
@@ -465,9 +475,10 @@ class CaptainRelaySession:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
         menu_kept = (
             self._welcome_menu
-            and language_only_request(voice)
+            and _keeps_menu_open(voice)
             and turn.story_duration is None
             and not turn.start_narration
+            and not turn.crew_transfer
         )
         if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
@@ -481,9 +492,10 @@ class CaptainRelaySession:
         if token:
             await self._send_text(websocket, generation, token, **extra)
         if menu_kept:
-            # The menu was played in the old language: repeat its options.
+            # Played in another language, or missed: repeat the options. The
+            # caller may talk over them, even after a money refusal.
             options = MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
-            await self._send_text(websocket, generation, " " + options, **extra)
+            await self._send_text(websocket, generation, " " + options)
         await self._send_text(websocket, generation, "", last=True, **extra)
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:

@@ -11,14 +11,17 @@ from starlette.testclient import TestClient
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
 from voice_ai.app.twiml import (
+    MENU_OPTIONS_EN,
+    MENU_OPTIONS_FR,
     WELCOME_MENU_EN,
     WELCOME_MENU_FR,
     captain_twiml_problems,
     use_pstn_welcome_menu,
 )
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
-from voice_ai.orchestrator.relay import CaptainRelaySession
-from voice_ai.orchestrator.routing import menu_selects_story
+from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer
+from voice_ai.orchestrator.routing import menu_names_story, menu_selects_story
 
 _CALLER = "+15550001111"
 _MENU_NUMBER = "+15550003333"
@@ -460,6 +463,10 @@ def test_menu_selects_story_accepts_bare_menu_words(phrase: str):
         "Tell me about the voyage",
         "What's the story with the boat?",
         "Tell me the story of the boat",
+        "I don't want the story",
+        "How long is the story?",
+        "Je ne veux pas le récit",
+        "Je voudrais le récit du bateau",
         "a story",
         "stories",
         "please",
@@ -489,6 +496,26 @@ def test_menu_selects_story_rejects_longer_sentences(phrase: str):
     ],
 )
 def test_menu_selects_story_accepts_polite_menu_words(phrase: str):
+    assert menu_selects_story(phrase) is True
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "I'd like the story, please.",
+        "I would like to hear the story",
+        "Can I have the story?",
+        "Could you play the story, please?",
+        "Yes, let's go with the story.",
+        "The expedition story.",
+        "Je voudrais le récit",
+        "Je veux écouter le récit, s'il vous plaît.",
+        "J'aimerais entendre le récit",
+        "Donnez-moi le récit",
+        "Le récit de l'expédition",
+    ],
+)
+def test_menu_selects_story_accepts_plain_requests(phrase: str):
     assert menu_selects_story(phrase) is True
 
 
@@ -580,7 +607,12 @@ async def test_dtmf_ignored_while_a_turn_is_in_flight(orchestrator: CaptainOrche
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("phrase", "lang"),
-    [("Story, please.", "en-US"), ("Le récit, s'il vous plaît.", "fr-FR")],
+    [
+        ("Story, please.", "en-US"),
+        ("Le récit, s'il vous plaît.", "fr-FR"),
+        ("I'd like the story, please", "en-US"),
+        ("Je voudrais le récit", "fr-FR"),
+    ],
 )
 async def test_open_menu_polite_story_starts_narration(
     orchestrator: CaptainOrchestrator, phrase: str, lang: str
@@ -650,3 +682,90 @@ async def test_language_switch_with_a_question_still_closes_the_menu(
     finally:
         await session.aclose()
 
+
+
+@pytest.mark.parametrize(
+    ("phrase", "named"),
+    [
+        ("What's the story with the boat?", True),
+        ("I don't want the story", True),
+        ("Le RÉCIT dure combien de temps ?", True),
+        ("What is the history of the boat?", False),
+        ("Where is the boat?", False),
+    ],
+)
+def test_menu_names_story_matches_the_whole_word_only(phrase: str, named: bool):
+    assert menu_names_story(phrase) is named
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phrase", "lang", "options"),
+    [
+        ("Tell me the story of the boat", "en-US", MENU_OPTIONS_EN),
+        ("Le récit dure combien de temps ?", "fr-FR", MENU_OPTIONS_FR),
+    ],
+)
+async def test_naming_the_story_keeps_the_menu_open(
+    orchestrator: CaptainOrchestrator, phrase: str, lang: str, options: str
+):
+    """The caller gets an answer, hears the options again, and 2 still works."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, phrase, lang)
+        assert session._welcome_menu is True
+        answer, repeated = [item["token"] for item in socket.sent if item.get("token")]
+        assert answer.strip()
+        assert repeated.strip() == options
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        assert session.preferences is not None
+        assert session.preferences.get("mode") == "story"
+        assert session._stream_task is not None
+        assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_options_after_a_money_refusal_can_be_interrupted(orchestrator: CaptainOrchestrator):
+    """Only the refusal must be heard to the end, not the menu options after it."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "Do I have to pay for the story?", "en-US")
+        assert session._welcome_menu is True
+        refusal, repeated = [item for item in socket.sent if item.get("token")]
+        assert refusal["interruptible"] is False
+        assert repeated["token"].strip() == MENU_OPTIONS_EN
+        assert "interruptible" not in repeated
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_crew_transfer_does_not_repeat_the_options(
+    orchestrator: CaptainOrchestrator, monkeypatch
+):
+    """The call is leaving for the crew, so nothing may follow the announcement."""
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.0)
+    transfers: dict[str, CrewTransfer] = {}
+    session = CaptainRelaySession(
+        orchestrator,
+        crew_transfers=transfers,
+        call_usage=CallUsage(daily_minutes=1, max_concurrent_calls=1),
+    )
+    session.deadline_at = asyncio.get_running_loop().time() + 60
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "I want to talk to the crew about the story", "en-US")
+        assert session.transfer_sent is True
+        assert session._welcome_menu is False
+        assert MENU_OPTIONS_EN not in _spoken(socket.sent)
+    finally:
+        for transfer in transfers.values():
+            transfer.expiry_timer.cancel()
+        await session.aclose()
