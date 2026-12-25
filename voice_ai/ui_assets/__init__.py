@@ -21,7 +21,8 @@ def mount_ui_assets(application: FastAPI) -> None:
 
     # Python 3.12's own table has no .woff2 or .webp, and the slim image has no
     # /etc/mime.types to add them, so without this the fonts and the WebP art
-    # would go out without their real types.
+    # would go out without their real types. Register here (not at import time)
+    # so the side effect stays local to this function.
     mimetypes.add_type("font/woff2", ".woff2")
     mimetypes.add_type("image/webp", ".webp")
     if any(getattr(route, "path", None) == ASSETS_PATH for route in application.routes):
