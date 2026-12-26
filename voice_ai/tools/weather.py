@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from voice_ai.narrative.coast import nm_between
 from voice_ai.tools.catalog import Stop, load_expedition
 from voice_ai.tools.grounding import ToolResult, json_number, make_result, number_token
+from voice_ai.tools.route import parse_now
 from voice_ai.tools.snapshots import (
     SnapshotRecord,
     _blank_snapshot,
@@ -14,11 +17,17 @@ from voice_ai.tools.snapshots import (
     resolve_snapshot_dir,
 )
 from voice_ai.tools.speech import snapshot_status
-from voice_ai.worker.snapshot import GRIB_SUMMARY_NAME, SEA_STATE_NAME
+from voice_ai.upstream.units import parse_strict_utc
+from voice_ai.worker.snapshot import GFS_CYCLE_HOURS, GRIB_SUMMARY_NAME, SEA_STATE_NAME
 
 _TOOL = "get_boat_position_and_weather"
 # "Near" a stop on the route. Beyond this the answer gives coordinates instead.
 _NEAR_NM = 10.0
+# The updater runs when the container starts and then at 00, 06, 12, and 18 UTC
+# (scripts/start.sh), so a healthy report is at most six hours old. The margin
+# is for the run itself: two requests that may each wait half a minute or more.
+MAX_REPORT_AGE = timedelta(hours=GFS_CYCLE_HOURS, minutes=15)
+_CLOCK_SKEW = timedelta(minutes=2)
 _NO_POSITION = ("I don't have the boat's position.", "Je n'ai pas la position du bateau.")
 
 
@@ -26,6 +35,7 @@ def get_boat_position_and_weather(
     *,
     snapshot_dir: str | Any = None,
     include_pressure: bool = False,
+    now: str | None = None,
 ) -> ToolResult:
     """Say where the boat is and what the sea and the wind are doing.
 
@@ -33,16 +43,20 @@ def get_boat_position_and_weather(
     exact readings stay in the facts, next to the ``rounded`` ones that are
     spoken. A stop is named only when the route data puts it within
     ``_NEAR_NM``. An old, missing, or unreadable file is announced first; a fresh
-    one is not mentioned. The combined ``stale`` flag is false only when both
-    snapshots are readable and both are marked fresh. The pressure is spoken only
-    with ``include_pressure``.
+    one is not mentioned. A file is old when the updater marked it stale, or when
+    ``fetched_at`` is missing, invalid, or more than ``MAX_REPORT_AGE`` before
+    ``now``, because an updater that has stopped marks nothing. The combined
+    ``stale`` flag is false only when both files are readable and fresh. The
+    pressure is spoken only with ``include_pressure``. ``now`` is the current
+    time unless the data is a packaged sample with its own date.
     """
 
     directory = resolve_snapshot_dir(snapshot_dir)
     if directory is None:
         return _unavailable(snapshot_dir_set=False)
-    sea = read_local_snapshot(directory, SEA_STATE_NAME)
-    wind = read_local_snapshot(directory, GRIB_SUMMARY_NAME)
+    moment = parse_now(now)
+    sea = _check_age(read_local_snapshot(directory, SEA_STATE_NAME), moment)
+    wind = _check_age(read_local_snapshot(directory, GRIB_SUMMARY_NAME), moment)
     if not sea.readable and not wind.readable:
         return _unavailable(snapshot_dir_set=True, sea=sea, wind=wind)
 
@@ -117,6 +131,20 @@ def get_boat_position_and_weather(
         include_pressure=include_pressure,
     )
     return make_result(_TOOL, ok=True, facts=facts, en=en, fr=fr)
+
+
+def _check_age(record: SnapshotRecord, moment: datetime) -> SnapshotRecord:
+    """Mark a report stale unless its own timestamp proves that it is recent."""
+
+    if not record.readable or record.stale is not False:
+        return record
+    try:
+        age = moment - parse_strict_utc(record.fetched_at or "")
+    except ValueError:
+        return replace(record, stale=True)
+    if -_CLOCK_SKEW <= age <= MAX_REPORT_AGE:
+        return record
+    return replace(record, stale=True)
 
 
 def _unavailable(

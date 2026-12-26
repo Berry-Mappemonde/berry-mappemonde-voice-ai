@@ -17,6 +17,9 @@ from voice_ai.worker.snapshot import (
     read_snapshot,
 )
 
+# An hour after the "fresh" fixtures and the harness fixtures were fetched.
+NOW = "2026-12-02T07:00:00Z"
+
 
 def _envelope(stale: bool, payload, fetched_at: str = "2026-12-02T06:00:00Z") -> dict:
     return {
@@ -30,7 +33,7 @@ def _envelope(stale: bool, payload, fetched_at: str = "2026-12-02T06:00:00Z") ->
 
 
 def test_fresh_fixture_reports_position_and_weather(grounded):
-    result = get_boat_position_and_weather(snapshot_dir=FRESH)
+    result = get_boat_position_and_weather(snapshot_dir=FRESH, now=NOW)
     assert result.ok is True
     assert result.facts["stale"] is False
     assert result.facts["sea_state"]["stale"] is False
@@ -73,7 +76,7 @@ def test_stale_fixture_keeps_the_old_reading_and_says_so(grounded):
 def test_mixed_freshness_is_not_called_fresh(tmp_path: Path, grounded):
     shutil.copy(FRESH / "sea_state.json", tmp_path / "sea_state.json")
     shutil.copy(STALE / "grib_summary.json", tmp_path / "grib_summary.json")
-    result = get_boat_position_and_weather(snapshot_dir=tmp_path)
+    result = get_boat_position_and_weather(snapshot_dir=tmp_path, now=NOW)
     assert result.ok is True
     assert result.facts["stale"] is True
     assert result.facts["sea_state"]["stale"] is False
@@ -122,7 +125,7 @@ def test_unreadable_snapshot_is_not_fresh(grounded):
 
 
 def test_harness_fixtures_have_weather_without_a_position(grounded):
-    result = get_boat_position_and_weather(snapshot_dir=HARNESS)
+    result = get_boat_position_and_weather(snapshot_dir=HARNESS, now=NOW)
     assert result.ok is True
     assert result.facts["stale"] is False
     assert result.facts["position"] is None
@@ -141,7 +144,7 @@ def test_snapshot_dir_env_and_explicit_override(monkeypatch, tmp_path: Path, gro
     assert missing.facts["snapshot_dir_set"] is True
     grounded(missing)
 
-    fresh = get_boat_position_and_weather(snapshot_dir=FRESH)
+    fresh = get_boat_position_and_weather(snapshot_dir=FRESH, now=NOW)
     assert fresh.facts["stale"] is False
     grounded(fresh)
 
@@ -166,7 +169,7 @@ def test_weather_reads_through_the_worker(monkeypatch, grounded):
         return read_snapshot(directory, name)
 
     monkeypatch.setattr("voice_ai.tools.snapshots.read_snapshot", spy)
-    result = get_boat_position_and_weather(snapshot_dir=FRESH)
+    result = get_boat_position_and_weather(snapshot_dir=FRESH, now=NOW)
     assert {name for _, name in calls} == {SEA_STATE_NAME, GRIB_SUMMARY_NAME}
     assert all(path == FRESH for path, _ in calls)
     grounded(result)

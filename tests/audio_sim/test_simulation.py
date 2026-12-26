@@ -108,7 +108,9 @@ def test_replay_matches_captain_tools(demo: Path) -> None:
     ]
     spoken = " ".join(cue[2] for cue in _parse_srt(_load(demo, "captain.en.srt")))
     french = " ".join(cue[2] for cue in _parse_srt(_load(demo, "captain.fr.srt")))
-    weather = get_boat_position_and_weather(snapshot_dir=default_snapshot_dir())
+    weather = get_boat_position_and_weather(
+        snapshot_dir=default_snapshot_dir(), now="2026-12-02T12:00:00Z"
+    )
     stops = get_next_stops(now="2026-12-02T12:00:00Z")
     facts = get_expedition_facts()
     assert weather.spoken["en"] in spoken
