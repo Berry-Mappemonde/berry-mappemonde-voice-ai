@@ -421,6 +421,8 @@ class CaptainRelaySession:
                 # The key stopped the audio, and the film queued behind it is lost.
                 await self._cancel_stream()
                 self._rewind_unheard_film()
+                # An interrupt may cancel the new task before it has started.
+                self._resume_after_answer = True
                 self._stream_task = asyncio.create_task(
                     self._narrate(websocket, self._generation)
                 )

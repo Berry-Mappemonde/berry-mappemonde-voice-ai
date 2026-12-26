@@ -7,6 +7,7 @@ film does not skip the sentences that were queued behind the greeting.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from xml.etree import ElementTree
@@ -273,9 +274,31 @@ async def test_a_key_over_the_notice_restarts_the_story_with_it(call: _Call) -> 
     before = len(call.socket.sent)
     call.sleeper.slept.clear()
     await call.send(type="dtmf", digit="5")
-    await call.sleeper.slept.wait()
+    await asyncio.wait_for(call.sleeper.slept.wait(), timeout=5)
     said = [token for token in _tokens(call.socket.sent[before:]) if token]
     assert said[:2] == [f"{NOTICE_EN} {LINES[0]}", LINES[1]]
+
+
+@pytest.mark.asyncio
+async def test_the_story_comes_back_when_an_interrupt_follows_the_key(call: _Call) -> None:
+    await call.setup()
+    call.session._intro_at = call.clock.now() - 1
+    await call.send(type="dtmf", digit="5")
+    await call.interrupt("Captain speaking.")
+    said = await call.ask()
+    assert said[0].startswith(f"{NOTICE_EN} ")
+    assert [line for line in said if line in LINES] == LINES
+
+
+@pytest.mark.asyncio
+async def test_a_long_remark_that_began_over_the_notice_brings_it_back(call: _Call) -> None:
+    """The prompt arrives after the greeting, but the caller started before its notice ended."""
+
+    remark = "Hello Captain, I am calling because my son would love to know who the cook is"
+    await call.setup(mode="chat")
+    call.clock.advance(1 + estimate_spoken_seconds(remark, words_per_minute=230))
+    assert call.session._intro_age() > 4.4
+    assert (await call.ask(remark))[0].startswith(NOTICE_EN)
 
 
 @pytest.mark.asyncio
@@ -287,7 +310,7 @@ async def test_unknown_words_during_the_notice_count_as_a_cut(call: _Call) -> No
     assert (await call.ask())[0].startswith(NOTICE_EN)
 
 
-@pytest.mark.parametrize("heard", ["C", "Cap", "I am", "I am the"])
+@pytest.mark.parametrize("heard", ["C", "Cap", "I am", "I am the", "I am an AI"])
 @pytest.mark.asyncio
 async def test_a_few_letters_long_after_the_greeting_are_not_the_greeting(
     call: _Call, heard: str
