@@ -687,7 +687,7 @@
           <li data-say>Where’s the boat now?</li>
           <li data-say>What’s the next stop?</li>
           <li data-say>Tell me the story in 3 minutes</li>
-          <li lang="fr" data-say data-lang-fr="en">Pouvez-vous parler français ?</li>
+          <li data-say>Can you speak French?</li>
         </ul>
       </div>
     </main>
@@ -774,8 +774,8 @@
       'Where’s the boat now?': 'Où est le bateau en ce moment\u00a0?',
       'What’s the next stop?': 'Quelle est la prochaine escale\u00a0?',
       'Tell me the story in 3 minutes': 'Racontez-moi le voyage en 3 minutes',
-      // In French, the language chip offers the other language: English.
-      'Pouvez-vous parler français ?': 'Do you speak English?',
+      // Speech to text listens in the call's language, so each side asks for the other in its own.
+      'Can you speak French?': 'Pouvez-vous parler anglais\u00a0?',
       'You’re talking to an AI · Not for navigation': 'Vous parlez à une IA · Ne pas utiliser pour naviguer',
       'Loading…': 'Chargement…',
       'Running a security check…': 'Vérification de sécurité…',
@@ -820,19 +820,14 @@
     const say = (text) => (language.dataset.value === 'fr' && FR[text]) || text;
 
     // Sets the markup strings, the tab title and the page language. The English
-    // originals are kept in data-say / data-say-label the first time round. A
-    // data-lang-fr element (the language chip) takes that language in French.
+    // originals are kept in data-say / data-say-label the first time round.
     function translateMarkup() {
       const french = language.dataset.value === 'fr';
       document.documentElement.lang = french ? 'fr' : 'en';
       document.title = say('Call the Captain');
       for (const element of document.querySelectorAll('[data-say]')) {
         element.dataset.say ||= element.textContent;
-        element.dataset.langEn ??= element.getAttribute('lang') ?? '';
         element.textContent = say(element.dataset.say);
-        const lang = french ? element.dataset.langFr : element.dataset.langEn;
-        if (lang) element.lang = lang;
-        else element.removeAttribute('lang');
       }
       for (const element of document.querySelectorAll('[data-say-label]')) {
         element.dataset.sayLabel ||= element.getAttribute('aria-label');

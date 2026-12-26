@@ -421,16 +421,20 @@ def test_french_entries_are_translations() -> None:
 def test_the_language_suggestion_switches_the_call() -> None:
     """Saying the page's language chip gets the other language, from either side.
 
-    Speech to text repeats the call's current language on each prompt, so only
-    the phrase itself can ask for the switch.
+    Speech to text listens in the call's current language, so each suggestion
+    has to be in the language of the page it is shown on.
     """
 
     page = _page()
-    chips = re.findall(r"<li [^>]*data-lang-fr[^>]*>([^<]+)</li>", page)
-    assert len(chips) == 1
-    english_side, french_side = chips[0], _french_table(_script(page))[chips[0]]
-    assert prompt_language({"lang": "en-US"}, english_side) == "fr-FR", english_side
-    assert prompt_language({"lang": "fr-FR"}, french_side) == "en-US", french_side
+    chips = re.search(r'<ul class="chips"[^>]*>(.*?)</ul>', page, re.DOTALL)
+    assert chips is not None
+    assert " lang=" not in chips[1], "a suggestion is in another language than the call"
+    english = re.findall(r"<li [^>]*>([^<]+)</li>", chips[1])
+    table = _french_table(_script(page))
+    asks_french = [text for text in english if prompt_language({}, text) == "fr-FR"]
+    asks_english = [table[text] for text in english if prompt_language({}, table[text]) == "en-US"]
+    assert asks_french == ["Can you speak French?"]
+    assert asks_english == ["Pouvez-vous parler anglais\u00a0?"]
 
 
 # --- planted gaps: each must be reported ----------------------------------------------------

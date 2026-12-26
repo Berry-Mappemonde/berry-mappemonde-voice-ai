@@ -569,7 +569,7 @@ def render_storyboard(sim: Simulation, cues: list[Cue], trace: dict[str, object]
                 "is replaced by the logbook fallback before it is spoken."
             ),
             (
-                "\"Parlez français.\" emits one language frame, "
+                "\"Can you speak French?\" emits one language frame, "
                 "`ttsLanguage` and `transcriptionLanguage` both `fr-FR`."
             ),
             (
