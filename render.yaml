@@ -33,6 +33,8 @@ services:
         sync: false
       - key: TWILIO_PHONE_NUMBER
         sync: false
+      - key: PSTN_WELCOME_MENU_NUMBER
+        sync: false
       - key: TWILIO_TWIML_APP_SID
         sync: false
       - key: TWILIO_API_KEY_SID

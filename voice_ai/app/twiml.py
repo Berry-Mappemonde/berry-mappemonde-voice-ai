@@ -36,6 +36,19 @@ from voice_ai.voice import profile as voice_profile
 WELCOME_GREETING = "Captain speaking"
 WELCOME_GREETING_EN = "Captain speaking. Welcome aboard Berry-Mappemonde."
 WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
+# PSTN welcome menu greetings (when no mode is pre-selected)
+MENU_OPTIONS_EN = (
+    "To chat or ask a question, press 1 or simply speak. "
+    "For the expedition story, say story or press 2."
+)
+MENU_OPTIONS_FR = (
+    "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
+    "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
+)
+WELCOME_MENU_EN = "Captain speaking. Welcome aboard Berry-Mappemonde. " + MENU_OPTIONS_EN
+WELCOME_MENU_FR = (
+    "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde. " + MENU_OPTIONS_FR
+)
 TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"
 PRIMARY_LANGUAGE = "en-US"
@@ -54,6 +67,7 @@ VOICE_ID_EN_ENV = "ELEVENLABS_VOICE_ID_EN"
 VOICE_ID_FR_ENV = "ELEVENLABS_VOICE_ID_FR"
 LEGACY_VOICE_ID_ENV = "ELEVENLABS_VOICE_ID"
 PUBLIC_BASE_URL_ENV = "PUBLIC_BASE_URL"
+PSTN_WELCOME_MENU_NUMBER_ENV = "PSTN_WELCOME_MENU_NUMBER"
 _VOICE_SETTING_ENVS = (
     ("ELEVENLABS_STABILITY", "stability"),
     ("ELEVENLABS_SIMILARITY", "similarity"),
@@ -180,6 +194,36 @@ async def call_parameters_from_request(request: Request) -> dict[str, str]:
     return call_parameters(values)
 
 
+def configured_welcome_menu_number() -> str | None:
+    """Return the ``PSTN_WELCOME_MENU_NUMBER`` setting, or ``None`` unless it is E.164."""
+    number = _env(PSTN_WELCOME_MENU_NUMBER_ENV)
+    return number if is_e164(number) else None
+
+
+def use_pstn_welcome_menu(
+    *,
+    called: object,
+    caller: object,
+    mode: str | None,
+    call_type: object = None,
+) -> bool:
+    """True when this inbound PSTN call should wait for the DTMF welcome menu.
+
+    The menu is only for the ``PSTN_WELCOME_MENU_NUMBER`` setting when ``mode`` is
+    absent. ``/call`` always sends ``mode``, and every other number keeps the direct
+    start. So does every call when the setting is blank or not E.164.
+    """
+
+    if mode is not None or call_type not in (None, "PSTN"):
+        return False
+    return (
+        isinstance(called, str)
+        and called == configured_welcome_menu_number()
+        and isinstance(caller, str)
+        and is_e164(caller)
+    )
+
+
 def call_seconds(params: Mapping[str, str], baseline: float) -> int:
     """Resolve the same hangup budget for the WebRTC page and the relay."""
     duration = params.get("duration")
@@ -197,6 +241,8 @@ def build_captain_twiml(
     mode: str | None = None,
     duration: str | None = None,
     crew_transfer: bool = False,
+    called: str | None = None,
+    caller: str | None = None,
 ) -> str:
     """Return the live Captain TwiML built from the v4 bilingual voice profile.
 
@@ -204,16 +250,23 @@ def build_captain_twiml(
     ``<ConversationRelay>`` language, and the primary ``<Language>``. The other
     language stays on the following ``<Language>`` element. The validated call
     preferences are forwarded in Twilio's ``setup.customParameters``.
+
+    A mode-less inbound call to ``PSTN_WELCOME_MENU_NUMBER`` hears the DTMF menu
+    (1 chat, 2 story). ``/call`` passes ``mode`` and keeps the direct greeting.
     """
     profiles = load_captain_voices()
     params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
     code = params.get("lang")
+    menu = use_pstn_welcome_menu(called=called, caller=caller, mode=params.get("mode"))
     if code == "fr":
         primary, secondary = profiles.french, profiles.english
-        greeting = WELCOME_GREETING_FR
+        greeting = WELCOME_MENU_FR if menu else WELCOME_GREETING_FR
     else:
         primary, secondary = profiles.english, profiles.french
-        greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
+        if menu:
+            greeting = WELCOME_MENU_EN
+        else:
+            greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
     attributes = voice_profile.conversation_relay_attributes(
         websocket_url=websocket_url,
         profiles=profiles,
@@ -307,6 +360,10 @@ def captain_twiml_problems() -> list[str]:
             build_captain_twiml(websocket_url="wss://voice.invalid/ws?token=probe")
         except (TypeError, ValueError) as exc:
             problems.append(f"the ElevenLabs voice profile cannot be built ({exc})")
+    if _env(PSTN_WELCOME_MENU_NUMBER_ENV) and configured_welcome_menu_number() is None:
+        problems.append(
+            f"{PSTN_WELCOME_MENU_NUMBER_ENV} is not an E.164 number, so calls skip the menu"
+        )
     return problems
 
 

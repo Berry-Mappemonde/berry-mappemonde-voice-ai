@@ -28,6 +28,7 @@ cp .env.staging.example .env.staging
 Fill in `.env.staging`:
 
 - the Account SID, auth token, number, TwiML App SID and (for browser calls) API key from the staging account
+- the same number as `PSTN_WELCOME_MENU_NUMBER` to hear the welcome menu, or blank to start calls directly
 - a Gemini key of your own from Google AI Studio
 - the same two ElevenLabs voice IDs production uses
 
