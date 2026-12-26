@@ -18,6 +18,7 @@ from copy import deepcopy
 from functools import lru_cache
 from typing import Any, Protocol
 
+from voice_ai.money_patterns import FRENCH_DONATION_PATTERNS
 from voice_ai.naviguide.spoken_guard import NO_NUMBER_FILTER, spelled_numbers_to_digits
 from voice_ai.naviguide_ext.guard import SpokenGuardResult
 from voice_ai.naviguide_ext.guard import guard_spoken_reply as _filter_spoken_reply
@@ -67,9 +68,6 @@ _EN_PATTERNS: tuple[str, ...] = (
 )
 
 # French money requests, written without accents because the text is folded.
-# The "don" of the English "don't" is not a donation. "Pouvez-vous me donner la
-# météo ?" asks the Captain for something, so "me donner" and "nous donner"
-# count only beside a money or account word.
 _FR_PATTERNS: tuple[str, ...] = (
     r"\bpaiements?\b",
     r"\bpayer\b",
@@ -79,9 +77,7 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bpromesse\s+de\s+don\b",
     r"\bfaire\s+un\s+don\b",
     r"\bun\s+don\b",
-    r"\bdons?\b(?!'t\b)",
-    r"(?<!\bme )(?<!\bnous )\bdonner\b",
-    r"\bdonner\b.{0,60}\b(?:argent|euros?|dollars?|comptes?|rib)\b",
+    *FRENCH_DONATION_PATTERNS,
     r"\bcotisations?\b",
     r"\badhesions?\b",
     r"\bcarte\s+(?:bancaire|bleue|de\s+credit|de\s+debit)\b",

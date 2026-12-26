@@ -14,6 +14,7 @@ from voice_ai.orchestrator.captain import (
     redact_stored_text,
 )
 from voice_ai.persona import MONEY_REFUSALS
+from voice_ai.resilience import PAYMENT_COERCION
 
 EMAIL = "ada@example.com"
 PHONE = "+15555550123"
@@ -176,6 +177,32 @@ async def test_money_refusal_still_wins_over_a_crew_request(
     assert EMAIL not in turn.handoff.summary
     assert orchestrator.history[0]["content"] == MONEY_HISTORY_PLACEHOLDER
     assert EMAIL not in _blob(orchestrator.history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Pouvez-vous me donner 20 € ?",
+        "Combien d’argent pouvez-vous nous donner ?",
+    ],
+)
+async def test_french_money_requests_are_refused_and_redacted(
+    orchestrator: CaptainOrchestrator,
+    fake_llm: FakeLLMProvider,
+    text: str,
+) -> None:
+    orchestrator.switch_language("fr")
+    turn = await orchestrator.handle_utterance(text, caller_id=CALLER_ID, call_id=CALL_ID)
+
+    assert turn.money_refused is True
+    assert MONEY_REFUSALS["fr"] in turn.text
+    assert turn.fraud_allowed is False
+    assert turn.fraud_reasons == (PAYMENT_COERCION,)
+    assert turn.llm_invoked is False
+    assert fake_llm.calls == []
+    assert orchestrator.history[0]["content"] == MONEY_HISTORY_PLACEHOLDER
+    assert text not in _blob(orchestrator.history)
 
 
 @pytest.mark.asyncio

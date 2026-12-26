@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from voice_ai.money_patterns import FRENCH_DONATION_PATTERNS
 from voice_ai.resilience.caller_hash import hash_caller_id
 
 logger = logging.getLogger(__name__)
@@ -79,10 +80,7 @@ _PAYMENT_PARTS = (
     r"\bpaiements?\b",
     r"\bfaire\s+un\s+don\b",
     r"\bpromesse\s+de\s+don\b",
-    # Same rule as ``persona.guard``: not "don't", nor a bare "me donner".
-    r"\bdons?\b(?!'t\b)",
-    r"(?<!\bme )(?<!\bnous )\bdonner\b",
-    r"\bdonner\b.{0,60}\b(?:argent|euros?|dollars?|comptes?|rib)\b",
+    *FRENCH_DONATION_PATTERNS,
     r"\bcotisations?\b",
     r"\badhesions?\b",
 )
