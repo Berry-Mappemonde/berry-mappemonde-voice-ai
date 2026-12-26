@@ -282,6 +282,10 @@ def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
     assert switch["idempotent"] is True
     assert switch["answered_in"] == "fr"
     assert body["language"] == "fr"
+    # Asked in English while the call is in English: speech to text would not understand French yet.
+    # The repeat comes once the call is in French, and must change nothing.
+    asked = [turn["text"] for turn in body["turns"] if turn["kind"] == "caller"]
+    assert asked[:2] == ["Can you speak French?", "Parlez français."]
     answer = next(
         turn for turn in body["turns"] if turn["tool_name"] == "get_boat_position_and_weather"
     )

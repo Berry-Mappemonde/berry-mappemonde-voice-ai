@@ -87,7 +87,7 @@ SCENARIOS: tuple[Scenario, ...] = (
         beat=3,
         title="Mid-call EN → FR Switch",
         clock="1:35–2:15",
-        caller="Parlez français.",
+        caller="Can you speak French?",
         summary=(
             "Switch from English to French, ignore a repeated switch, "
             "and answer the next question in French."
@@ -334,11 +334,13 @@ async def _beat_weather(orchestrator: CaptainOrchestrator) -> dict[str, Any]:
 
 async def _beat_language(orchestrator: CaptainOrchestrator) -> dict[str, Any]:
     before = orchestrator.language
-    phrase = "Parlez français."
-    turns = [_caller(phrase), await _speak(orchestrator, phrase)]
+    # Speech to text listens in the call's language, so the first request is in English.
+    request = "Can you speak French?"
+    turns = [_caller(request), await _speak(orchestrator, request)]
     after_first = orchestrator.language
-    turns.append(_caller(phrase))
-    turns.append(await _speak(orchestrator, phrase))
+    repeat = "Parlez français."
+    turns.append(_caller(repeat))
+    turns.append(await _speak(orchestrator, repeat))
     after_second = orchestrator.language
     question = "Quelle est la météo ?"
     turns.append(_caller(question))
