@@ -20,7 +20,7 @@ from voice_ai.app.twiml import (
 )
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
-from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer
+from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer, RelayReconnect
 from voice_ai.orchestrator.routing import menu_names_story, menu_selects_story
 
 _CALLER = "+15550001111"
@@ -215,12 +215,12 @@ async def test_pstn_voice_question_goes_to_chat_mode(orchestrator: CaptainOrches
                 {"type": "prompt", "voicePrompt": "Where is the boat?", "lang": "en-US", "last": True}
             ),
         )
-        # Wait for the turn to complete
-        if session._stream_task:
-            await session._stream_task
-        # Should process as chat (tool call for boat position)
-        # Mode should not be story
-        assert session.preferences.get("mode") != "story"
+        # A disconnect can happen before the answer finishes streaming.
+        assert session.preferences is not None
+        assert session.preferences.get("mode") == "chat"
+        assert session._stream_task is not None
+        await session._stream_task
+        assert session.preferences.get("mode") == "chat"
     finally:
         await session.aclose()
 
@@ -642,6 +642,55 @@ async def _say(session: CaptainRelaySession, socket: _ListSocket, text: str, lan
     )
     if session._stream_task:
         await session._stream_task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phrase", "lang", "menu_open"),
+    [
+        ("Where is the boat?", "en-US", False),
+        ("En français, où est le bateau en ce moment ?", "fr-FR", False),
+        ("En français", "fr-FR", True),
+        ("How long is the story?", "en-US", True),
+    ],
+)
+async def test_spoken_menu_choice_survives_reconnect(
+    orchestrator: CaptainOrchestrator, phrase: str, lang: str, menu_open: bool
+):
+    """A new socket for the same call accepts 2 only if the menu was still open."""
+    first = CaptainRelaySession(orchestrator.fork_call())
+    socket = _ListSocket()
+    try:
+        await first.on_message(socket, _pstn_setup())
+        await _say(first, socket, phrase, lang)
+        assert first._welcome_menu is menu_open
+        assert first.preferences is not None
+    finally:
+        await first.aclose()
+
+    now = asyncio.get_running_loop().time()
+    reconnect = RelayReconnect(
+        first.call_id, first.preferences, deadline_at=now + 60, expires_at=now + 30
+    )
+    resumed = CaptainRelaySession(orchestrator.fork_call(), reconnect=reconnect)
+    socket = _ListSocket()
+    try:
+        await resumed.on_message(socket, _pstn_setup(connectionType="reconnect"))
+        assert resumed.history[0]["content"] == phrase
+        assert resumed.language == lang
+        assert resumed.preferences is not None
+        assert resumed._welcome_menu is menu_open
+        assert resumed._stream_task is None
+        await resumed.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        if menu_open:
+            assert resumed.preferences["mode"] == "story"
+            assert resumed._stream_task is not None
+        else:
+            assert resumed.preferences["mode"] == "chat"
+            assert resumed._stream_task is None
+            assert _spoken(socket.sent) == ""
+    finally:
+        await resumed.aclose()
 
 
 @pytest.mark.asyncio

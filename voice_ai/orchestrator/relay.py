@@ -364,11 +364,8 @@ class CaptainRelaySession:
             and not _spoken_story_request(voice)
             and not _keeps_menu_open(voice)
         ):
-            # A question is the caller's choice. Close the menu before the
-            # answer streams, so a later digit cannot start the film. A bare
-            # language switch is not a choice, and a sentence that names the
-            # story may still lead to it, so the menu stays open for both.
-            self._welcome_menu = False
+            # Remember the choice even if the socket drops mid-answer.
+            self._select_menu_chat()
         prior = [dict(turn) for turn in self.orchestrator.history]
         self.orchestrator.history.append(
             {"role": "user", "content": self.orchestrator.stored_user_text(voice)}
@@ -388,8 +385,7 @@ class CaptainRelaySession:
             logger.info("dtmf digit ignored while a turn is in flight")
             return
         if digit == "1":
-            self._welcome_menu = False
-            self.preferences["mode"] = "chat"
+            self._select_menu_chat()
             token = (
                 "Je vous écoute. Que puis-je pour vous ?"
                 if self.language == "fr-FR"
@@ -403,6 +399,12 @@ class CaptainRelaySession:
             await self._begin_menu_story(websocket)
             return
         logger.info("dtmf digit ignored")
+
+    def _select_menu_chat(self) -> None:
+        """Keep chat selected across reconnects for both speech and digit 1."""
+        self._welcome_menu = False
+        if self.preferences is not None:
+            self.preferences["mode"] = "chat"
 
     async def _begin_menu_story(self, websocket: WebSocket) -> None:
         """Start the film the way digit 2 does, and close the menu."""
