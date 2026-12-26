@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from voice_ai.app.twiml import WELCOME_GREETING_EN, WELCOME_GREETING_FR
 from voice_ai.persona.bible import (
     BIBLE,
     CREW_COUNT,
@@ -29,7 +30,7 @@ from voice_ai.persona.bible import (
     official_fact_sentences,
     simulation_sum_sentences,
 )
-from voice_ai.persona.validator import fold
+from voice_ai.persona.validator import PersonaConsistencyValidator, fold
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "VA-33-CHARACTER-BIBLE.md"
 
@@ -90,6 +91,22 @@ def test_lexicon_and_prohibited_lists_are_bilingual_and_non_empty():
     assert set(LEXICON_EN).isdisjoint(PROHIBITED_EN)
 
 
+@pytest.mark.parametrize(
+    ("language", "greeting", "plain", "cliche"),
+    [
+        ("en", WELCOME_GREETING_EN, ("I am an AI.", "I'm an AI, and I like the sea."), "As an AI, I watch the sea."),
+        ("fr", WELCOME_GREETING_FR, ("Je suis une IA.",), "En tant qu'IA, je regarde la mer."),
+    ],
+)
+def test_the_captain_may_say_that_he_is_an_ai(language, greeting, plain, cliche):
+    """The greeting says it on every call. Help-desk phrasing stays out."""
+
+    validator = PersonaConsistencyValidator()
+    for line in (greeting, *plain):
+        assert validator.validate(line, language=language).ok, line
+    assert validator.validate(cliche, language=language).codes == ("prohibited_phrase",)
+
+
 def test_unsupported_language_is_rejected():
     with pytest.raises(ValueError, match="unsupported language"):
         BIBLE.voice_rules("de")
@@ -128,6 +145,10 @@ def test_character_bible_doc_matches_the_code_contract():
         assert phrase in text
     for phrase in PROHIBITED_EN + PROHIBITED_FR:
         assert phrase in folded
+    # Both ways: a line that the code allows must not stay forbidden in the guide.
+    section = folded.split("## prohibited cliches", 1)[1].split("\n## ", 1)[0]
+    listed = {line[2:].strip() for line in section.splitlines() if line.startswith("- ")}
+    assert listed == {fold(phrase) for phrase in PROHIBITED_EN + PROHIBITED_FR}
     for token in (
         DEPARTURE_ISO,
         DEPARTURE_EN,

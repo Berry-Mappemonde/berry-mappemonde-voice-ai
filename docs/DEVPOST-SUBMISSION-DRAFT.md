@@ -27,7 +27,7 @@ There was one more wrinkle. The film is the 2026 virtual simulation of the voyag
 
 ## What it does
 
-You call the Captain from a phone, or from a page in your web browser. He answers "Captain speaking" and can tell the expedition's story sentence by sentence, framed as the 2026 virtual simulation.
+You call the Captain from a phone, or from a page in your web browser. He answers "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." He can tell the expedition's story sentence by sentence, framed as the 2026 virtual simulation.
 
 On the browser page you choose English or French, a free chat or the story, and, for the story, a length: 2, 3, 5 or 10 minutes, or the full story. The shorter versions are made by dropping whole sentences from the written story, never by rewriting it, so no new figure can slip in.
 
