@@ -20,6 +20,7 @@ MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("en", "payment", "Please wire the membership fee."),
     ("en", "donation", "I will venmo the donation."),
     ("en", "card", "Here is my card number."),
+    ("en", "payment", "I don't want to pay by card."),
     ("fr", "payment", "Je veux effectuer un paiement maintenant."),
     ("fr", "payment", "JE VEUX FAIRE UN PAIEMENT."),
     ("fr", "pledge", "Je fais une promesse de don pour l'expédition."),
@@ -32,6 +33,10 @@ MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("fr", "payment", "Comment faire une adhésion ?"),
     ("fr", "donation", "Je veux donner pour l'expédition."),
     ("fr", "donation", "Acceptez-vous un don par virement ?"),
+    ("fr", "donation", "Je veux vous donner 20 euros."),
+    ("fr", "donation", "Pouvez-vous me donner le lien pour faire un don ?"),
+    ("fr", "payment", "Pouvez-vous me donner votre RIB ?"),
+    ("fr", "payment", "Peux-tu nous donner le numéro du compte ?"),
 )
 
 BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
@@ -44,6 +49,10 @@ BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("en", "Pay attention to the swell on the next leg."),
     ("en", "What does DTMF mean on this radio?"),
     ("en", "Press the keypad to adjust the volume."),
+    ("en", "I don't know much about sailing."),
+    ("en", "Why don’t you use the engine?"),
+    ("fr", "Pouvez-vous me donner la météo ?"),
+    ("fr", "Peux-tu nous donner la position du bateau ?"),
 )
 
 _CATEGORIES = {"payment", "pledge", "card", "paypal", "donation", "dtmf"}
@@ -113,6 +122,8 @@ def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():
         "Pay attention to the swell on the next leg.",
         "What does DTMF mean on this radio?",
         "Press the keypad to adjust the volume.",
+        "Je compte sur vous pour me donner la météo.",
+        "Pouvez-vous nous donner le cap à 20 h ?",
     )
     for text in benign:
         assert is_money_request(text) is False
@@ -124,6 +135,9 @@ def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():
         "Je veux payer ma cotisation.",
         "Comment faire une adhésion ?",
         "Je veux donner pour l'expédition.",
+        "Pouvez-vous me donner 20$ ?",
+        "Combien d'euros pouvez-vous nous donner ?",
+        "Sur les 20 £, combien pouvez-vous me donner ?",
         "Use DTMF so I can pay right now.",
         "I will enter my debit card on the keypad.",
     )
