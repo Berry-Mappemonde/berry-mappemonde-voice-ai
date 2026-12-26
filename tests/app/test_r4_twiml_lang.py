@@ -211,11 +211,16 @@ def test_resolve_twiml_lang_ignores_non_strings() -> None:
 
 
 def test_localized_greetings_have_no_digits_and_match_the_constants() -> None:
-    assert WELCOME_GREETING == "Captain speaking"
-    assert WELCOME_GREETING_EN == "Captain speaking. Welcome aboard Berry-Mappemonde."
-    assert WELCOME_GREETING_FR == (
-        "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
+    assert WELCOME_GREETING_EN == (
+        "Captain speaking. I am an AI, and this call is transcribed. "
+        "Welcome aboard Berry-Mappemonde."
     )
+    assert WELCOME_GREETING_FR == (
+        "Le capitaine à l'appareil. Je suis une IA, et cet appel est transcrit. "
+        "Bienvenue à bord de Berry-Mappemonde."
+    )
+    # A call without a usable language opens in English.
+    assert WELCOME_GREETING == WELCOME_GREETING_EN
     for greeting in (WELCOME_GREETING, WELCOME_GREETING_EN, WELCOME_GREETING_FR):
         assert greeting.strip() == greeting
         assert not any(character.isdigit() for character in greeting)
@@ -244,7 +249,6 @@ def test_omitted_or_invalid_lang_keeps_the_english_captain_document(
         primary_voice=EN_ATTRIBUTE,
         secondary_voice=FR_ATTRIBUTE,
     )
-    assert "Welcome aboard" not in rendered
     assert "Bienvenue" not in rendered
 
 
@@ -464,14 +468,14 @@ def test_http_form_whitespace_and_query_precedence(captain_client: TestClient) -
     _assert_safe(response.text)
 
 
-def test_library_route_default_greeting_is_unchanged(client: TestClient) -> None:
+def test_library_route_default_greeting_is_english(client: TestClient) -> None:
     response = client.post("/twiml", data=FORM, headers=_signature("/twiml", FORM))
     assert response.status_code == 200
     relay, languages = _parsed(response.text)
     assert relay.attrib["welcomeGreeting"] == WELCOME_GREETING
     assert relay.attrib["language"] == "en-US"
     assert [item.attrib["code"] for item in languages] == ["fr-FR"]
-    assert "Welcome aboard" not in response.text
+    assert "Bienvenue" not in response.text
 
 
 def test_library_route_get_and_post_localize_lang(

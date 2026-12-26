@@ -225,7 +225,7 @@ This repository speaks raw Conversation Relay: the app returns `<Connect><Conver
   ```
 
   Expect `200`, then `403`. `404` on `/healthz` means stop. `200` on unsigned `/twiml` means `TWILIO_AUTH_TOKEN` is unset or the signature check is gone. Stop.
-- [ ] Place one signed call only after the two curls pass. The greeting is "Captain speaking". Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (the app redacts `token=` on its own loggers, and access logs are disabled).
+- [ ] Place one signed call only after the two curls pass. The greeting opens with "Captain speaking. I am an AI, and this call is transcribed." Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (the app redacts `token=` on its own loggers, and access logs are disabled).
 
 ### Q3 — Week 6 and week 7 gate
 

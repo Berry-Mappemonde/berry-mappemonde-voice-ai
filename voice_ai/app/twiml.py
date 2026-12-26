@@ -8,6 +8,10 @@ offers ``fr-FR``. The WebSocket URL carries a per-call token issued by ``/twiml`
 makes it the primary ``<Language>``. Omitted, blank, and unrecognized values
 keep the existing English document.
 
+Every welcome line says that the Captain is an AI and that the call is
+transcribed. ``voice_ai.orchestrator.relay`` repeats that notice to a caller who
+interrupts it.
+
 ``build_captain_twiml`` is the live Captain document: ElevenLabs v4 bilingual
 voices from ``ELEVENLABS_VOICE_ID_EN`` / ``ELEVENLABS_VOICE_ID_FR``, Deepgram
 ``nova-3-general``, and the maritime STT hints (see ``voice_ai.voice.profile``).
@@ -33,9 +37,14 @@ from voice_ai.cost_guard.twiml import (
 )
 from voice_ai.voice import profile as voice_profile
 
-WELCOME_GREETING = "Captain speaking"
-WELCOME_GREETING_EN = "Captain speaking. Welcome aboard Berry-Mappemonde."
-WELCOME_GREETING_FR = "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."
+AI_DISCLOSURE_EN = "I am an AI, and this call is transcribed."
+AI_DISCLOSURE_FR = "Je suis une IA, et cet appel est transcrit."
+WELCOME_GREETING_EN = f"Captain speaking. {AI_DISCLOSURE_EN} Welcome aboard Berry-Mappemonde."
+WELCOME_GREETING_FR = (
+    f"Le capitaine à l'appareil. {AI_DISCLOSURE_FR} Bienvenue à bord de Berry-Mappemonde."
+)
+# No usable ``lang``: the session opens with the en-US voice and transcription.
+WELCOME_GREETING = WELCOME_GREETING_EN
 # PSTN welcome menu greetings (when no mode is pre-selected)
 MENU_OPTIONS_EN = (
     "To chat or ask a question, press 1 or simply speak. "
@@ -45,10 +54,8 @@ MENU_OPTIONS_FR = (
     "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
     "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
 )
-WELCOME_MENU_EN = "Captain speaking. Welcome aboard Berry-Mappemonde. " + MENU_OPTIONS_EN
-WELCOME_MENU_FR = (
-    "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde. " + MENU_OPTIONS_FR
-)
+WELCOME_MENU_EN = f"{WELCOME_GREETING_EN} {MENU_OPTIONS_EN}"
+WELCOME_MENU_FR = f"{WELCOME_GREETING_FR} {MENU_OPTIONS_FR}"
 TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"
 PRIMARY_LANGUAGE = "en-US"
@@ -224,6 +231,15 @@ def use_pstn_welcome_menu(
     )
 
 
+def welcome_greeting(lang: str | None, *, menu: bool = False) -> str:
+    """The first words of a call for a resolved ``lang`` (``en``, ``fr``, or ``None``)."""
+    if lang == "fr":
+        return WELCOME_MENU_FR if menu else WELCOME_GREETING_FR
+    if menu:
+        return WELCOME_MENU_EN
+    return WELCOME_GREETING_EN if lang == "en" else WELCOME_GREETING
+
+
 def call_seconds(params: Mapping[str, str], baseline: float) -> int:
     """Resolve the same hangup budget for the WebRTC page and the relay."""
     duration = params.get("duration")
@@ -260,17 +276,12 @@ def build_captain_twiml(
     menu = use_pstn_welcome_menu(called=called, caller=caller, mode=params.get("mode"))
     if code == "fr":
         primary, secondary = profiles.french, profiles.english
-        greeting = WELCOME_MENU_FR if menu else WELCOME_GREETING_FR
     else:
         primary, secondary = profiles.english, profiles.french
-        if menu:
-            greeting = WELCOME_MENU_EN
-        else:
-            greeting = WELCOME_GREETING_EN if code == "en" else WELCOME_GREETING
     attributes = voice_profile.conversation_relay_attributes(
         websocket_url=websocket_url,
         profiles=profiles,
-        welcome_greeting=greeting,
+        welcome_greeting=welcome_greeting(code, menu=menu),
     )
     attributes["language"] = primary.locale
     attributes["voice"] = primary.voice_attribute()
@@ -411,26 +422,20 @@ def build_conversation_relay_twiml(
 
     This is the older single-voice document. A recognized ``lang`` selects the
     welcome line and which language is primary. Omitted, blank, and unrecognized
-    values keep ``en-US`` and ``Captain speaking``.
+    values keep ``en-US`` and the English welcome line.
     """
     code = resolve_twiml_lang(lang)
     if code == "fr":
-        greeting = WELCOME_GREETING_FR
         primary = SECONDARY_LANGUAGE
         secondary = PRIMARY_LANGUAGE
-    elif code == "en":
-        greeting = WELCOME_GREETING_EN
-        primary = PRIMARY_LANGUAGE
-        secondary = SECONDARY_LANGUAGE
     else:
-        greeting = WELCOME_GREETING
         primary = PRIMARY_LANGUAGE
         secondary = SECONDARY_LANGUAGE
     response = ElementTree.Element("Response")
     connect = ElementTree.SubElement(response, "Connect")
     attributes = {
         "url": websocket_url,
-        "welcomeGreeting": greeting,
+        "welcomeGreeting": welcome_greeting(code),
         "language": primary,
         "ttsProvider": TTS_PROVIDER,
         "transcriptionProvider": STT_PROVIDER,

@@ -250,6 +250,7 @@ async def test_empty_or_unmatched_interrupt_keeps_the_unsent_sentence(
     socket = _Socket()
     try:
         await _prime(session, socket, sleeper)
+        clock.advance(20)  # The welcome greeting is over: the caller is hearing the film.
         frozen = list(socket.sent)
         await session.on_message(
             socket,
