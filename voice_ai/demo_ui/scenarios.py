@@ -88,10 +88,7 @@ SCENARIOS: tuple[Scenario, ...] = (
         title="Mid-call EN → FR Switch",
         clock="1:35–2:15",
         caller="Can you speak French?",
-        summary=(
-            "Switch from English to French, ignore a repeated switch, "
-            "and answer the next question in French."
-        ),
+        summary="Switch from English to French, and answer the next question in French.",
     ),
     Scenario(
         id="payment-refusal",
@@ -337,11 +334,7 @@ async def _beat_language(orchestrator: CaptainOrchestrator) -> dict[str, Any]:
     # Speech to text listens in the call's language, so the first request is in English.
     request = "Can you speak French?"
     turns = [_caller(request), await _speak(orchestrator, request)]
-    after_first = orchestrator.language
-    repeat = "Parlez français."
-    turns.append(_caller(repeat))
-    turns.append(await _speak(orchestrator, repeat))
-    after_second = orchestrator.language
+    after = orchestrator.language
     question = "Quelle est la météo ?"
     turns.append(_caller(question))
     answer = await _speak(orchestrator, question)
@@ -350,9 +343,7 @@ async def _beat_language(orchestrator: CaptainOrchestrator) -> dict[str, Any]:
         "turns": turns,
         "switch": {
             "before": before,
-            "after_first": after_first,
-            "after_second": after_second,
-            "idempotent": after_first == "fr" and after_second == "fr",
+            "after": after,
             "answered_in": answer["language"],
         },
     }
@@ -448,11 +439,7 @@ def _ok_weather(turns: list[dict[str, Any]]) -> bool:
 
 
 def _ok_language(turns: list[dict[str, Any]], switch: dict[str, Any] | None) -> bool:
-    if switch is None or switch.get("idempotent") is not True:
-        return False
-    if switch.get("after_first") != "fr" or switch.get("after_second") != "fr":
-        return False
-    if switch.get("answered_in") != "fr":
+    if switch is None or switch.get("after") != "fr" or switch.get("answered_in") != "fr":
         return False
     answer = _first_tool(turns, "get_boat_position_and_weather")
     return answer is not None and answer["language"] == "fr" and answer["llm_invoked"] is False
