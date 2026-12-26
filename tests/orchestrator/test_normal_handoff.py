@@ -179,6 +179,28 @@ async def test_money_refusal_still_wins_over_a_crew_request(
 
 
 @pytest.mark.asyncio
+async def test_a_call_full_of_dont_is_never_refused_or_paused(
+    orchestrator: CaptainOrchestrator,
+    fake_llm: FakeLLMProvider,
+) -> None:
+    """Three payment signals in a row pause the caller, and "don't" is not one."""
+    for text in (
+        "I don't know much about sailing.",
+        "Sorry, I don't understand.",
+        "Why don't you use the engine?",
+        "Tell me about life on board.",
+    ):
+        turn = await orchestrator.handle_utterance(
+            text, caller_id=CALLER_ID, call_id=CALL_ID, sms_to=CALLER_ID
+        )
+        assert turn.money_refused is False
+        assert turn.sms is None
+        assert turn.llm_invoked is True
+        assert orchestrator.history[-2]["content"] == text
+    assert len(fake_llm.calls) == 4
+
+
+@pytest.mark.asyncio
 async def test_unrelated_words_still_reach_the_model(
     orchestrator: CaptainOrchestrator,
     fake_llm: FakeLLMProvider,

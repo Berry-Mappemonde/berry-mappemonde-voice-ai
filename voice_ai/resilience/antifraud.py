@@ -79,8 +79,10 @@ _PAYMENT_PARTS = (
     r"\bpaiements?\b",
     r"\bfaire\s+un\s+don\b",
     r"\bpromesse\s+de\s+don\b",
-    r"\bdons?\b",
-    r"\bdonner\b",
+    # Same rule as ``persona.guard``: not "don't", nor a bare "me donner".
+    r"\bdons?\b(?!'t\b)",
+    r"(?<!\bme )(?<!\bnous )\bdonner\b",
+    r"\bdonner\b.{0,60}\b(?:argent|euros?|dollars?|comptes?|rib)\b",
     r"\bcotisations?\b",
     r"\badhesions?\b",
 )
