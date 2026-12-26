@@ -40,15 +40,14 @@ def test_fresh_fixture_reports_position_and_weather(grounded):
     assert result.facts["wave"]["period_s"] == 8
     assert result.facts["wind"]["speed_kn"] == 12
     assert result.facts["pressure_hpa"] == 1013
-    assert "The sea snapshot is fresh." in result.spoken["en"]
-    assert "The wind snapshot is fresh." in result.spoken["en"]
-    assert "stale" not in result.spoken["en"]
-    assert "à jour" in result.spoken["fr"]
-    assert "périmé" not in result.spoken["fr"]
-    assert "14.6" in result.spoken["en"]
-    assert "-61.05" in result.spoken["fr"]
-    assert "1.8" in result.spoken["en"]
-    assert "12" in result.spoken["en"]
+    assert result.spoken["en"] == (
+        "The boat is near Fort-de-France. "
+        "The waves are about 1.8 metres high, and the wind is about 12 knots."
+    )
+    assert result.spoken["fr"] == (
+        "Le bateau est près de Fort-de-France. "
+        "Les vagues font environ 1,8 mètre, et le vent souffle à environ 12 nœuds."
+    )
     grounded(result)
 
 
@@ -62,11 +61,8 @@ def test_stale_fixture_keeps_the_old_reading_and_says_so(grounded):
     assert result.facts["wave"]["height_m"] == 3.3
     assert result.facts["wind"]["speed_kn"] == 21
     assert result.facts["position"]["latitude"] == 16.2
-    assert "The sea snapshot is stale." in result.spoken["en"]
-    assert "The wind snapshot is stale." in result.spoken["en"]
-    assert "fresh" not in result.spoken["en"]
-    assert "périmé" in result.spoken["fr"]
-    assert "à jour" not in result.spoken["fr"]
+    assert result.spoken["en"].startswith("My weather report is old")
+    assert result.spoken["fr"].startswith("Mon relevé météo est ancien")
     assert "3.3" in result.spoken["en"]
     assert "21" in result.spoken["en"]
     assert "503" not in result.spoken["en"]
@@ -82,8 +78,9 @@ def test_mixed_freshness_is_not_called_fresh(tmp_path: Path, grounded):
     assert result.facts["stale"] is True
     assert result.facts["sea_state"]["stale"] is False
     assert result.facts["grib"]["stale"] is True
-    assert "The sea snapshot is fresh." in result.spoken["en"]
-    assert "The wind snapshot is stale." in result.spoken["en"]
+    assert result.spoken["en"].startswith("My wind report is old")
+    assert result.spoken["fr"].startswith("Mon relevé de vent est ancien")
+    assert "sea report" not in result.spoken["en"]
     grounded(result)
 
 
@@ -97,9 +94,12 @@ def test_null_payload_does_not_invent_weather(tmp_path: Path, grounded):
     assert result.facts["wave"] is None
     assert result.facts["wind"] is None
     assert result.facts["position"] is None
-    assert "metres" not in result.spoken["en"]
-    assert "knots" not in result.spoken["en"]
-    assert "1.8" not in result.spoken["en"]
+    assert result.spoken["en"] == (
+        "My weather report is old, so things may have changed. "
+        "I don't have the boat's position. "
+        "I don't have the wave height. I don't have the wind speed."
+    )
+    assert not any(character.isdigit() for character in result.spoken["fr"])
     grounded(result)
 
 
@@ -109,9 +109,15 @@ def test_unreadable_snapshot_is_not_fresh(grounded):
     assert result.facts["stale"] is True
     assert result.facts["sea_state"]["readable"] is False
     assert result.facts["grib"]["present"] is False
-    assert "could not be read" in result.spoken["en"]
-    assert "no local wind snapshot" in result.spoken["en"]
-    assert "fresh" not in result.spoken["en"]
+    assert result.spoken["en"] == (
+        "I can't read my sea report. I have no wind report right now. "
+        "I don't have the boat's position."
+    )
+    assert result.spoken["fr"] == (
+        "Je n'arrive pas à lire mon relevé de mer. "
+        "Je n'ai pas de relevé de vent pour le moment. "
+        "Je n'ai pas la position du bateau."
+    )
     grounded(result)
 
 
@@ -123,7 +129,7 @@ def test_harness_fixtures_have_weather_without_a_position(grounded):
     assert result.facts["wave"]["height_m"] == 1.8
     assert result.facts["wind"]["speed_kn"] == 12
     assert result.facts["pressure_hpa"] == 1013
-    assert "I do not have a boat position" in result.spoken["en"]
+    assert "I don't have the boat's position" in result.spoken["en"]
     assert "position du bateau" in result.spoken["fr"]
     grounded(result)
 
@@ -143,7 +149,12 @@ def test_snapshot_dir_env_and_explicit_override(monkeypatch, tmp_path: Path, gro
     unset = get_boat_position_and_weather()
     assert unset.ok is False
     assert unset.facts["snapshot_dir_set"] is False
-    assert "snapshot directory" in unset.spoken["en"]
+    assert unset.spoken["en"] == (
+        "I have no weather report right now. I don't have the boat's position."
+    )
+    assert unset.spoken["fr"] == (
+        "Je n'ai pas de relevé météo pour le moment. Je n'ai pas la position du bateau."
+    )
     grounded(unset)
 
 

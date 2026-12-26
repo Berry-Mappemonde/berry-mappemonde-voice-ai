@@ -221,7 +221,7 @@ def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
     )
     assert answer["language"] == "fr"
     assert answer["llm_invoked"] is False
-    assert "relevé" in answer["text"] or "latitude" in answer["text"]
+    assert "Le bateau est près de Fort-de-France." in answer["text"]
     french_ack = [
         turn["text"]
         for turn in body["turns"]
