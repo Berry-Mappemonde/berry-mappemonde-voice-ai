@@ -6,6 +6,8 @@ of them and nothing else, apart from polite words. A question also needs a
 ``asks_about_deletion`` is true, nothing is deleted, and the Captain answers
 "just say forget me".
 
+``mentions_erasing`` is wider still. It only blocks a transfer, a ticket or a text.
+
 Patterns run on folded text: lowercase, no accents, and one space for anything
 that is not a letter or a digit ("don't" becomes "don t"). The caller's words
 are never returned or logged.
@@ -113,7 +115,9 @@ _DONT_KEEP = re.compile(
 )
 _KEPT = re.compile(rf"\b{_MINE}\b")
 _OTHER_WORDS = re.compile(
-    rf"\b(?:delete|erase|remove|(?:supprime|efface)[rz]?) (?:me|moi|it|them|les?)(?: {_POLITE})*$"
+    rf"\b(?:delete|erase|remove|(?:supprime|efface)[rz]?) (?:it|them|les?)(?: {_POLITE})*$"
+    r"|\b(?:delete|erase|remove) me\b(?! (?:an?|the|this|that|from)\b)"
+    r"|\b(?:supprime|efface)[rz]? moi\b(?! (?:une?|l[ae]s?|l|ce|cet|cette|ces|des?|du)\b)"
     r"|\bm (?:effac|supprim|enregistr)\w+|\bt want you to remember me\b"
     r"|\b(?:stop|don t|dont|do not) record(?:ing)?\b"
     r"|\b(?:be|etre) (?:forgotten|erased|deleted|removed|oublie|efface|supprime|enregistre)"
@@ -123,7 +127,7 @@ _OTHER_WORDS = re.compile(
 )
 _FORGET = re.compile(
     r"\bforget (?:about )?me\b|\boubli\w* moi\b|\bm oubli(?:er|es|ez|iez)\b|\bqu on m oublie\b"
-    # "Forget my number", but not "I always forget my number" or "don't forget my number".
+    rf"|\b(?:forget|oubli(?:e|es|er|ez|iez)) (?:about |all |toutes )?(?:my|mon|ma|mes) (?:\w+ )?{_DATA}\b"
     rf"|(?:^|\b(?:{_POLITE}|you|can|could|to|and|vous|tu|pouvez|peux|d|de|et) )"
     rf"(?:forget|oubli(?:e|es|er|ez|iez)) (?:(?:all )?{_MINE}|(?:\w+ ){{1,5}}(?:about me|sur moi)"
     r"|(?:that )?i (?:ever )?called|what i told you|que (?:j|je \w+) ai appele"
@@ -132,6 +136,11 @@ _FORGET = re.compile(
 _I_DELETED = re.compile(
     r"\bi (?:(?:ve|have|just|already|accidentally) )*(?:deleted|erased|removed|wiped)\b"
     r"|\bai (?:deja )?(?:efface|supprime|enleve)\b"
+)
+# "I always forget my number", "don't forget my number".
+_I_FORGET = re.compile(
+    r"\b(?:i|we|always|often|usually|sometimes|never|\w*n t|dont|not) (?:ever )?forget\b"
+    r"|\b(?:j|n|ne pas|jamais) oubli\w+|\bai (?:deja |encore |toujours |souvent )?oublie\b"
 )
 _DONT_FORGET_ME = re.compile(
     r"\b(?:\w*n t|dont|wont|not|never) (?:you |ever )?forget me\b"
@@ -152,6 +161,49 @@ def asks_about_deletion(utterance: str) -> bool:
             return True
         # "No, I don't, forget me" is not "don't forget me".
         for clause in sentence.split(","):
-            if _FORGET.search(_DONT_FORGET_ME.sub("", fold(clause))):
+            if _FORGET.search(_I_FORGET.sub("", _DONT_FORGET_ME.sub("", fold(clause)))):
                 return True
+    return False
+
+
+# ─── Any erase-like word about the caller, however it is said ───
+
+_ERASE_LIKE = re.compile(
+    r"\b(?:forget|forgetting|forgot|forgotten|lose|losing|drop|ditch|bin|trash|vanish|disappear"
+    r"|(?:delet|eras|remov|wip(?:e|ing)|scrub|purg|expung|destroy|discard|unsubscri|shred)\w*"
+    r"|(?:oubli|suppr|effac|enlev|retir|jet(?:e|er|ez|ter|tez)\b|perd(?:s|re|ez)\b|detrui|elimin"
+    r"|desinscri|desabonn|disparai|raye|vire)\w*"
+    r"|get rid|(?:take|get|throw|cross|strike) (?:\w+ ){1,3}(?:off|out|away)"
+    r"|clear (?:me|my|all|every\w*|it))\b"
+    # "Don't remember me", but not "I don't remember the link".
+    r"|(?<!\bi )\b(?:don t|dont|do not|stop) (?:\w+ ){0,4}(?:remember|keep|sav|stor|record|track)\w*"
+    r"|\bi don t want (?:\w+ ){1,3}(?:in your|(?:remember|keep|kept|sav|stor|record)\w*)"
+    r"|\b(?:ne|n|pas|arret\w+) (?:\w+ ){0,5}(?:dans vos|(?:souven|gard|enregistr|stock|conserv|memoris)\w*)"
+)
+_ABOUT_CALLER = re.compile(
+    rf"\b(?:me|my|mine|myself|i (?:am|m|be|was)|m|moi|mon|ma|mes"
+    r"|be recorded|be remembered|it|them|this|that|all|us|we|said|everything|tout|rien"
+    rf"|ca|dit|nous|qui|trace|transcript|deletion|suppression|{_DATA})\b"
+)
+_FORGET_IT = re.compile(
+    r"\bi (?:\w+ )?forgot\b|\bforget (?:about )?(?:it|that|my (?:\w+ )?question)\b(?! all)"
+    r"|\boublie[rz]? (?:ca|ma (?:\w+ )?question)\b"
+)
+# The "me" of "text me" or "tell me" is not what would be erased.
+_ASKS_ME = re.compile(
+    r"\b(?:call|ring|phone|text|send|resend|give|tell|show|get|let|help|connect|transfer|hand"
+    r"|put) me\b(?! (?:off|out))"
+    r"|\b(?:rappel|envo|renvo|pass|dit|dis|donn|racont|mett|transfer)\w* moi\b"
+    r"|\bme (?:rappel|envo|renvo|pass|dir|donn|racont|mett|transfer)\w*"
+)
+
+
+def mentions_erasing(utterance: str) -> bool:
+    """True when a sentence has any erase-like word about the caller or their number."""
+    for sentence in re.split(r"[.!?;\n]", utterance):
+        said = fold(sentence)
+        for ordinary in (_I_DELETED, _DONT_FORGET_ME, _I_FORGET, _FORGET_IT, _ASKS_ME):
+            said = ordinary.sub(" ", said)
+        if _ERASE_LIKE.search(said) and _ABOUT_CALLER.search(said):
+            return True
     return False

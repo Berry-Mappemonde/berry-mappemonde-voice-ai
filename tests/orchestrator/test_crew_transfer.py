@@ -66,6 +66,7 @@ def _request_crew(
     language: str = "en-US",
     transfer: bool = True,
     offer_action: bool | None = None,
+    late: dict[str, object] | None = None,
 ) -> tuple[str, dict[str, str]]:
     phone = not caller.startswith("client:")
     inbound = {**INBOUND, "From": caller, "mode": "chat", "lang": language}
@@ -104,6 +105,8 @@ def _request_crew(
             end = socket.receive_json()
             assert end["type"] == "end"
             assert json.loads(end["handoffData"]) == {"reasonCode": "crew-transfer"}
+            if late is not None:
+                socket.send_json(late)
             return "".join(spoken), {
                 **INBOUND, "SessionStatus": "ended", "HandoffData": end["handoffData"]
             }

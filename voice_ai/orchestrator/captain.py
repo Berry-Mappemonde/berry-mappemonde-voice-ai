@@ -51,6 +51,7 @@ from voice_ai.orchestrator.films import open_narration_directory
 from voice_ai.orchestrator.health import health_report
 from voice_ai.orchestrator.routing import (
     FULL_STORY_DURATION,
+    refuses_text,
     select_tool,
     stop_id,
     story_duration_preference,
@@ -803,7 +804,7 @@ class CaptainOrchestrator:
         browser: bool,
     ) -> _Draft:
         spoken = self._persona.reply(text)
-        delivery = self._send_link(call_id, sms_to)
+        delivery = None if refuses_text(text) else self._send_link(call_id, sms_to)
         ticket = self._open_handoff(text, call_id, sms_to) if handoff_allowed else None
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"

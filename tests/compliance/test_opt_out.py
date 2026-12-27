@@ -12,7 +12,7 @@ from voice_ai.compliance.consent import (
     ConsentPolicyManager,
     detect_opt_out,
 )
-from voice_ai.compliance.opt_out import asks_about_deletion
+from voice_ai.compliance.opt_out import asks_about_deletion, mentions_erasing
 
 PHONE = "+1 555 555 0199"
 MANAGER = ConsentPolicyManager()
@@ -132,6 +132,11 @@ UNCLEAR = (
     "I don't want to talk to the crew. Forget me.",
     "I don't want to talk to the crew forget me",
     "Forget me, not interested.",
+    "Delete me and don't call me back.",
+    "Remove me, don't call me back.",
+    "Don't call me back, so forget my number.",
+    "Text me the link, then forget my number.",
+    "Forget about my number",
     "No, I don't. Forget me.",
     "I'd rather not. Forget me.",
     "No, I don't, forget me",
@@ -241,6 +246,10 @@ UNCLEAR = (
     "Je veux que vous m'oubliiez, pas de rappel",
     "Vous pouvez oublier mon numéro s'il vous plaît",
     "Tu peux oublier mon numéro",
+    "Effacez-moi, je ne veux pas parler à l'équipage.",
+    "Je ne veux pas parler à l'équipage, donc oubliez mon numéro.",
+    "Vous devez oublier mon numéro",
+    "Oubliez toutes mes informations",
     "Oubliez mon numéro et envoyez-moi le lien",
     "Je ne veux pas être enregistré",
     "Je ne veux pas que mon numéro soit gardé",
@@ -685,3 +694,64 @@ def test_a_long_utterance_is_checked_quickly():
     detect_opt_out("please ok so and then well " * 400 + "tell me about the boat")
     asks_about_deletion("s'il vous plaît alors et puis bon " * 400 + "parlez du bateau")
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "Don't call me back. Lose my number.",
+        "Call me back? No, scrub my number",
+        "I want to vanish from here, erase whatever has to do with me",
+        "Would you mind forgetting me, text me the link",
+        "wipe me out of there and send me the link",
+        "Make sure I am deleted",
+        "Jetez mon numéro",
+        "Je préfère que tu effaces ce qui parle de moi",
+        "Perdez mon numéro",
+        "Enlevez-moi de là",
+        "Don't delete my number, call me back",
+        "Don't remember me, text me the link",
+        "I don't want to be recorded, call me back",
+        "Erase what I said and call me back",
+        "Forgot me please",
+        "Request deletion",
+        "Forget all that, text me the link",
+        "Ne gardez aucune trace",
+        "Je ne veux pas que vous vous souveniez de moi",
+        "Effacez ce que j'ai dit",
+    ],
+)
+def test_unusual_wordings_still_count_as_erasing(utterance: str):
+    assert detect_opt_out(utterance).opted_out is False
+    assert mentions_erasing(utterance) is True
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "Call me back",
+        "Don't forget to call me back",
+        "Don't forget me, ask the crew to call me back",
+        "Don't forget my number, ask the crew to call me back",
+        "I always forget things, text me the link",
+        "I forgot my glasses, call me back",
+        "Forget it, just call me back",
+        "Forget my last question, text me the link",
+        "I don't remember the address, text me the link",
+        "Je ne me souviens pas de l'adresse, envoie-moi le lien",
+        "Oubliez ma question, rappelez-moi",
+        "I lost my signal, call me back",
+        "That's clear, text me the link",
+        "I deleted your message, can you send me the link again?",
+        "Your message got deleted, text me the link",
+        "The link was deleted, text me the link",
+        "Rappelez-moi",
+        "N'oubliez pas de me rappeler",
+        "J'ai effacé ton message, envoie-moi le lien",
+        "Ton message a été effacé, envoie-moi le lien",
+        "J'ai oublié mes lunettes, rappelez-moi",
+        "J'oublie tout, rappelez-moi",
+    ],
+)
+def test_an_ordinary_contact_request_is_not_erasing(utterance: str):
+    assert mentions_erasing(utterance) is False

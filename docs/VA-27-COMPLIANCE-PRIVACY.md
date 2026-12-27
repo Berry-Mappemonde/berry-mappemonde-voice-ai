@@ -61,7 +61,7 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 | --- | --- | --- |
 | Voice, English | A clear request said on its own: `forget me`, `delete my data`, `erase my history`, and close variants (`erase my data`, `delete my number`, `opt out`, `I have a right to be forgotten`). A question also needs "please". `stop calling me` does not match | `forget_me`, `delete_data`, `erase_history`, or `opt_out` |
 | Voice, French | A clear request said on its own: `oublie-moi`, `supprime mes données`, `efface mes données`, `efface mon historique`, `droit à l'oubli`. A question also needs « s'il vous plaît ». `ne m'appelez plus` does not match | same family |
-| DTMF | `9` only, including a spoken "press 9" or "appuyez sur 9" | `dtmf_9` |
+| DTMF | A press of the `9` key only. A spoken "press 9" or "appuyez sur 9" deletes nothing: the Captain says how to ask | `dtmf_9` |
 
 `don't forget me` and `n'oublie pas` are not opt-outs. Digits other than `9` are not opt-outs. Accents and apostrophes are folded before matching, so `Oubliez-moi` and `SUPPRIME MES DONNÉES` match.
 
@@ -95,7 +95,7 @@ The opening line says no payment or donation is taken over the phone, in English
 | P0-3 departure, distance, crew, 2026 virtual simulation | `DEPARTURE_DATE`, `ROUTE_NM`, `CREW_COUNT`, `FILM_YEAR` | `tests/compliance/test_disclosure.py` |
 | Voice opt-out, EN and FR | `detect_opt_out`, `OPT_OUT_PHRASES` | `tests/compliance/test_opt_out.py` |
 | DTMF `9` | `detect_opt_out(..., dtmf="9")` | `tests/compliance/test_opt_out.py` |
-| Negated forget-me is not an opt-out | `_NEGATED_FORGET` | `tests/compliance/test_opt_out.py` |
+| Negated forget-me is not an opt-out | `find_request`, `_DONT_FORGET_ME` | `tests/compliance/test_opt_out.py` |
 | Decision does not echo the utterance | `OptOutDecision.to_dict` | `tests/compliance/test_opt_out.py` |
 | `ForgettableStore` deletion by hash | `ForgettableStore`, `InMemoryForgettableStore.forget`, `handle_opt_out` | `tests/compliance/test_forget.py` |
 | Retention TTL | `InMemoryForgettableStore` | `tests/compliance/test_forget.py` |

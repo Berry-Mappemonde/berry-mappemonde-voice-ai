@@ -324,6 +324,11 @@ def create_captain_app(
         if match is None or match[1].dial_started:
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
         call_sid, transfer = match
+        if transfer.caller is None:
+            # Forgotten before the crew was called.
+            finish_transfer(call_sid)
+            xml = build_crew_hangup_twiml(goodbye=transfer.goodbye, language=transfer.language)
+            return Response(content=xml, media_type="text/xml")
         if form.get("SessionStatus") != "ended" or not _is_crew_handoff(form.get("HandoffData")):
             finish_transfer(call_sid)
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")

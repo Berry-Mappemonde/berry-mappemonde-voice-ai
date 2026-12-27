@@ -607,12 +607,101 @@ def test_a_crew_transfer_from_an_earlier_call_leaves_no_note(
             socket.send_json(say("Forget me"))
             assert _receive(socket) == FORGOTTEN["en"]
         if not dial_started:
-            # The transfer itself still goes through: it only keeps no caller data.
+            # Not dialled yet, so the crew is not called for someone we forgot.
             dialled = _post(client, CREW_TRANSFER_ACTION, form)
-            assert ElementTree.fromstring(dialled.text)[0].tag == "Dial"
+            assert [verb.tag for verb in ElementTree.fromstring(dialled.text)] == ["Hangup"]
         result = _post(client, CREW_DIAL_RESULT_ACTION, {**INBOUND, "DialCallStatus": "busy"})
         assert [verb.tag for verb in ElementTree.fromstring(result.text)] == ["Hangup"]
     assert held(orchestrator, memory_path) == EMPTY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller", [CALLER_ID, WITHHELD])
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize(
+    ("late", "lang"), [(NINE, "en"), (say("Forget me"), "en"), (say("Oubliez-moi", "fr-FR"), "fr")]
+)
+async def test_a_late_request_clears_a_transfer_that_has_just_started(
+    orchestrator, memory_path, monkeypatch, caller, works, late, lang
+):
+    """The relay has ended, so Twilio speaks the result before it hangs up."""
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.0)
+    transfers: dict[str, CrewTransfer] = {}
+    call = await Call(
+        orchestrator, caller=caller, sid="CA-now", crew_transfers=transfers,
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    ).start(lang=lang)
+    call.session.deadline_at = asyncio.get_running_loop().time() + 600
+    await call.send("I want to talk to the crew" if lang == "en" else "Passez-moi l'équipage")
+    assert call.session.transfer_sent is True
+    if not works:
+        def broken(*_args, **_kwargs):
+            raise OSError("disk is full")
+        monkeypatch.setattr(orchestrator.memory, "forget", broken)
+    await call.session.on_message(call.socket, json.dumps(say("Where is the boat?")))
+    assert transfers["CA-now"].caller == caller
+    await call.session.on_message(call.socket, json.dumps(late))
+    transfer = transfers["CA-now"]
+    assert (transfer.caller, transfer.summary, transfer.callback_number) == (None, "", None)
+    done = FORGOTTEN if caller == CALLER_ID else FORGOTTEN_HIDDEN_NUMBER
+    assert transfer.goodbye == (done if works else FORGET_FAILED)[lang]
+    if works and caller == CALLER_ID:
+        now = held(orchestrator, memory_path)
+        assert caller_hash(caller) not in now.pop("limits")
+        assert now == {key: [] for key in now}
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spoken", "lang"),
+    [
+        ("Don't call me back", "en"),
+        ("I don't want to talk to the crew", "en"),
+        ("Don't text me the link", "en"),
+        ("I want to donate, but don't text me", "en"),
+        ("Rappelez-moi pas", "fr"),
+        ("Je ne veux pas parler à l'équipage", "fr"),
+        ("Ne m'envoie pas le lien", "fr"),
+        ("Je veux faire un don, ne m'envoyez pas de SMS", "fr"),
+    ],
+)
+async def test_a_refused_call_transfer_or_text_does_not_happen(
+    orchestrator, monkeypatch, spoken, lang
+):
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.0)
+    transfers: dict[str, CrewTransfer] = {}
+    call = await Call(
+        orchestrator, caller=CALLER_ID, sid="CA-now", crew_transfers=transfers,
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    ).start(lang=lang)
+    call.session.deadline_at = asyncio.get_running_loop().time() + 600
+    assert await call.send(spoken)
+    assert transfers == {}
+    assert orchestrator.handoff.tickets == []
+    assert orchestrator.sms.sent == []
+    await call.session.aclose()
+
+
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize("late", [NINE, say("Forget me")])
+def test_a_cleared_transfer_says_the_result_and_does_not_call_the_crew(
+    orchestrator, crew_env, monkeypatch, late, works
+):
+    if not works:
+        monkeypatch.setattr(orchestrator.memory, "forget", lambda *_a: 1 / 0)
+    usage = CallUsage(daily_minutes=60, max_concurrent_calls=1)
+    app = create_captain_app(orchestrator=orchestrator, call_usage=usage)
+    with TestClient(app) as client:
+        _, form = _request_crew(client, late=late)
+        xml = ElementTree.fromstring(_post(client, CREW_TRANSFER_ACTION, form).text)
+        again = ElementTree.fromstring(_post(client, CREW_TRANSFER_ACTION, form).text)
+        assert usage.admission_block_reason() is None, "the line is free for the next call"
+    assert [verb.tag for verb in xml] == ["Say", "Hangup"]
+    assert xml[0].text == (FORGOTTEN if works else FORGET_FAILED)["en"]
+    assert xml[0].get("language") == "en-US"
+    assert [verb.tag for verb in again] == ["Hangup"]
+    assert orchestrator.handoff.tickets == []
 
 
 # ─── He only confirms what happened ───
@@ -694,6 +783,11 @@ def test_the_replies_promise_nothing_about_other_companies():
         ("Forget me. I want to talk to the crew.", "en"),
         ("Text me the link and forget my number", "en"),
         ("Delete my data and my card number", "en"),
+        ("Delete me and don't call me back.", "en"),
+        ("Call me back, then lose my number", "en"),
+        ("Text me the link and scrub my number", "en"),
+        ("I want to donate, and wipe me from there", "en"),
+        ("Passez-moi l'équipage et jetez mon numéro", "fr"),
         ("Comment supprimer mes données ?", "fr"),
         ("Oubliez-moi, pas besoin de me rappeler.", "fr"),
         ("Oublie mon numéro et envoie-moi le lien", "fr"),

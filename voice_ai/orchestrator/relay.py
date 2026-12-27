@@ -59,7 +59,7 @@ from voice_ai.app.twiml import (
     signed_relay_url,
     use_pstn_welcome_menu,
 )
-from voice_ai.compliance import asks_about_deletion, detect_opt_out
+from voice_ai.compliance import asks_about_deletion, detect_opt_out, mentions_erasing
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
@@ -86,12 +86,14 @@ from voice_ai.orchestrator.captain import (
     redact_stored_text,
 )
 from voice_ai.orchestrator.routing import (
+    mentions_contact,
     menu_names_story,
     menu_selects_story,
     story_duration_preference,
     wants_narration,
 )
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
+from voice_ai.persona import is_money_request
 from voice_ai.persona.film import SpokenLine
 from voice_ai.security.signatures import signature_is_valid, signatures_required
 from voice_ai.voice.glossary import normalize_lang
@@ -104,6 +106,14 @@ def _keeps_menu_open(voice: str) -> bool:
     """True when an utterance is not a menu choice yet, so 1 and 2 must still work."""
 
     return language_only_request(voice) or menu_names_story(voice)
+
+
+def _may_be_forget_request(voice: str) -> bool:
+    """True when the only safe answer is how to ask to be forgotten."""
+
+    return asks_about_deletion(voice) or (
+        mentions_erasing(voice) and (mentions_contact(voice) or is_money_request(voice))
+    )
 
 
 def _spoken_story_request(voice: str) -> bool:
@@ -155,6 +165,8 @@ class CrewTransfer:
     call_usage: CallUsage
     expiry_timer: asyncio.TimerHandle = field(init=False)
     dial_started: bool = False
+    # Said instead of calling the crew, once the caller has been forgotten.
+    goodbye: str = ""
 
     @property
     def expires_at(self) -> float:
@@ -259,8 +271,6 @@ class CaptainRelaySession:
         return True
 
     async def on_message(self, websocket: WebSocket, raw: str) -> None:
-        if self.transfer_sent:
-            return
         try:
             message = json.loads(raw)
         except json.JSONDecodeError:
@@ -270,6 +280,9 @@ class CaptainRelaySession:
             logger.warning("ignored conversation relay message: not an object")
             return
         kind = message.get("type")
+        if self.transfer_sent:
+            await self._forget_after_transfer(message)
+            return
         if self._reconnect and self.preferences is None:
             if kind != "setup":
                 logger.info("ignored conversation relay message before reconnect setup")
@@ -390,7 +403,7 @@ class CaptainRelaySession:
         if detect_opt_out(voice).opted_out:
             await self._forget_caller(websocket, resume_film)
             return
-        if asks_about_deletion(voice):
+        if _may_be_forget_request(voice):
             # It may be a request to be forgotten, so nothing else happens here: no
             # transfer, no ticket, no text, no model, and the words are not kept.
             self._say_fixed(websocket, FORGET_HELP[self.orchestrator.language], resume_film)
@@ -449,8 +462,30 @@ class CaptainRelaySession:
         self._reply_unsettled = False
         return resume_film
 
+    async def _forget_after_transfer(self, message: Mapping[str, object]) -> None:
+        """A late "forget me" or 9. The relay has ended, so Twilio speaks the result."""
+
+        kind, voice, digit = (message.get(key) for key in ("type", "voicePrompt", "digit"))
+        if kind == "prompt" and message.get("last") is not False and isinstance(voice, str):
+            asked = detect_opt_out(voice).opted_out
+        else:
+            asked = kind == "dtmf" and isinstance(digit, str) and digit.strip() == "9"
+        if not asked:
+            return
+        transfer = (self._crew_transfers or {}).get(self.call_id)
+        if transfer is not None:
+            # First, so that the crew is not called while the data is being deleted.
+            transfer.forget_caller()
+        reply = await self._delete_caller()
+        if transfer is not None:
+            transfer.language = self.orchestrator.language
+            transfer.goodbye = reply
+
     async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
-        """Delete what the app holds about the caller, then say whether it worked."""
+        self._say_fixed(websocket, await self._delete_caller(), resume_film, interruptible=False)
+
+    async def _delete_caller(self) -> str:
+        """Delete what the app holds about the caller. Return what to say about it."""
 
         caller_key = self.orchestrator.caller_key
         if caller_key is not None:
@@ -468,8 +503,7 @@ class CaptainRelaySession:
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
-        reply = self.orchestrator.forget_reply(worked)
-        self._say_fixed(websocket, reply, resume_film, interruptible=False)
+        return self.orchestrator.forget_reply(worked)
 
     def _say_fixed(
         self, websocket: WebSocket, reply: str, resume_film: bool, **extra: object
