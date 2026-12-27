@@ -1,0 +1,810 @@
+{
+  "source": "a4100faab6cfa19a60ad766c67b08b965c2fe103",
+  "blob": "f91cb5416e281c9ac9de0220f73bd8339c1781b7",
+  "route_key": "c4a0d2dc06cea61b",
+  "legs": [
+    [
+      "La Rochelle",
+      "Ajaccio (Corse)",
+      "film",
+      [
+        [
+          "0:coast:3",
+          "coast",
+          "La Pallice"
+        ],
+        [
+          "zee-start:0:5677",
+          "zee",
+          "Zone économique exclusive française (France métropolitaine)"
+        ],
+        [
+          "climo:westerlies:2026-05-15T21:15:47Z",
+          "climo",
+          "vents d'ouest"
+        ],
+        [
+          "5:station:2",
+          "sci",
+          "PELGAS2025"
+        ],
+        [
+          "9:zee-enter:0",
+          "zee",
+          "Zone économique exclusive espagnole"
+        ],
+        [
+          "19:coast:1",
+          "coast",
+          "la Galice — Camariñas — Muxía"
+        ],
+        [
+          "28:zee-enter:0",
+          "zee",
+          "Zone économique exclusive portugaise"
+        ],
+        [
+          "43:coast:2",
+          "coast",
+          "le Portugal — Lisboa"
+        ],
+        [
+          "58:zee-enter:0",
+          "zee",
+          "Zone économique exclusive espagnole"
+        ],
+        [
+          "62:coast:1",
+          "coast",
+          "le détroit de Gibraltar — Tanger — Algeciras"
+        ],
+        [
+          "64:zee-enter:1",
+          "zee",
+          "Zone économique exclusive marocaine"
+        ],
+        [
+          "79:coast:1",
+          "coast",
+          "Puerto De Carboneras"
+        ],
+        [
+          "83:coast:1",
+          "coast",
+          "l'Andalousie — Cartagena"
+        ],
+        [
+          "104:coast:2",
+          "coast",
+          "les Baléares — Mahón"
+        ],
+        [
+          "112:coast:3",
+          "coast",
+          "la Sardaigne — Porto Torres"
+        ]
+      ]
+    ],
+    [
+      "Ajaccio (Corse)",
+      "Fort-de-France (Martinique)",
+      "film",
+      [
+        [
+          "zee-start:117:5677",
+          "zee",
+          "Zone économique exclusive française (France métropolitaine)"
+        ],
+        [
+          "120:coast:2",
+          "coast",
+          "la Corse — Calvi — Bastia — Porto-Vecchio"
+        ],
+        [
+          "121:coast:1",
+          "coast",
+          "L'Île-Rousse"
+        ],
+        [
+          "144:zee-enter:0",
+          "zee",
+          "Zone économique exclusive espagnole"
+        ],
+        [
+          "around:170:marina:1",
+          "coast",
+          "l'Andalousie — Almería"
+        ],
+        [
+          "182:zee-enter:1",
+          "zee",
+          "Zone économique exclusive marocaine"
+        ],
+        [
+          "191:zee-enter:1",
+          "zee",
+          "Zone économique exclusive espagnole (Canary Islands)"
+        ],
+        [
+          "194:zee-enter:0",
+          "zee",
+          "Zone économique exclusive portugaise (Madeira)"
+        ],
+        [
+          "climo:ne_trades:2026-06-24T11:23:42Z",
+          "climo",
+          "alizés de nord-est"
+        ],
+        [
+          "211:zee-enter:1",
+          "zee",
+          "Overlapping claim Western Sahara: Western Sahara / Morocco"
+        ],
+        [
+          "213:zee-enter:0",
+          "zee",
+          "Zone économique exclusive (Cape Verdean)"
+        ],
+        [
+          "223:station:0",
+          "sci",
+          "Argo 4903331"
+        ],
+        [
+          "230:zee-enter:0",
+          "zee",
+          "Zone économique exclusive (Barbadian)"
+        ],
+        [
+          "zee-cluster:237:zee-enter:0",
+          "zee",
+          "Zone économique exclusive (Saint Vincentian)"
+        ]
+      ]
+    ],
+    [
+      "Fort-de-France (Martinique)",
+      "Pointe-à-Pitre (Guadeloupe)",
+      "film",
+      [
+        [
+          "zee-cluster:zee-start:247:33178",
+          "zee",
+          "Zone économique exclusive française (Martinique)"
+        ],
+        [
+          "254:coast:6",
+          "coast",
+          "Basse-Terre"
+        ]
+      ]
+    ],
+    [
+      "Pointe-à-Pitre (Guadeloupe)",
+      "Gustavia (Saint-Barthélemy)",
+      "film",
+      [
+        [
+          "zee-cluster:zee-start:262:33177",
+          "zee",
+          "Zone économique exclusive française (Guadeloupe)"
+        ],
+        [
+          "265:coast:0",
+          "coast",
+          "Saint John's"
+        ]
+      ]
+    ],
+    [
+      "Gustavia (Saint-Barthélemy)",
+      "Marigot (Saint-Martin)",
+      "film",
+      [
+        [
+          "zee-cluster:275:zee-enter:3",
+          "zee",
+          "Zone économique exclusive française (Saint-Barthélemy)"
+        ]
+      ]
+    ],
+    [
+      "Marigot (Saint-Martin)",
+      "Cayenne (Guyane)",
+      "film",
+      [
+        [
+          "zee-cluster:zee-start:279:8495",
+          "zee",
+          "Zone économique exclusive française (Saint-Martin)"
+        ],
+        [
+          "281:zee-enter:1",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "zee-cluster:282:zee-enter:1",
+          "zee",
+          "Zone économique exclusive néerlandaise (Sint-Eustatius)"
+        ],
+        [
+          "305:coast:0",
+          "coast",
+          "Saint George's"
+        ],
+        [
+          "zee-cluster:317:zee-enter:0",
+          "zee",
+          "Zone économique exclusive vénézuélienne"
+        ],
+        [
+          "321:coast:0",
+          "coast",
+          "Georgetown"
+        ],
+        [
+          "322:zee-enter:1",
+          "zee",
+          "Zone économique exclusive (Surinamese)"
+        ],
+        [
+          "climo:ne_trades:2026-08-11T04:04:16Z",
+          "climo",
+          "alizés de nord-est"
+        ],
+        [
+          "324:coast:0",
+          "coast",
+          "Paramaribo"
+        ],
+        [
+          "326:zee-enter:1",
+          "zee",
+          "Zone économique exclusive française (Guyane)"
+        ],
+        [
+          "329:station:0",
+          "sci",
+          "Zooplankton communities in French Guyana examined in the research cruise LINKS"
+        ],
+        [
+          "331:coast:1",
+          "coast",
+          "Dégrad des Cannes"
+        ],
+        [
+          "climo:se_trades:2026-08-15T20:20:47Z",
+          "climo",
+          "alizés de sud-est"
+        ]
+      ]
+    ],
+    [
+      "Cayenne (Guyane)",
+      "Halifax (Nouvelle-Écosse)",
+      "film",
+      []
+    ],
+    [
+      "Halifax (Nouvelle-Écosse)",
+      "Saint-Pierre (Saint-Pierre-et-Miquelon)",
+      "film",
+      [
+        [
+          "climo:turn:2026-08-19T08:50:49Z",
+          "climo",
+          "vent qui tourne"
+        ],
+        [
+          "climo:westerlies:2026-08-19T12:33:17Z",
+          "climo",
+          "vents d'ouest"
+        ]
+      ]
+    ],
+    [
+      "Saint-Pierre (Saint-Pierre-et-Miquelon)",
+      "Halifax (Nouvelle-Écosse)",
+      "film",
+      []
+    ],
+    [
+      "Halifax (Nouvelle-Écosse)",
+      "Cayenne (Guyane)",
+      "film",
+      []
+    ],
+    [
+      "Cayenne (Guyane)",
+      "Papeete (Polynésie française)",
+      "film",
+      [
+        [
+          "climo:turn:2026-08-30T00:06:14Z",
+          "climo",
+          "vent qui tourne"
+        ],
+        [
+          "climo:ne_trades:2026-08-30T01:06:14Z",
+          "climo",
+          "alizés de nord-est"
+        ],
+        [
+          "climo:se_trades:2026-09-20T14:18:32Z",
+          "climo",
+          "alizés de sud-est"
+        ]
+      ]
+    ],
+    [
+      "Papeete (Polynésie française)",
+      "Mata-Utu (Wallis-et-Futuna)",
+      "film",
+      [
+        [
+          "zee-start:467:8440",
+          "zee",
+          "Zone économique exclusive française (Polynésie française)"
+        ],
+        [
+          "471:station:0",
+          "sci",
+          "Argo 5905685"
+        ],
+        [
+          "473:zee-enter:1",
+          "zee",
+          "Zone économique exclusive néo-zélandaise (Cook Islands)"
+        ],
+        [
+          "481:zee-enter:1",
+          "zee",
+          "Zone économique exclusive américaine (American Samoa)"
+        ],
+        [
+          "485:coast:0",
+          "coast",
+          "Pago Pago"
+        ],
+        [
+          "zee-cluster:486:zee-enter:1",
+          "zee",
+          "Zone économique exclusive samoane"
+        ],
+        [
+          "492:coast:0",
+          "coast",
+          "Mata-Utu"
+        ]
+      ]
+    ],
+    [
+      "Mata-Utu (Wallis-et-Futuna)",
+      "Nouméa (Nouvelle-Calédonie)",
+      "moments",
+      [
+        [
+          "496:1",
+          "zee",
+          "Zone économique exclusive (Tongan)"
+        ],
+        [
+          "497:1",
+          "zee",
+          "Zone économique exclusive fidjienne"
+        ],
+        [
+          "498:2",
+          "zee",
+          "Overlapping claim Matthew and Hunter Islands: France / Vanuatu (Nouvelle-Calédonie)"
+        ],
+        [
+          "499:2",
+          "zee",
+          "Zone économique exclusive française (Nouvelle-Calédonie)"
+        ],
+        [
+          "503:1",
+          "coast",
+          "Noumea"
+        ]
+      ]
+    ],
+    [
+      "Nouméa (Nouvelle-Calédonie)",
+      "Dzaoudzi (Mayotte)",
+      "moments",
+      [
+        [
+          "510:1",
+          "zee",
+          "Zone économique exclusive australienne"
+        ],
+        [
+          "536:0",
+          "zee",
+          "Zone économique exclusive (Papua New Guinean)"
+        ],
+        [
+          "539:1",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "540:1",
+          "zee",
+          "Zone économique exclusive australienne"
+        ],
+        [
+          "541:1",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "543:1",
+          "zee",
+          "Zone économique exclusive (Timorese)"
+        ],
+        [
+          "545:1",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "546:1",
+          "zee",
+          "Zone économique exclusive (Timorese)"
+        ],
+        [
+          "546:2",
+          "coast",
+          "Dili"
+        ],
+        [
+          "547:1",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "551:2",
+          "zee",
+          "Zone économique exclusive (Timorese) (Oecusse)"
+        ],
+        [
+          "552:2",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "553:0",
+          "coast",
+          "Ende"
+        ],
+        [
+          "558:0",
+          "coast",
+          "Tanjung Benete"
+        ],
+        [
+          "560:0",
+          "coast",
+          "Labuhanhaji"
+        ],
+        [
+          "564:0",
+          "coast",
+          "Benoa"
+        ],
+        [
+          "566:2",
+          "zee",
+          "Zone économique exclusive australienne (Christmas Island)"
+        ],
+        [
+          "567:2",
+          "zee",
+          "Zone économique exclusive indonésienne"
+        ],
+        [
+          "570:1",
+          "zee",
+          "Zone économique exclusive indienne (Andaman and Nicobar Islands)"
+        ],
+        [
+          "570:2",
+          "climo",
+          "alizés de nord-est"
+        ],
+        [
+          "571:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "572:0",
+          "zee",
+          "Zone économique exclusive (Sri Lankan)"
+        ],
+        [
+          "589:1",
+          "climo",
+          "alizés de sud-est"
+        ],
+        [
+          "592:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "593:0",
+          "zee",
+          "Zone économique exclusive (Maldivian)"
+        ],
+        [
+          "598:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "599:0",
+          "zee",
+          "Zone économique exclusive (Seychellois)"
+        ],
+        [
+          "603:1",
+          "coast",
+          "Victoria"
+        ],
+        [
+          "614:0",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "616:1",
+          "zee",
+          "Overlapping claim Glorioso Islands: France / Madagascar (Terres australes et antarctiques françaises)"
+        ],
+        [
+          "617:1",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "620:1",
+          "zee",
+          "Overlapping claim Mayotte: France / Comores"
+        ],
+        [
+          "622:1",
+          "coast",
+          "Dzaoudzi"
+        ]
+      ]
+    ],
+    [
+      "Dzaoudzi (Mayotte)",
+      "Tromelin (TAAF)",
+      "moments",
+      [
+        [
+          "624:1",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "626:1",
+          "zee",
+          "Overlapping claim Glorioso Islands: France / Madagascar (Terres australes et antarctiques françaises)"
+        ],
+        [
+          "627:1",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "629:0",
+          "zee",
+          "Zone économique exclusive (Seychellois)"
+        ],
+        [
+          "632:0",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "637:1",
+          "zee",
+          "Overlapping claim Ile Tromelin: France / Madagascar / Republic of Mauritius (Terres australes et antarctiques françaises)"
+        ]
+      ]
+    ],
+    [
+      "Tromelin (TAAF)",
+      "Saint-Gilles (La Réunion)",
+      "moments",
+      [
+        [
+          "645:2",
+          "zee",
+          "Zone économique exclusive française (La Réunion)"
+        ],
+        [
+          "648:1",
+          "coast",
+          "Saint-Denis"
+        ],
+        [
+          "648:2",
+          "coast",
+          "Port Ouest"
+        ],
+        [
+          "648:3",
+          "coast",
+          "Port Est"
+        ]
+      ]
+    ],
+    [
+      "Saint-Gilles (La Réunion)",
+      "Europa (TAAF)",
+      "moments",
+      [
+        [
+          "656:1",
+          "zee",
+          "Zone économique exclusive (Mauritian)"
+        ],
+        [
+          "660:1",
+          "zee",
+          "Zone économique exclusive française (La Réunion)"
+        ],
+        [
+          "663:1",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "664:0",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "670:0",
+          "climo",
+          "alizés de sud-est"
+        ],
+        [
+          "674:1",
+          "zee",
+          "Zone économique exclusive française (Terres australes et antarctiques françaises)"
+        ]
+      ]
+    ],
+    [
+      "Europa (TAAF)",
+      "La Rochelle",
+      "moments",
+      [
+        [
+          "679:1",
+          "zee",
+          "Zone économique exclusive (Madagascan)"
+        ],
+        [
+          "683:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "687:0",
+          "zee",
+          "Zone économique exclusive sud-africaine"
+        ],
+        [
+          "707:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "710:1",
+          "climo",
+          "alizés de sud-est"
+        ],
+        [
+          "712:0",
+          "zee",
+          "Zone économique exclusive britannique (Saint Helena)"
+        ],
+        [
+          "714:0",
+          "coast",
+          "Jamestown"
+        ],
+        [
+          "716:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "721:0",
+          "zee",
+          "Zone économique exclusive britannique (Ascension)"
+        ],
+        [
+          "725:0",
+          "coast",
+          "North Point"
+        ],
+        [
+          "728:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "729:1",
+          "climo",
+          "alizés de nord-est"
+        ],
+        [
+          "733:0",
+          "zee",
+          "Zone économique exclusive (Cape Verdean)"
+        ],
+        [
+          "743:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "744:1",
+          "zee",
+          "Overlapping claim Western Sahara: Western Sahara / Morocco"
+        ],
+        [
+          "745:1",
+          "zee",
+          "Zone économique exclusive espagnole (Canary Islands)"
+        ],
+        [
+          "759:0",
+          "zee",
+          "Zone économique exclusive portugaise (Madeira)"
+        ],
+        [
+          "765:0",
+          "zee",
+          "Haute mer"
+        ],
+        [
+          "766:0",
+          "zee",
+          "Zone économique exclusive portugaise"
+        ],
+        [
+          "767:1",
+          "climo",
+          "vents d'ouest"
+        ],
+        [
+          "791:0",
+          "zee",
+          "Zone économique exclusive espagnole"
+        ],
+        [
+          "795:3",
+          "climo",
+          "tramontane"
+        ],
+        [
+          "810:0",
+          "zee",
+          "Zone économique exclusive française (France métropolitaine)"
+        ]
+      ]
+    ]
+  ]
+}
