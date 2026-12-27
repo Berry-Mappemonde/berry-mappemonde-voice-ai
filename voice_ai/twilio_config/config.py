@@ -9,6 +9,8 @@ from voice_ai.twilio_config.constants import (
     DEFAULT_STATUS_URL,
     DEFAULT_VOICE_ID,
     DEFAULT_WEBSOCKET_URL,
+    DEPARTURE_SPOKEN_EN,
+    DEPARTURE_SPOKEN_FR,
     ELEVENLABS_TEXT_NORMALIZATION,
     GREETING_INTERRUPTIBLE,
     REPORT_INPUT_DURING_AGENT_SPEECH,
@@ -19,25 +21,25 @@ from voice_ai.twilio_config.constants import (
 
 WELCOME_EN = (
     "This is an AI voice, the Captain of Berry-Mappemonde. "
-    "The official expedition departs on 15 May 2027, covers 38747 nautical miles, "
+    f"{DEPARTURE_SPOKEN_EN} The expedition covers 38747 nautical miles "
     "and has a crew of 6. "
     "The 2026 NAVIGUIDE film is a virtual simulation, not the live voyage."
 )
 FALLBACK_EN = (
     "This is an AI voice. The Captain cannot stay on the line. "
-    "The official expedition departs on 15 May 2027, covers 38747 nautical miles, "
+    f"{DEPARTURE_SPOKEN_EN} The expedition covers 38747 nautical miles "
     "and has a crew of 6. "
     "The 2026 NAVIGUIDE film is a virtual simulation, not the live voyage."
 )
 WELCOME_FR = (
     "Je suis une voix artificielle, le capitaine de Berry-Mappemonde. "
-    "L'expédition officielle part le 15 mai 2027, couvre 38747 milles nautiques, "
+    f"{DEPARTURE_SPOKEN_FR} L'expédition couvre 38747 milles nautiques "
     "et compte un équipage de 6 personnes. "
     "Le film NAVIGUIDE de 2026 est une simulation virtuelle, pas le voyage en cours."
 )
 FALLBACK_FR = (
     "Je suis une voix artificielle. Le capitaine ne peut pas rester en ligne. "
-    "L'expédition officielle part le 15 mai 2027, couvre 38747 milles nautiques, "
+    f"{DEPARTURE_SPOKEN_FR} L'expédition couvre 38747 milles nautiques "
     "et compte un équipage de 6 personnes. "
     "Le film NAVIGUIDE de 2026 est une simulation virtuelle, pas le voyage en cours."
 )

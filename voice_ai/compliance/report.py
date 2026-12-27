@@ -163,14 +163,14 @@ def _check_facts(manager: ConsentPolicyManager) -> dict[str, object]:
     ok = all(
         (
             DEPARTURE_EN in english,
-            DEPARTURE_DATE in english,
+            DEPARTURE_DATE not in english,
             ROUTE_NM_EN in english,
             str(ROUTE_NM) in english,
             f"crew of {CREW_COUNT}" in english,
             f"The {FILM_YEAR} film is a virtual simulation" in english,
             "not the official departure" in english,
             DEPARTURE_FR in french,
-            DEPARTURE_DATE in french,
+            DEPARTURE_DATE not in french,
             "38 747" in french,
             str(ROUTE_NM) in french,
             f"équipage de {CREW_COUNT}" in french,
@@ -179,7 +179,7 @@ def _check_facts(manager: ConsentPolicyManager) -> dict[str, object]:
         )
     )
     summary = (
-        "Disclosures carry the official departure 15 May 2027, ISO date 2027-05-15, "
+        "Disclosures state that departure depends on boat financing and give the route of "
         "38,747 nautical miles, a crew of 6, and the 2026 film as a virtual simulation."
     )
     return _check("expedition_facts", ok, summary)
@@ -404,7 +404,7 @@ def render_text(report: dict[str, Any]) -> str:
         f"Payment by voice: {payment}",
         "",
         "Official expedition",
-        f"Departure: {expedition['departure_en']}. ISO date {expedition['departure_date']}.",
+        f"{expedition['departure_en']} Planning reference {expedition['departure_date']}.",
         f"Route: {expedition['route_nm_en']} nautical miles",
         f"Crew: {expedition['crew']}",
         f"Film: {expedition['film_year']} virtual simulation",
