@@ -1,10 +1,17 @@
 # Offline passage provenance
 
-The [bilingual pack](../../voice_ai/offline_pack/knowledge.json) has 53 records.
-Each date is the Git author date of the passage text, 2026-12-02, from
-`b2cafd9fa0a794baa5bbd25c053c5d0d9091ba4d`. It conveys no editorial approval.
-Update it when the text changes. The catalog has 49 drafts and four superseded
-records. No record has been promoted to validated by this change.
+The [bilingual pack](../../voice_ai/offline_pack/knowledge.json) has 60 records.
+Seven are about the association and have [their own note](association-sources.md).
+This page covers the other 53. The date is that of the passage text. It conveys
+no editorial approval. Update it when the text changes.
+
+- 49 records carry the Git author date 2026-12-02, from
+  `b2cafd9fa0a794baa5bbd25c053c5d0d9091ba4d`.
+- Four records were corrected on 2026-12-27 so that the departure stays
+  conditional: `official-departure`, `stop-la-rochelle`, `film-simulation` and
+  `hackathon-deadline`. The first two have a source and are validated.
+
+The other 51 records are drafts. No record is superseded.
 
 ## What the source establishes
 
@@ -20,11 +27,7 @@ The fragment selects a field or a group by stable identifier.
 | `#boat`, `#crew_count`, `#route_nm`, `#departure_date` | 4 | The primary field for each card, with vessel type and simulation figures in the same plan |
 
 These are sources for the data used in the text. They cannot certify every
-sentence or guarantee that a plan is current. Four records containing fixed
-departure wording are flagged `superseded` for editorial review:
-`official-departure`, `stop-la-rochelle`, `film-simulation` and
-`hackathon-deadline`. This flag does not change the voice path. The
-current call can still speak that wording.
+sentence or guarantee that a plan is current.
 
 ## Missing evidence
 

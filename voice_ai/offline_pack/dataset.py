@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from voice_ai.naviguide.spoken_guard import filter_numbers
+from voice_ai.naviguide.spoken_guard import filter_numbers, spelled_numbers_to_digits
 from voice_ai.offline_pack.facts import (
     DEPARTURE,
     FILM_FRAMING_EN,
@@ -27,7 +27,9 @@ from voice_ai.offline_pack.facts import (
     OFFICIAL_DEPARTURE_DATE,
     OFFICIAL_ROUTE_NM,
     SIMULATED_APPROACH_NM,
+    SIMULATION_UNTIL_DEPARTURE,
     SIMULATION_YEAR,
+    SPELLED_CONTACT,
     unsafe_departure,
 )
 
@@ -37,7 +39,20 @@ _SOURCE_RE = re.compile(
     r"voice_ai/tools/data/expedition\.json#"
     r"(?:departure_date|route_nm|crew_count|boat|stops|(?:stops/id|projects/stop_id)=[a-z0-9-]+)"
 )
+ASSOCIATION_TOPIC = "association"
+# Each association sheet has a section named after its ID in this public note.
+ASSOCIATION_SOURCES = "docs/enterprise-ai/association-sources.md"
+ASSOCIATION_IDS = frozenset({
+    "association-identity",
+    "association-bureau",
+    "association-membership",
+    "association-school-exchange",
+    "association-twinning",
+    "association-living-lab",
+    "association-contact",
+})
 TOPICS = frozenset({
+    ASSOCIATION_TOPIC,
     "expedition",
     "stopover",
     "oceanography",
@@ -51,6 +66,11 @@ _ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 _LONG_DIGITS = re.compile(r"\d{13,}")
 _SCHEME = ":" + "//"
+# A web or mail address, written ("x.org") or spelled ("x dot org", "x point org").
+_ADDRESS_RE = re.compile(
+    r"\bwww\b|\w\.[^\W\d_]{2,}|\barobase\b|\b(?:dot|point)\s+(?:com|eu|fr|io|net|online|org)\b",
+    re.IGNORECASE,
+)
 _MONEY_BANS = (
     "enter your card",
     "your card number",
@@ -62,6 +82,22 @@ _MONEY_BANS = (
     "envoyez un paiement",
 )
 _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
+    "association-identity": {
+        "en": (DEPARTURE["en"],),
+        "fr": (DEPARTURE["fr"],),
+    },
+    "association-membership": {
+        "en": ("one year from the day you join", "I can’t take payments over the phone."),
+        "fr": ("une année glissante", "Je ne prends aucun paiement par téléphone."),
+    },
+    "association-school-exchange": {
+        "en": ("Pupils in each class", "ask the other class"),
+        "fr": ("Les élèves de chaque classe", "à l’autre classe"),
+    },
+    "association-contact": {
+        "en": (SPELLED_CONTACT["en"],),
+        "fr": (SPELLED_CONTACT["fr"],),
+    },
     "stop-la-rochelle": {
         "en": (MARITIME_DEPARTURE["en"],),
         "fr": (MARITIME_DEPARTURE["fr"],),
@@ -91,8 +127,20 @@ _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
         "fr": ("compte 6 personnes", "L'effectif est de 6"),
     },
     "film-simulation": {
-        "en": (FILM_FRAMING_EN, "not the real departure", "not to a live position", DEPARTURE["en"]),
-        "fr": (FILM_FRAMING_FR, "pas le vrai départ", "non à une position en direct", DEPARTURE["fr"]),
+        "en": (
+            FILM_FRAMING_EN,
+            "not the real departure",
+            "not to a live position",
+            DEPARTURE["en"],
+            SIMULATION_UNTIL_DEPARTURE["en"],
+        ),
+        "fr": (
+            FILM_FRAMING_FR,
+            "pas le vrai départ",
+            "non à une position en direct",
+            DEPARTURE["fr"],
+            SIMULATION_UNTIL_DEPARTURE["fr"],
+        ),
     },
 }
 _ABSENT_SNIPPETS: dict[str, tuple[str, ...]] = {
@@ -168,7 +216,7 @@ def load_knowledge(path: str | None = None) -> KnowledgePack:
         raise ValueError("copied_from is not the vendored expedition plan")
     _check_invariants(payload.get("invariants"))
     passages = _passages(payload.get("passages"), legacy=legacy)
-    _check_collection(passages)
+    _check_collection(passages, legacy=legacy)
     return KnowledgePack(
         schema_version=schema_version,
         provenance=provenance,
@@ -236,7 +284,7 @@ def _passage(item: dict[str, Any], index: int, *, legacy: bool) -> KnowledgePass
     source, status, revision = "", "draft", ""
     if not legacy:
         source, status, revision = item.get("source"), item.get("status"), item.get("date")
-        if not isinstance(source, str) or (source and not _SOURCE_RE.fullmatch(source)):
+        if not isinstance(source, str) or (source and not _is_source(source, passage_id, topic)):
             raise ValueError(f"{passage_id} has an invalid source")
         if status not in ("draft", "superseded", "validated") or (
             status == "validated" and not source
@@ -260,6 +308,12 @@ def _passage(item: dict[str, Any], index: int, *, legacy: bool) -> KnowledgePass
     )
 
 
+def _is_source(source: str, passage_id: str, topic: str) -> bool:
+    if topic == ASSOCIATION_TOPIC:
+        return source == f"{ASSOCIATION_SOURCES}#{passage_id}"
+    return _SOURCE_RE.fullmatch(source) is not None
+
+
 def _check_passage(passage: KnowledgePassage) -> None:
     if passage.text_en.casefold() == passage.text_fr.casefold():
         raise ValueError(f"{passage.id} repeats the same text in both languages")
@@ -276,6 +330,9 @@ def _check_passage(passage: KnowledgePassage) -> None:
                 )
         for sentence in _sentences(text):
             _check_sentence(passage.id, language, sentence)
+    _check_addresses(passage)
+    if passage.topic == ASSOCIATION_TOPIC:
+        _check_figures(passage)
     if passage.id == "official-departure" and (
         passage.title_en != "Planned departure"
         or passage.title_fr != "Départ envisagé"
@@ -292,6 +349,32 @@ def _check_passage(passage: KnowledgePassage) -> None:
     for snippet in _ABSENT_SNIPPETS.get(passage.id, ()):
         if snippet in blob:
             raise ValueError(f"{passage.id} contains forbidden snippet {snippet!r}")
+
+
+def _check_addresses(passage: KnowledgePassage) -> None:
+    """Refuse a web or mail address in spoken text. The spelled contact is the exception."""
+
+    for language, title, text in (
+        ("en", passage.title_en, passage.text_en),
+        ("fr", passage.title_fr, passage.text_fr),
+    ):
+        if passage.id == "association-contact":
+            text = text.replace(SPELLED_CONTACT[language], "", 1)
+        if _ADDRESS_RE.search(title) or _ADDRESS_RE.search(text):
+            raise ValueError(f"{passage.id} {language} reads out an address")
+
+
+def _check_figures(passage: KnowledgePassage) -> None:
+    """Both texts speak every figure in the facts. A key ending in ``_en`` or ``_fr`` limits it."""
+
+    for text, language, other in ((passage.text_en, "en", "_fr"), (passage.text_fr, "fr", "_en")):
+        figures = {
+            str(value)
+            for key, value in passage.facts.items()
+            if type(value) is int and not key.endswith(other)
+        }
+        if set(re.findall(r"\d+", spelled_numbers_to_digits(text))) != figures:
+            raise ValueError(f"{passage.id} {language} does not speak the figures in its facts")
 
 
 def _check_sentence(passage_id: str, language: str, sentence: str) -> None:
@@ -326,11 +409,15 @@ def fold_money(text: str) -> str:
     return "".join(char for char in normalized if char.isascii() or char.isalpha() or char == "'")
 
 
-def _check_collection(passages: tuple[KnowledgePassage, ...]) -> None:
+def _check_collection(passages: tuple[KnowledgePassage, ...], *, legacy: bool) -> None:
     topics = {item.topic for item in passages}
-    if topics != TOPICS:
-        missing = TOPICS - topics
+    # Version 1 exports predate the association sheets.
+    missing = TOPICS - topics - ({ASSOCIATION_TOPIC} if legacy else set())
+    if missing:
         raise ValueError(f"missing topics: {sorted(missing)}")
+    sheets = {item.id for item in passages if item.topic == ASSOCIATION_TOPIC}
+    if ASSOCIATION_TOPIC in topics and sheets != ASSOCIATION_IDS:
+        raise ValueError("the pack needs exactly the seven association sheets")
     cards = [item for item in passages if item.topic == "stopover" and "stop_id" in item.facts]
     overviews = [item for item in passages if item.id == "stopover-overview"]
     if len(overviews) != 1:

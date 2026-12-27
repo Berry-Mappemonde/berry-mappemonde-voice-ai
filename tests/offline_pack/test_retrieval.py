@@ -60,6 +60,22 @@ CASES = (
     ("Kosa Réunion", "fr", "conservation-saint-gilles"),
     ("Tia'i fenua", "fr", "conservation-mata-utu"),
     ("shark spy", "en", "conservation-mata-utu"),
+    ("Est-ce une simulation ?", "fr", "film-simulation"),
+    ("Is this a simulation?", "en", "film-simulation"),
+    ("Où est basée l'association ?", "fr", "association-identity"),
+    ("What is Berry-Mappemonde?", "en", "association-identity"),
+    ("Qui préside l'association ?", "fr", "association-bureau"),
+    ("Who is the treasurer?", "en", "association-bureau"),
+    ("Comment devenir membre ?", "fr", "association-membership"),
+    ("How much is membership?", "en", "association-membership"),
+    ("Avez-vous des projets avec les écoles ?", "fr", "association-school-exchange"),
+    ("Tell me about the school exchange.", "en", "association-school-exchange"),
+    ("C'est quoi les jumelages ?", "fr", "association-twinning"),
+    ("Which towns are twinned?", "en", "association-twinning"),
+    ("C'est quoi le Living Lab ?", "fr", "association-living-lab"),
+    ("What is the Living Lab?", "en", "association-living-lab"),
+    ("Quelle est votre adresse mail ?", "fr", "association-contact"),
+    ("How can I contact the association?", "en", "association-contact"),
 )
 
 
