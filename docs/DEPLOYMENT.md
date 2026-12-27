@@ -135,8 +135,8 @@ How a turn is routed:
 
 1. Each provider, in order, gets `LLM_FIRST_TOKEN_TIMEOUT_S` to send its first spoken token.
 2. HTTP 429 or 5xx, any other non-200, a connection error, an empty reply, or a missed first token moves on to the next provider at once. A 429 with `Retry-After` (or Gemini's `retryDelay`) skips that provider until then, capped at five minutes.
-3. After the first token the reply stays with that provider. An error mid-reply ends the reply; it is not restarted elsewhere.
-4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A caller hanging up or barging in is not counted as a failure.
+3. After the first token the reply stays with that provider. An error mid-reply, or a silence of `LLM_FIRST_TOKEN_TIMEOUT_S`, ends the reply; it is not restarted elsewhere.
+4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. All calls on the instance share it. A caller hanging up or barging in counts as a failure only after a silence of at least half of `LLM_FIRST_TOKEN_TIMEOUT_S`.
 5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
 
 Transparency logs name the provider and model that actually answered (`ai_source` `azure`, `nebius`, `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.

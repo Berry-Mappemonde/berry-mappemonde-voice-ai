@@ -42,8 +42,8 @@ class OpenAICompatProvider:
     ``api_key_header`` other than ``authorization`` carries the bare key, as Azure's
     ``api-key`` does. ``base_url_env`` only names the setting in errors. ``on_reasoning``
     is called, without the text, when a reply carries hidden reasoning,
-    ``on_cut_off`` when a token limit ended the reply, and ``on_usage`` with the token
-    counts when the host sends them.
+    ``on_finish`` with the reason the host gives for the end of the reply, and
+    ``on_usage`` with the token counts when the host sends them.
     """
 
     def __init__(
@@ -57,7 +57,7 @@ class OpenAICompatProvider:
         api_key_header: str = "authorization",
         base_url_env: str = NIM_BASE_URL_ENV,
         on_reasoning: Callable[[], None] | None = None,
-        on_cut_off: Callable[[], None] | None = None,
+        on_finish: Callable[[str], None] | None = None,
         on_usage: Callable[[Mapping[str, Any]], None] | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -77,7 +77,7 @@ class OpenAICompatProvider:
         self._api_key_env = api_key_env
         self._api_key_header = api_key_header
         self.on_reasoning = on_reasoning
-        self.on_cut_off = on_cut_off
+        self.on_finish = on_finish
         self.on_usage = on_usage
         self._http = http_client
         self._owned: httpx.AsyncClient | None = None
@@ -156,8 +156,9 @@ class OpenAICompatProvider:
                             yield spoken
                     if reasoning and self.on_reasoning is not None:
                         self.on_reasoning()
-                    if self.on_cut_off is not None and _cut_off(payload):
-                        self.on_cut_off()
+                    finish = _finish_reason(payload)
+                    if self.on_finish is not None and finish is not None:
+                        self.on_finish(finish)
                     usage = payload.get("usage") if isinstance(payload, dict) else None
                     if self.on_usage is not None and isinstance(usage, dict):
                         self.on_usage(usage)
@@ -254,12 +255,13 @@ def _has_reasoning(payload: object) -> bool:
     return False
 
 
-def _cut_off(payload: object) -> bool:
+def _finish_reason(payload: object) -> str | None:
     choices = payload.get("choices") if isinstance(payload, dict) else None
-    return any(
-        isinstance(choice, dict) and choice.get("finish_reason") == "length"
-        for choice in (choices if isinstance(choices, list) else ())
-    )
+    for choice in choices if isinstance(choices, list) else ():
+        reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+        if isinstance(reason, str):
+            return reason
+    return None
 
 
 class _ThinkFilter:
@@ -324,26 +326,31 @@ class _GptOssGuard:
 
     gpt-oss always reasons. The host should move that to its own field. If its
     parser fails, the reply starts with the channel name (``analysis`` or
-    ``commentary``) or holds a ``<|…|>`` marker. The error makes the router try the
+    ``commentary``, perhaps after ``assistant``), or holds a ``<|…|>`` marker or
+    ``assistantfinal``. The error makes the router try the
     next provider, or the Captain gives the safe reply.
     """
 
-    _CHANNELS = ("analysis", "commentary")
+    _STARTS = ("analysis", "commentary", "assistantanalysis", "assistantcommentary")
+    _CHANGE = "assistantfinal"
 
     def __init__(self) -> None:
         self._held = ""
         self._started = False
+        self._recent = ""
 
     def feed(self, text: str) -> str:
-        if "<|" in text:
+        recent = self._recent + text
+        self._recent = recent[-len(self._CHANGE):]
+        if "<|" in text or self._CHANGE in recent:
             raise LLMResponseError("the reply holds raw reasoning")
         if self._started:
             return text
         self._held += text
         start = self._held.lstrip()
-        if start.startswith(self._CHANNELS):
+        if start.startswith(self._STARTS):
             raise LLMResponseError("the reply holds raw reasoning")
-        if any(channel.startswith(start) for channel in self._CHANNELS):
+        if any(name.startswith(start) for name in self._STARTS):
             return ""  # too short to tell yet
         self._started = True
         return self.flush()

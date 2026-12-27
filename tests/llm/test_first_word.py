@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -24,7 +25,7 @@ class Upstream:
         self.requests: list[httpx.Request] = []
         self.deltas, self.status = deltas, status
         self.usage: dict | None = None
-        self.finish_reason = "stop"
+        self.finish_reason: str | None = "stop"
         real_client = httpx.AsyncClient
         monkeypatch.setattr(
             "voice_ai.llm.openai_compat.httpx.AsyncClient",
@@ -107,7 +108,54 @@ def test_the_real_cost_comes_from_the_reported_usage(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye."})
     upstream.usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
     first_word.main(["--runs", "1", "--yes", "--chain", "azure:deepseek-v4-flash"])
-    assert "cost $5.6000" in capsys.readouterr().out  # 8 requests at $0.19 + $0.51
+    assert "cost $15.4880" in capsys.readouterr().out  # 8 requests at $0.484 + $1.452
+
+
+def test_the_highest_cost_grows_with_runs_and_uses_the_dearest_azure_version():
+    [entry] = first_word.parse_chain("azure:deepseek-v4-flash")
+    once = first_word.highest_cost(entry, 1)
+    assert once > 8 * first_word.MAX_OUTPUT_TOKENS * 1.452 / 1_000_000
+    assert first_word.highest_cost(entry, 3) == pytest.approx(3 * once)
+
+
+def _sample(**fields) -> first_word.Sample:
+    return first_word.Sample(finish_reason="stop", **fields)
+
+
+def test_the_first_word_the_full_answer_and_the_reasoning_wait_are_separate():
+    samples = [_sample(first_word_ms=1500, full_answer_ms=4000, reasoning_ms=400)]
+    line = first_word.language_line("English", samples)
+    assert "first word 1.50 s" in line and "full answer 4.00 s" in line
+    assert "first word by 1.10 s" in first_word.reasoning_line(samples)
+
+
+@pytest.mark.asyncio
+async def test_the_clock_separates_the_first_word_from_the_full_answer():
+    class Slow:
+        async def stream(self, **_):
+            self.on_reasoning()
+            await asyncio.sleep(0.05)
+            yield "Aye, "
+            await asyncio.sleep(0.05)
+            yield "sailor."
+
+        async def aclose(self):
+            pass
+
+    sample = await first_word.measure(Slow(), first_word.LANGUAGES[0], "Hello?")
+    assert sample.reasoning_ms < 40 < sample.first_word_ms < sample.full_answer_ms - 40
+
+
+def test_the_cost_of_the_answers_that_reported_it_is_still_shown():
+    [entry] = first_word.parse_chain("nebius:openai/gpt-oss-120b")
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 0}
+    line = first_word.cost_line(entry, [_sample(usage=usage), _sample(outcome="http_503")])
+    assert "$0.1500" in line and "1 of 2" in line
+
+
+def test_reasoning_tokens_are_shown_even_when_the_reasoning_is_not_streamed():
+    usage = {"completion_tokens_details": {"reasoning_tokens": 30}}
+    assert "30 tokens" in first_word.reasoning_line([_sample(first_word_ms=900, usage=usage)])
 
 
 def test_missing_usage_is_not_shown_as_free(monkeypatch, capsys):
@@ -173,9 +221,10 @@ def test_a_first_word_slower_than_the_live_limit_is_a_problem(monkeypatch, capsy
     assert "TOO SLOW" in capsys.readouterr().out
 
 
-def test_a_cut_off_reply_does_not_pass(monkeypatch, capsys):
+@pytest.mark.parametrize("reason", ["length", "content_filter", None])
+def test_a_cut_off_reply_does_not_pass(reason, monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "The user asks about boat life. I should"})
-    upstream.finish_reason = "length"
+    upstream.finish_reason = reason
     assert first_word.main(["--runs", "1", "--yes"]) == 1
     out = capsys.readouterr().out
     assert "CUT OFF" in out

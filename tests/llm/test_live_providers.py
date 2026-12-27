@@ -223,14 +223,24 @@ def test_a_nebius_model_outside_europe_is_never_used(
         ["commentary to the user"],
         ["<|channel|>analysis<|message|>We need to answer."],
         ["<", "|channel|>analysis"],
+        ["assistant", "analysis", "We need to answer."],
+        ["assistantcommentary to the user"],
     ],
-    ids=["plain", "split", "commentary", "markers", "split-marker"],
+    ids=["plain", "split", "commentary", "markers", "split-marker", "role", "role-2"],
 )
 @pytest.mark.asyncio
 async def test_raw_gpt_oss_reasoning_gives_the_safe_reply_instead(chunks: list[str]):
     env = {**ENV, "LLM_CHAIN": f"nebius:{GPT_OSS}"}
     router = router_with(lambda r: sse(*({"content": c} for c in chunks)), env)
     assert await speak(router) == [CANNED_CAPTAIN_EN]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_change_inside_a_gpt_oss_reply_stops_it():
+    env = {**ENV, "LLM_CHAIN": f"nebius:{GPT_OSS}"}
+    chunks = ["Aye.", " We plan.", "assistant", "final", "Secret."]
+    router = router_with(lambda r: sse(*({"content": c} for c in chunks)), env)
+    assert "Secret." not in "".join(await speak(router))
 
 
 @pytest.mark.parametrize("chunks", [["a", "nchor is up."], ["Analysis", " done."], ["an"]])

@@ -43,7 +43,7 @@ DEFAULT_CHAIN = (
     "nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast,"
     "nebius:openai/gpt-oss-120b"
 )
-# High enough for hidden reasoning and a spoken reply to finish. See ``Sample.cut_off``.
+# High enough for hidden reasoning and a spoken reply to finish. See ``Sample.finish_reason``.
 MAX_OUTPUT_TOKENS = 800
 REQUEST_TIMEOUT_S = 30.0
 # Low on purpose, so the cost shown is not too small.
@@ -51,7 +51,10 @@ CHARS_PER_TOKEN = 3
 
 # USD per million input and output tokens, read on 2026-12-27. Check the provider's page.
 PRICES: dict[tuple[str, str], tuple[float, float]] = {
-    ("azure", "deepseek-v4-flash"): (0.19, 0.51),
+    # The dearest V4 Flash version on Azure's public price list for France and Sweden
+    # (prices.azure.com/api/retail/prices). The cheapest is 0.19 and 0.51. The
+    # deployment name does not say which version it runs.
+    ("azure", "deepseek-v4-flash"): (0.484, 1.452),
     ("nebius", "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"): (0.60, 2.40),
     ("nebius", "openai/gpt-oss-120b"): (0.15, 0.60),
 }
@@ -99,8 +102,8 @@ class Sample:
     # When hidden reasoning first arrived, if it came before the first word.
     reasoning_ms: float | None = None
     reasoning: bool = False
-    # The end was not seen, so plain-text reasoning cannot be ruled out.
-    cut_off: bool = False
+    # Without "stop" the end was not seen, so spoken reasoning cannot be ruled out.
+    finish_reason: str | None = None
     usage: Mapping[str, Any] | None = None
 
     @property
@@ -123,17 +126,21 @@ def highest_cost(entry: ChainEntry, runs: int) -> float | None:
     return total
 
 
-def real_cost(entry: ChainEntry, samples: Sequence[Sample]) -> float | None:
-    """USD for the reported tokens at full price, or ``None`` if anything is missing."""
+def real_cost(entry: ChainEntry, sample: Sample) -> float | None:
+    """USD for the tokens the host reported, at full price, or ``None`` without them."""
     price = PRICES.get((entry.kind, entry.model or ""))
-    total = 0.0
-    for sample in samples:
-        usage = sample.usage or {}
-        tokens = (usage.get("prompt_tokens"), usage.get("completion_tokens"))
-        if price is None or not all(isinstance(count, int) for count in tokens):
-            return None
-        total += (tokens[0] * price[0] + tokens[1] * price[1]) / 1_000_000
-    return total
+    usage = sample.usage or {}
+    tokens = (usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if price is None or not all(isinstance(count, int) for count in tokens):
+        return None
+    return (tokens[0] * price[0] + tokens[1] * price[1]) / 1_000_000
+
+
+def cost_line(entry: ChainEntry, samples: Sequence[Sample]) -> str:
+    costs = [cost for s in samples if (cost := real_cost(entry, s)) is not None]
+    if not costs:
+        return "  cost not reported by the host"
+    return f"  cost ${sum(costs):.4f}, reported for {len(costs)} of {len(samples)} requests"
 
 
 async def measure(
@@ -150,14 +157,14 @@ async def measure(
         if sample.reasoning_ms is None and sample.first_word_ms is None:
             sample.reasoning_ms = elapsed_ms()
 
-    def was_cut_off() -> None:
-        sample.cut_off = True
+    def saw_finish(reason: str) -> None:
+        sample.finish_reason = reason
 
     def saw_usage(usage: Mapping[str, Any]) -> None:
         sample.usage = usage
 
     provider.on_reasoning = saw_reasoning
-    provider.on_cut_off = was_cut_off
+    provider.on_finish = saw_finish
     provider.on_usage = saw_usage
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT_S):
@@ -220,11 +227,13 @@ def reasoning_line(samples: Sequence[Sample]) -> str | None:
         for s in samples
         if s.outcome == "ok" and s.first_word_ms is not None and s.reasoning_ms is not None
     ]
-    if not waits:
-        return None
-    line = f"  hidden reasoning held back the first word by {_seconds(waits)}"
     tokens = [s.reasoning_tokens for s in samples if s.reasoning_tokens is not None]
-    return line + (f", median {statistics.median(tokens):.0f} tokens" if tokens else "")
+    parts = []
+    if waits:
+        parts.append(f"held back the first word by {_seconds(waits)}")
+    if tokens:
+        parts.append(f"median {statistics.median(tokens):.0f} tokens")
+    return f"  hidden reasoning {', '.join(parts)}" if parts else None
 
 
 def find_problems(
@@ -242,7 +251,7 @@ def find_problems(
         problems.append(f"TOO SLOW for calls: {slow} over the {limit_s:g} s limit")
     if not always_reasons and any(s.reasoning for s in samples):
         problems.append("REASONING IS ON")
-    if any(s.cut_off for s in samples):
+    if any(s.outcome == "ok" and s.finish_reason != "stop" for s in samples):
         problems.append("CUT OFF: cannot confirm that no reasoning is spoken")
     return problems
 
@@ -259,8 +268,9 @@ def report(
         print(language_line(name, group))
     if always_reasons and (line := reasoning_line(samples)):
         print(line)
-    cost = real_cost(entry, samples)
-    print("  cost not reported by the host" if cost is None else f"  cost ${cost:.4f}")
+    print(cost_line(entry, samples))
+    if any(s.outcome == "ok" and s.usage is None for s in samples):
+        print("  note: some token counts are missing, so reasoning the host hides may not show")
     for problem in problems:
         print(f"  {problem}")
     return not problems

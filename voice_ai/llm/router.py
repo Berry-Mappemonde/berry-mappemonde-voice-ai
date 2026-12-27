@@ -2,7 +2,9 @@
 
 ``TieredRouter.stream`` tries each provider in order until one yields a first
 token within ``first_token_timeout_s``. After that token the reply belongs to
-that provider: a later error ends the reply and is not retried elsewhere.
+that provider: a later error, or a silence as long as that timeout, ends the reply
+and is not retried elsewhere. Only a reply that kept coming counts as a success for
+the circuit breaker.
 
 Each attempt logs one info line with the provider label, model id, elapsed
 milliseconds, and an outcome. Prompts, replies, keys, and bodies are never
@@ -232,8 +234,11 @@ class TieredRouter:
                     _first_token(agen), self.first_token_timeout_s
                 )
             except asyncio.CancelledError:
-                # Barge-in: the caller is gone, the provider did nothing wrong.
-                slot.breaker.release()
+                # Barge-in or hang-up. A quick one says nothing about the provider.
+                if self._too_long(started):
+                    slot.breaker.record_failure()
+                else:
+                    slot.breaker.release()
                 _log_attempt(slot, self._ms_since(started), "cancelled")
                 await _close(agen)
                 raise
@@ -259,15 +264,28 @@ class TieredRouter:
                 await _close(agen)
                 continue
 
-            slot.breaker.record_success()
             _log_attempt(slot, self._ms_since(started), "ok")
             routed.answered_by = (slot.source, slot.model)
+            waiting_since: float | None = None
             try:
                 yield first
-                async for token in agen:
+                while True:
+                    waiting_since = self._elapsed_clock()
+                    try:
+                        token = await asyncio.wait_for(
+                            agen.__anext__(), self.first_token_timeout_s
+                        )
+                    except StopAsyncIteration:
+                        break
+                    waiting_since = None
                     if token:
                         yield token
+                slot.breaker.record_success()
             except (GeneratorExit, asyncio.CancelledError):
+                if waiting_since is not None and self._too_long(waiting_since):
+                    slot.breaker.record_failure()
+                else:
+                    slot.breaker.record_success()
                 raise
             except Exception as exc:
                 slot.breaker.record_failure()
@@ -277,11 +295,17 @@ class TieredRouter:
                     slot.model,
                     _failure_outcome(exc),
                 )
+                if isinstance(exc, TimeoutError):
+                    raise LLMResponseError("the reply stalled") from exc
                 raise
             finally:
                 await _close(agen)
             return
         raise ProviderUnavailable("no LLM provider answered")
+
+    def _too_long(self, since: float) -> bool:
+        """Whether a cancelled wait was already long enough to blame the provider."""
+        return self._elapsed_clock() - since >= self.first_token_timeout_s / 2
 
     def _ms_since(self, started: float) -> float:
         return (self._elapsed_clock() - started) * 1000.0
@@ -320,7 +344,7 @@ def _failure_outcome(exc: BaseException) -> str:
         return f"http_{exc.status_code}"
     cause: BaseException | None = exc
     while cause is not None:
-        if isinstance(cause, httpx.TimeoutException):
+        if isinstance(cause, (TimeoutError, httpx.TimeoutException)):
             return "timeout"
         if isinstance(cause, httpx.TransportError):
             return "connect_error"

@@ -336,6 +336,46 @@ async def test_barge_in_on_a_half_open_trial_gives_the_slot_back(clock: Clock):
 
 
 @pytest.mark.asyncio
+async def test_a_provider_that_stalls_mid_reply_ends_the_reply_and_opens_the_breaker(
+    clock: Clock,
+):
+    upstream = Upstream(
+        lambda r: httpx.Response(200, stream=Body(gemini_sse("Aye, ", "x"), stall_before=1)),
+        ok(nim_sse("Reserve.")),
+    )
+    router, client = await make_router(upstream, clock, timeout=0.05)
+    async with client:
+        for _ in range(3):
+            async with asyncio.timeout(1):
+                with pytest.raises(LLMResponseError):
+                    await ask(router)
+        assert await ask(router) == (["Reserve."], ("nim", NIM_MODEL))
+    assert upstream.calls["gemini"] == 3
+
+
+@pytest.mark.parametrize("stall_before", [0, 1], ids=["no-word", "after-first-word"])
+@pytest.mark.asyncio
+async def test_callers_who_speak_into_a_long_silence_still_open_the_breaker(
+    clock: Clock, stall_before: int
+):
+    upstream = Upstream(
+        lambda r: httpx.Response(
+            200, stream=Body(gemini_sse("Aye, ", "x"), stall_before=stall_before)
+        ),
+        ok(nim_sse("Reserve.")),
+    )
+    router, client = await make_router(upstream, clock, timeout=0.4)
+    async with client:
+        for _ in range(3):
+            turn = asyncio.create_task(ask(router))
+            await asyncio.sleep(0.3)
+            turn.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+        assert router.slots[0].breaker.state == "open"
+
+
+@pytest.mark.asyncio
 async def test_close_mid_stream_after_commit_closes_without_a_failure(clock: Clock):
     body = Body(gemini_sse("Aye, ", "more", "and more"))
     upstream = Upstream(lambda request: httpx.Response(200, stream=body), ok(nim_sse("no")))
