@@ -63,6 +63,8 @@ _EN_PATTERNS: tuple[str, ...] = (
     r"\bpress\s+(?:\d+|pound|star)\b.{0,40}\b(?:pay|donat|pledge|card|paypal)",
     r"\benter\s+(?:your\s+|my\s+)?(?:card|pin|cvv|cvc)\b",
     r"\bcharge\s+(?:my|the|your|a)\s+(?:credit\s+|debit\s+)?cards?\b",
+    r"\bcharge\s+(?:me|my\s+(?:card|account))\b",
+    r"\bdebit\s+(?:me|my\s+(?:card|account))\b",
     r"\bwire(?:\s+transfers?)?\b",
     r"\bbank\s+accounts?\b",
 )
@@ -84,6 +86,8 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bnumero\s+de\s+carte\b",
     r"\bcryptogramme\b",
     r"\bcompte\s+bancaire\b",
+    r"\bdebiter\w*\s+(?:me|ma\s+(?:carte|compte))\b",
+    r"\bpayer\s+(?:ma\s+(?:carte|compte))\b",
     r"\bprelevements?\b",
     r"\bvirements?\b",
     r"\btape[zr]?\s+\d+\b.{0,40}\b(?:pay|don|carte|paypal)",
@@ -97,6 +101,36 @@ _SHARED_PATTERNS: tuple[str, ...] = (
     r"\bstripe\b",
     r"\bvenmo\b",
     r"\biban\b",
+)
+
+# Questions about joining or supporting the association, on accent-folded text.
+# Kept narrow: a miss still reaches the model, which knows about the link, while
+# a wrong match sells a membership to someone who asked about something else.
+# "Join the crew" and "which companies support the expedition" are not matches.
+_EN_CAUSE = r"(?:the|your|this)\s+(?:association|expedition|project|voyage|journey|adventure)"
+_FR_CAUSE = r"(?:l'|le\s+|votre\s+|cette\s+|ce\s+)(?:association|expedition|projet|voyage|aventure)"
+_FR_WILLING = r"(?:comment|puis-je|peut-on|on\s+peut|peux|veux|voudrais|aimerais|souhaite)"
+_MEMBERSHIP_PATTERNS: tuple[str, ...] = (
+    r"\bhello\s?asso\b",
+    r"\bmemberships?\b",
+    r"\bbe(?:come)?\s+(?:a\s+)?members?\b(?!\s+of\s+(?:the|your|this)\s+crew)",
+    r"\bjoin\s+(?:the|your)\s+(?:association|organi[sz]ation)\b",
+    rf"\b(?:i|we|(?:want|like|love|how)\s+to)\s+(?:support|help)\s+(?:you(?=[,.?!]|$)|{_EN_CAUSE})\b",
+    r"\bhow\s+(?:can|could|do)\s+(?:i|we)\s+(?:support|help)\s*(?:[,.?!]|$)",
+    r"\badher(?:er|ents?|entes?)\b",
+    r"\badhesions?\b",
+    r"\bcotis(?:er|ations?)\b",
+    r"\b(?:devenir|etre)\s+membres?\b(?!\s+(?:de\s+l'|d')equipage)",
+    r"\brejoindre\s+(?:l'|votre\s+)association\b",
+    rf"\b{_FR_WILLING}\s+(?:vous\s+(?:soutenir|aider)|(?:soutenir|aider)\s+{_FR_CAUSE})\b",
+    rf"\b{_FR_WILLING}\s+(?:soutenir|aider)\s*(?:[,.?!]|$)",
+)
+# French uses these two words for the membership and for its fee, so the money
+# patterns above hold them too. Question words about price/cost are also stripped
+# before the money check so "How much does membership cost?" is a membership
+# question, not a payment attempt.
+_MEMBERSHIP_FEE = re.compile(
+    r"\b(?:adhesions?|cotisations?|combien|coute|prix|cost|price)\b"
 )
 
 _EN_MONEY = re.compile("|".join(_EN_PATTERNS))
@@ -152,6 +186,26 @@ def money_request_language(text: str) -> str | None:
 def is_money_request(text: str) -> bool:
     """True when the caller turn must be refused before any model call."""
     return money_request_language(text) is not None
+
+
+def is_membership_question(text: str) -> bool:
+    """True when the turn asks how to join or support the association.
+
+    "Combien coûte l'adhésion ?" matches the money gate, because "adhésion" is
+    also the fee. It is still a question, so the fee words alone do not count
+    as a payment here. "Je veux payer mon adhésion" does, and stays refused.
+    A caller asking to cancel their membership is not asking to join.
+    """
+    folded = _fold(text)
+    if "cancel" in folded:
+        return False
+    # If the original text is a money request, it's not a membership question
+    # even if it also contains the word "adhésion" or "adhésions".
+    if is_money_request(text):
+        return False
+    return _MEMBERSHIP.search(folded) is not None and not is_money_request(
+        _MEMBERSHIP_FEE.sub(" ", folded)
+    )
 
 
 def refuse_money(text: str, *, language: str | None = None) -> str | None:
