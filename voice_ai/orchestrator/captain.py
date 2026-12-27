@@ -41,10 +41,15 @@ from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.compliance import asks_about_deletion
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
-from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
+from voice_ai.naviguide_ext import (
+    NO_NUMBER_FILTER,
+    SpokenGuardResult,
+    attach_ai_transparency,
+)
 from voice_ai.naviguide_ext import guard_spoken_reply as guard_tracked_reply
 from voice_ai.offline_pack import OfflineKnowledgeRetriever, RetrievalResult
 from voice_ai.orchestrator.films import open_narration_directory
@@ -120,6 +125,59 @@ _NO_BROWSER_HANDOFF = {
     "en": "Crew callbacks are unavailable on browser calls.",
     "fr": "Les rappels de l'équipage sont indisponibles depuis le navigateur.",
 }
+# Spoken after a "forget me" request, once the result is known. They speak for
+# this app only: it cannot delete what the phone, speech, and AI services keep.
+FORGOTTEN = {
+    "en": (
+        "Done. I deleted everything I found about you in our app, and I won't save anything "
+        "else during this call. The companies that carry the call and process your voice may "
+        "keep their own records. I can't delete those."
+    ),
+    "fr": (
+        "C'est fait. J'ai effacé tout ce que j'ai trouvé sur vous dans notre application, et je "
+        "ne garde plus rien pendant cet appel. Les sociétés qui transmettent l'appel et traitent "
+        "votre voix peuvent garder leurs propres données. Je ne peux pas les effacer."
+    ),
+}
+FORGET_FAILED = {
+    "en": (
+        "I'm sorry, I could not delete everything. Our app may still hold something about you. "
+        "I won't save anything else during this call. To try again, say forget me."
+    ),
+    "fr": (
+        "Je suis désolé, je n'ai pas pu tout effacer. Notre application garde peut-être encore "
+        "quelque chose sur vous. Je ne garde plus rien pendant cet appel. "
+        "Pour réessayer, dites oubliez-moi."
+    ),
+}
+FORGET_HELP = {
+    "en": (
+        "If you want our app to delete what it keeps about you, just say forget me. "
+        "On a phone, you can also press nine."
+    ),
+    "fr": (
+        "Si vous voulez que notre application efface ce qu'elle garde sur vous, dites simplement "
+        "oubliez-moi. Au téléphone, vous pouvez aussi appuyer sur la touche neuf."
+    ),
+}
+_FORGOTTEN_NO_CONTACT = {
+    "en": (
+        "You asked me to forget you, so I can't use your number any more in this call. "
+        "Please call again if you want a text or the crew."
+    ),
+    "fr": (
+        "Vous m'avez demandé de vous oublier, donc je ne peux plus utiliser votre numéro pendant "
+        "cet appel. Rappelez si vous voulez un SMS ou l'équipage."
+    ),
+}
+# Caller ids that stand for "no number": many people share each of them. The
+# digits spell ANONYMOUS, RESTRICTED, BLOCKED, UNKNOWN, and UNAVAILABLE.
+_SHARED_CALLER_IDS = frozenset(
+    {
+        "anonymous", "anonymous-caller", "restricted", "unknown", "unavailable",
+        "+266696687", "+7378742833", "+2562533", "+8656696", "+86282452253",
+    }
+)
 _SALT_WARNING = "VOICE_AI_CALLER_SALT is unset; caller memory will stay in the call only"
 _GROUNDING_K = 3
 _GROUNDING_LEAD = {
@@ -141,6 +199,14 @@ _GROUNDING_LEAD = {
         "route officielle."
     ),
 }
+
+
+def identifies_one_caller(caller_id: str) -> bool:
+    """False for a hidden number, which says nothing about who is calling."""
+
+    return caller_id.casefold() not in _SHARED_CALLER_IDS
+
+
 def redact_stored_text(text: str) -> str:
     """Mask card-like runs and redact email addresses and phone numbers."""
 
@@ -291,6 +357,11 @@ class CaptainOrchestrator:
         self.ground_prompts = ground_prompts
         self.llm_calls = 0
         self.history: list[dict[str, str]] = []
+        # Set by the call loop once the caller is known.
+        self.caller_id: str | None = None
+        # True after "forget me": nothing about the caller is saved any more.
+        self.forgotten = False
+        self._limit_key: str | None = None
         self._story_minutes: int | None = None
         self._closed = False
         self._llm_closed = False
@@ -460,16 +531,24 @@ class CaptainOrchestrator:
 
         if not isinstance(text, str) or not text.strip():
             raise ValueError("utterance must not be empty")
-        handoff_allowed = not caller_id.startswith("client:")
+        browser = caller_id.startswith("client:")
+        handoff_allowed = not browser and not self.forgotten
         if not handoff_allowed:
             sms_to = None
-        decision = self.anti_fraud.inspect(caller_id, text)
+        decision = self.anti_fraud.inspect(self._limit_key or caller_id, text)
         if is_money_request(text):
             draft = self._refuse_money(
-                text, call_id=call_id, sms_to=sms_to, handoff_allowed=handoff_allowed
+                text,
+                call_id=call_id,
+                sms_to=sms_to,
+                handoff_allowed=handoff_allowed,
+                browser=browser,
             )
         elif not decision.allowed:
             draft = self._blocked()
+        elif asks_about_deletion(text):
+            # The model must not be the one to say that something was deleted.
+            draft = self._fixed_reply(FORGET_HELP, source="forget-me")
         elif language_only_request(text):
             draft = self._language_ack(text)
         elif (
@@ -483,6 +562,10 @@ class CaptainOrchestrator:
             draft.story_duration = duration
         elif (tool := select_tool(text)) is not None:
             draft = self._answer_with_tool(tool, text)
+        elif (
+            self.forgotten and not browser and (wants_handoff(text) or wants_public_link(text))
+        ):
+            draft = self._fixed_reply(_FORGOTTEN_NO_CONTACT, source="forget-me")
         elif wants_handoff(text):
             draft = self._crew_handoff(
                 text,
@@ -503,15 +586,97 @@ class CaptainOrchestrator:
             self._remember(caller_id, text, draft.text)
         return self._finish(draft, decision, detour)
 
-    def checkpoint(self, session_id: str) -> SessionSnapshot:
+    def forget_conversation(self) -> None:
+        """Drop this call's conversation and stop saving anything about the caller.
+
+        The place in the film and the language stay: the call needs them to go
+        on, and they end with it.
+        """
+
+        self.forgotten = True
+        if self._limit_key is None:
+            self._limit_key = f"forgotten-{secrets.token_hex(16)}"
+        self.history.clear()
+        if self.narration is not None:
+            self.narration.forget_detours()
+
+    async def forget_caller(self, *, caller_id: str, call_id: str) -> bool:
+        """Delete everything this app holds about the caller.
+
+        Return True only when every store did it. One failure does not stop
+        the others. A hidden number is shared by many people, so only this
+        call and the one saved record under that number are deleted then.
+        """
+
+        self.forget_conversation()
+        known = identifies_one_caller(caller_id)
+        number = caller_id if known else None
+
+        def forget_snapshots() -> None:
+            digest = hash_caller_id(caller_id, salt=self._caller_salt) if known else None
+            self.sessions.forget(call_id, caller_hash=digest)
+
+        steps: tuple[tuple[str, Callable[[], None]], ...] = (
+            (
+                "saved record",
+                lambda: self.memory.forget(hash_caller_id(caller_id, salt=self._caller_salt)),
+            ),
+            ("reconnect copies", forget_snapshots),
+            (
+                "callback notes",
+                lambda: self.handoff.forget(call_id=call_id, callback_number=number),
+            ),
+            (
+                "abuse counters",
+                lambda: self.anti_fraud.forget(caller_id, continue_as=self._limit_key),
+            ),
+        )
+        failed: list[str] = []
+        for name, step in steps:
+            try:
+                step()
+            except Exception:  # noqa: BLE001 - any failure must reach the caller as "not deleted"
+                failed.append(name)
+        try:
+            # May wait for a text that is being sent, so not on the event loop.
+            await asyncio.to_thread(self.sms.forget, call_id=call_id, to=number)
+        except Exception:  # noqa: BLE001 - as above
+            failed.append("texts")
+        if failed:
+            # The error text could contain the number or a path. It is not logged.
+            logger.error("forget-me request failed for: %s", ", ".join(failed))
+            return False
+        logger.info("forget-me request completed")
+        return True
+
+    def forget_reply(self, worked: bool) -> str:
+        """What the Captain says once ``forget_caller`` has returned."""
+
+        return (FORGOTTEN if worked else FORGET_FAILED)[self.language]
+
+    def record_turn(self, role: str, content: str) -> None:
+        """Add one line to the call history, unless the caller asked to be forgotten."""
+
+        if not self.forgotten:
+            self.history.append({"role": role, "content": content})
+
+    def checkpoint(self, session_id: str) -> SessionSnapshot | None:
         """Save language, history, and the narration cursor for a reconnect."""
 
+        if self.forgotten:
+            return None
+        caller = self.caller_id
         cursor = None if self.narration is None else self.narration.cursor
         return self.sessions.save(
             session_id,
             language=self.bcp47,
             history=self.history,
             cursor=cursor,
+            caller_hash=(
+                hash_caller_id(caller, salt=self._caller_salt)
+                if caller is not None and identifies_one_caller(caller)
+                else None
+            ),
         )
 
     async def restore_session(self, session_id: str) -> bool:
@@ -548,6 +713,8 @@ class CaptainOrchestrator:
         if self._closed:
             return
         self._closed = True
+        if self._limit_key is not None:
+            self.anti_fraud.forget(self._limit_key)
         self.bus.remove_listener(self._remember_event)
         if self._owns_bus:
             # Wakes every /events subscriber with an end-of-stream.
@@ -610,13 +777,21 @@ class CaptainOrchestrator:
             del self._recent[:extra]
 
     def _refuse_money(
-        self, text: str, *, call_id: str, sms_to: str | None, handoff_allowed: bool
+        self,
+        text: str,
+        *,
+        call_id: str,
+        sms_to: str | None,
+        handoff_allowed: bool,
+        browser: bool,
     ) -> _Draft:
         spoken = self._persona.reply(text)
         delivery = self._send_link(call_id, sms_to)
         ticket = self._open_handoff(text, call_id, sms_to) if handoff_allowed else None
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"
+        if self.forgotten and not browser:
+            spoken = f"{spoken} {_FORGOTTEN_NO_CONTACT[self.language]}"
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="money-refusal", model=None, engine="persona")
         logger.info("money refusal language=%s", self.language)
@@ -667,6 +842,17 @@ class CaptainOrchestrator:
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="anti-fraud", model=None, engine="anti-fraud")
         logger.info("caller turn blocked before the model")
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+        )
+
+    def _fixed_reply(self, replies: Mapping[str, str], *, source: str) -> _Draft:
+        # Fixed text: its only figure is the key to press, which the logbook does not list.
+        guard = guard_tracked_reply(replies[self.language], NO_NUMBER_FILTER, lang=self.language)
+        transparency = _mark(guard.text, source=source, model=None, engine=source)
         return _Draft(
             text=guard.text,
             guard=guard,
@@ -1020,7 +1206,7 @@ class CaptainOrchestrator:
 
     def _detour(self, question: str, answer: str) -> DetourTurn | None:
         narration = self.narration
-        if narration is None or not question.strip() or not answer.strip():
+        if self.forgotten or narration is None or not question.strip() or not answer.strip():
             return None
         try:
             return narration.detour(question, answer)
@@ -1031,14 +1217,14 @@ class CaptainOrchestrator:
     def _remember(self, caller_id: str, user: str, assistant: str) -> None:
         stored_user = self.stored_user_text(user)
         stored_assistant = redact_stored_text(assistant)
-        self.history.append({"role": "user", "content": stored_user})
-        self.history.append({"role": "assistant", "content": stored_assistant})
+        self.record_turn("user", stored_user)
+        self.record_turn("assistant", stored_assistant)
         self.persist_caller(caller_id, stored_assistant)
 
     def persist_caller(self, caller_id: str, summary: str) -> None:
         """Write caller memory when a salt is configured and the film has a cursor."""
 
-        if not self._persist_memory or caller_id.startswith("client:"):
+        if self.forgotten or not self._persist_memory or caller_id.startswith("client:"):
             return
         film = self._film_position()
         if film is None:

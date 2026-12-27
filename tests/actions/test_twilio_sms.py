@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import logging
 import socket
 import threading
@@ -619,3 +620,89 @@ def test_daily_cap_defaults_to_50_and_reads_the_env(
         assert fallback.daily_cap == 50
     finally:
         fallback.close()
+
+
+def _held(number: str) -> int:
+    """How many texts to ``number`` anything in the process can still reach."""
+    gc.collect()
+    return sum(
+        isinstance(item, SmsDelivery) and item.to == number for item in gc.get_objects()
+    )
+
+
+def test_a_sent_number_is_not_kept_until_the_next_text() -> None:
+    with _client(_ok) as (client, seen):
+        sender = _sender(client)
+        sender.send_link(
+            call_id="call-1", to=_TO, url=allowlisted_url("info", "en"), language="en"
+        )
+        # Not ``flush``: its own job would push the last text out of the worker.
+        give_up = time.monotonic() + 1
+        while (not seen or _held(_TO)) and time.monotonic() < give_up:
+            time.sleep(0.01)
+        assert len(seen) == 1
+        assert _held(_TO) == 0
+        sender.close()
+
+
+def test_forget_cancels_a_text_that_was_not_sent_yet_and_keeps_the_others() -> None:
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert release.wait(timeout=2)
+        return _ok(request)
+
+    other, first = "+15555550101", "+15555550102"
+    with _client(handler) as (client, seen):
+        sender = _sender(client)
+        for call_id, number in (("call-0", first), ("call-1", _TO), ("call-2", other)):
+            sender.send_link(
+                call_id=call_id, to=number, url=allowlisted_url("info", "en"), language="en"
+            )
+        sender.forget(call_id="call-9", to=_TO)
+        assert _held(_TO) == 0
+        release.set()
+        sender.flush()
+        sender.close()
+    assert [_form(request)["To"] for request in seen] == [first, other]
+
+
+def test_forget_waits_for_a_text_that_is_being_sent() -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        assert release.wait(timeout=2)
+        return _ok(request)
+
+    with _client(handler) as (client, _seen):
+        sender = _sender(client)
+        sender.send_link(
+            call_id="call-1", to=_TO, url=allowlisted_url("info", "en"), language="en"
+        )
+        assert entered.wait(timeout=2)
+        threading.Timer(0.1, release.set).start()
+        sender.forget(call_id="call-1", to=_TO)
+        assert _held(_TO) == 0
+        sender.close()
+
+
+def test_forget_fails_when_the_send_does_not_finish(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("voice_ai.actions.sms._FORGET_WAIT_S", 0.05)
+    entered, release = threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        assert release.wait(timeout=2)
+        return _ok(request)
+
+    with _client(handler) as (client, _seen):
+        sender = _sender(client)
+        sender.send_link(
+            call_id="call-1", to=_TO, url=allowlisted_url("info", "en"), language="en"
+        )
+        assert entered.wait(timeout=2)
+        with pytest.raises(TimeoutError):
+            sender.forget(call_id="call-1", to=_TO)
+        release.set()
+        sender.close()

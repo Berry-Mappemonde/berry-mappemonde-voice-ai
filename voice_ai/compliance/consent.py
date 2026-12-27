@@ -19,11 +19,11 @@ from __future__ import annotations
 import re
 import threading
 import time
-import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from voice_ai.compliance.opt_out import find_request
 from voice_ai.compliance.redact import get_logger, redact_pii
 
 logger = get_logger("voice_ai.compliance")
@@ -178,138 +178,25 @@ class OptOutDecision:
         }
 
 
-@dataclass(frozen=True, slots=True)
-class _VoiceRule:
-    intent: str
-    language: str
-    rule_id: str
-    pattern: re.Pattern[str]
-
-
-def _rule(intent: str, language: str, rule_id: str, pattern: str) -> _VoiceRule:
-    return _VoiceRule(intent, language, rule_id, re.compile(pattern))
-
-
-# Longer, more specific intents come first. Patterns run on folded text:
-# accents and apostrophes are already removed.
-_VOICE_RULES: tuple[_VoiceRule, ...] = (
-    _rule(
-        "erase_history",
-        "en",
-        "en:erase-history",
-        r"\b(?:erase|delete|clear|wipe) my history\b",
-    ),
-    _rule(
-        "erase_history",
-        "fr",
-        "fr:erase-history",
-        r"\b(?:efface(?:z|r)?|supprime(?:z|r)?) mon historique\b",
-    ),
-    _rule(
-        "delete_data",
-        "en",
-        "en:delete-data",
-        r"\b(?:delete|erase|remove|wipe) my (?:data|information|info)\b",
-    ),
-    _rule(
-        "delete_data",
-        "en",
-        "en:forget-my-data",
-        r"\bforget my (?:data|information|info|number|history)\b",
-    ),
-    _rule(
-        "delete_data",
-        "fr",
-        "fr:delete-data",
-        r"\b(?:supprime(?:z|r)?|efface(?:z|r)?) mes (?:donnees|informations)\b",
-    ),
-    _rule(
-        "forget_me",
-        "en",
-        "en:forget-me",
-        r"\bforget (?:me|about me)\b",
-    ),
-    _rule(
-        "forget_me",
-        "fr",
-        "fr:forget-me",
-        r"\boublie(?:z|r)? moi\b",
-    ),
-    _rule("opt_out", "en", "en:opt-out", r"\bopt out\b"),
-    _rule("opt_out", "en", "en:right-to-be-forgotten", r"\bright to be forgotten\b"),
-    _rule(
-        "opt_out",
-        "en",
-        "en:stop-calling",
-        r"\b(?:stop calling me|do not call me|dont call me)\b",
-    ),
-    _rule("opt_out", "fr", "fr:droit-oubli", r"\bdroit a loubli\b"),
-    _rule(
-        "opt_out",
-        "fr",
-        "fr:stop-calling",
-        r"\b(?:ne mappelez plus|ne mappele plus|arrete(?:z)? de mappeler)\b",
-    ),
-)
-
-_NEGATED_FORGET = re.compile(
-    r"\b(?:do not|dont|never) forget\b|\bnoublie(?:z)? pas\b|\bne moublie(?:z)? pas\b"
-)
-_SPOKEN_DIGIT_NINE = re.compile(
-    r"^(?:9)$|\b(?:press|hit|dial|key|digit) 9\b|\b(?:touche|tape|tapez|appuyez sur|appui sur) 9\b"
-)
-
-
-# ASCII apostrophe, right and left single quotes, grave, acute, modifier letter apostrophe.
-_APOSTROPHE = re.compile(r"['\u2019\u2018\u0060\u00b4\u02bc]")
-
-
-def _fold(text: str) -> str:
-    """Case-fold, strip accents, and drop apostrophes so EN and FR share one alphabet."""
-    folded = _APOSTROPHE.sub("", text.casefold())
-    decomposed = unicodedata.normalize("NFD", folded)
-    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
-    lowered = re.sub(r"[^a-z0-9]+", " ", stripped)
-    return " ".join(lowered.split())
-
-
-def _match_voice(folded: str) -> _VoiceRule | None:
-    negated = _NEGATED_FORGET.search(folded) is not None
-    for rule in _VOICE_RULES:
-        if negated and rule.intent == "forget_me":
-            continue
-        if rule.pattern.search(folded):
-            return rule
-    return None
-
-
-def _digit_nine(dtmf: str | None, folded: str) -> bool:
-    if dtmf is not None and dtmf.strip() == "9":
-        return True
-    return _SPOKEN_DIGIT_NINE.search(folded) is not None
-
-
 def detect_opt_out(utterance: str = "", *, dtmf: str | None = None) -> OptOutDecision:
-    """Detect a forget-me intent in voice text or DTMF ``9``.
+    """Detect a forget-me request in voice text, or the DTMF digit ``9``.
 
-    The decision carries a rule id, never the raw utterance. A negated
-    "don't forget me" or "n'oublie pas" is not an opt-out. Other digits
-    are not an opt-out.
+    The decision carries a rule id, never the raw utterance. "Don't forget
+    me" and "n'oublie pas" are not an opt-out. Only a key press counts as a
+    digit: a spoken "nine" can be the answer to a question.
     """
     if not isinstance(utterance, str):
         raise TypeError("utterance must be a string")
     if dtmf is not None and not isinstance(dtmf, str):
         raise TypeError("dtmf must be a string")
-    folded = _fold(utterance)
-    voice = _match_voice(folded)
-    digit = _digit_nine(dtmf, folded)
-    if voice is None and not digit:
-        return OptOutDecision(False, "none", None, "none", None)
-    if voice is not None and digit:
-        return OptOutDecision(True, "voice+dtmf", voice.language, voice.intent, voice.rule_id)
+    voice = find_request(utterance)
+    digit = dtmf is not None and dtmf.strip() == "9"
     if voice is not None:
-        return OptOutDecision(True, "voice", voice.language, voice.intent, voice.rule_id)
-    return OptOutDecision(True, "dtmf", None, "dtmf_9", "dtmf:9")
+        channel = "voice+dtmf" if digit else "voice"
+        return OptOutDecision(True, channel, voice.language, voice.intent, voice.rule_id)
+    if digit:
+        return OptOutDecision(True, "dtmf", None, "dtmf_9", "dtmf:9")
+    return OptOutDecision(False, "none", None, "none", None)
 
 
 @runtime_checkable

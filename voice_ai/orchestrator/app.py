@@ -295,11 +295,16 @@ def create_captain_app(
         if transfer.expires_at <= asyncio.get_running_loop().time():
             finish_transfer(call_sid)
             return None
-        if form.get("To") != transfer.called_number or form.get("From") != transfer.caller:
+        if form.get("To") != transfer.called_number:
+            return None
+        if transfer.caller is not None and form.get("From") != transfer.caller:
             return None
         return call_sid, transfer
 
     def crew_callback(call_sid: str, transfer: CrewTransfer) -> Response:
+        if transfer.caller is None:
+            # The caller asked to be forgotten in a later call: leave no note.
+            return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
         captain.open_crew_callback(
             call_id=call_sid,
             language=transfer.language,

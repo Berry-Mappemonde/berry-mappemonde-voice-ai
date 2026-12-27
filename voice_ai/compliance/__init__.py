@@ -30,6 +30,7 @@ from voice_ai.compliance.consent import (
     opening_disclosure,
     require_caller_hash,
 )
+from voice_ai.compliance.opt_out import asks_about_deletion
 from voice_ai.compliance.report import ComplianceReportGenerator
 
 __all__ = [
@@ -50,6 +51,7 @@ __all__ = [
     "OpeningDisclosure",
     "OptOutAuditEvent",
     "OptOutDecision",
+    "asks_about_deletion",
     "detect_opt_out",
     "handle_opt_out",
     "main",

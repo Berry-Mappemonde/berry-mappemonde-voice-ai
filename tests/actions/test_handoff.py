@@ -166,3 +166,35 @@ def test_empty_summary_uses_the_in_character_default():
     ticket = manager.open_ticket(call_id="call-1", language="fr", reason="safety", summary="   ")
     assert ticket.summary == "Cas de sécurité. L'équipage doit reprendre l'appel."
     assert "équipage" in ticket.summary
+
+
+def test_forget_deletes_one_callers_tickets_and_never_reuses_an_id():
+    manager = MockHandoffManager()
+
+    def ticket(call_id: str, number: str | None):
+        return manager.open_ticket(
+            call_id=call_id, language="en", reason="human_requested", callback_number=number
+        )
+
+    ticket("call-now", None)
+    ticket("call-earlier", _CALLBACK)
+    kept = ticket("call-other", "+33601020305")
+    unknown = ticket("call-unknown", None)
+    manager.forget(call_id="call-now", callback_number=_CALLBACK)
+    assert manager.tickets == [kept, unknown]
+    manager.forget(call_id="call-now", callback_number=None)
+    assert manager.tickets == [kept, unknown]
+    assert ticket("call-other", None).ticket_id not in {kept.ticket_id, unknown.ticket_id}
+
+
+def test_the_log_line_does_not_repeat_the_callers_words(caplog: pytest.LogCaptureFixture):
+    """A log file cannot be cleaned on request, so the words must not get there."""
+    with caplog.at_level(logging.INFO, logger="voice_ai.actions.handoff"):
+        MockHandoffManager().open_ticket(
+            call_id="call-1",
+            language="en",
+            reason="human_requested",
+            summary="My sister sails with you.",
+        )
+    assert "handoff_ticket_opened" in caplog.text
+    assert "sister" not in caplog.text

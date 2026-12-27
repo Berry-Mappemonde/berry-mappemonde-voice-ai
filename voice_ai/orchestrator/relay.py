@@ -21,7 +21,11 @@ spoken turn that does not start the film closes the menu, with two exceptions:
 a turn that only switches language, and a turn that names the story without
 choosing it. Those leave the menu open, and the options are repeated in the
 current language. Digits pressed while a turn is still streaming are ignored.
-Every other call ignores DTMF. No payment is taken.
+
+"Forget me" (English or French) and DTMF 9 work at any moment of every call,
+menu or not. The app's data about the caller is deleted first, then the
+Captain says whether that worked. Nothing is saved for the rest of the call,
+a reconnect included. Every other digit is ignored. No payment is taken.
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ from voice_ai.app.twiml import (
     signed_relay_url,
     use_pstn_welcome_menu,
 )
+from voice_ai.compliance import detect_opt_out
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
@@ -76,6 +81,7 @@ from voice_ai.narration.pacing import (
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import (
     CaptainOrchestrator,
+    identifies_one_caller,
     language_only_request,
     redact_stored_text,
 )
@@ -126,12 +132,15 @@ class RelayReconnect:
     deadline_at: float
     expires_at: float
     started_at: float | None = None
+    # The caller asked to be forgotten: the resumed call must not save either.
+    forgotten: bool = False
 
 
 @dataclass(repr=False, slots=True)
 class CrewTransfer:
     deadline_at: float
-    caller: str
+    # ``None`` once the caller asked to be forgotten.
+    caller: str | None
     called_number: str
     language: str
     summary: str
@@ -144,6 +153,12 @@ class CrewTransfer:
     def expires_at(self) -> float:
         # Keep the callback context through ringing and result webhook delivery.
         return self.deadline_at + 60
+
+    def forget_caller(self) -> None:
+        """Keep the transfer and its usage slot, without the caller's data."""
+        self.caller = None
+        self.summary = ""
+        self.callback_number = None
 
 
 def finish_crew_transfer(crew_transfers: dict[str, CrewTransfer], call_sid: str) -> None:
@@ -286,6 +301,9 @@ class CaptainRelaySession:
                         del self._calls_registry[key]
                 self._calls_registry[self.call_id] = self.orchestrator
         self.caller_id = _caller_id(message)
+        self.orchestrator.caller_id = self.caller_id
+        if self._reconnect is not None and self._reconnect.forgotten:
+            self.orchestrator.forget_conversation()
         called = message.get("to")
         call_type = message.get("callType")
         phone = call_type == "PSTN" or (call_type is None and is_e164(self.caller_id))
@@ -349,13 +367,13 @@ class CaptainRelaySession:
         voice = message.get("voicePrompt")
         if not isinstance(voice, str) or not voice.strip():
             return
-        resume_film = self._narrating or self._resume_after_answer
-        self._resume_after_answer = False
-        await self._cancel_stream()
-        self._reply_unsettled = False
+        resume_film = await self._stop_speaking()
         requested = prompt_language(message, voice)
         if requested is not None:
             await self.switch_language(websocket, requested)
+        if detect_opt_out(voice).opted_out:
+            await self._forget_caller(websocket, resume_film)
+            return
         if self._welcome_menu and menu_selects_story(voice):
             await self._begin_menu_story(websocket)
             return
@@ -367,9 +385,7 @@ class CaptainRelaySession:
             # Remember the choice even if the socket drops mid-answer.
             self._select_menu_chat()
         prior = [dict(turn) for turn in self.orchestrator.history]
-        self.orchestrator.history.append(
-            {"role": "user", "content": self.orchestrator.stored_user_text(voice)}
-        )
+        self.orchestrator.record_turn("user", self.orchestrator.stored_user_text(voice))
         self._reply_unsettled = True
         generation = self._generation
         self._stream_task = asyncio.create_task(
@@ -377,8 +393,11 @@ class CaptainRelaySession:
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
-        """DTMF 1 stays in chat. DTMF 2 starts the story. Other calls ignore digits."""
+        """9 forgets the caller on every call. 1 and 2 answer the welcome menu."""
 
+        if self.preferences is not None and detect_opt_out(dtmf=digit).opted_out:
+            await self._forget_caller(websocket, await self._stop_speaking())
+            return
         if not self._welcome_menu or self.preferences is None:
             return
         if self._stream_task is not None and not self._stream_task.done():
@@ -399,6 +418,52 @@ class CaptainRelaySession:
             await self._begin_menu_story(websocket)
             return
         logger.info("dtmf digit ignored")
+
+    async def _stop_speaking(self) -> bool:
+        """Stop the current reply. True when the film should go on after the next one."""
+
+        resume_film = self._narrating or self._resume_after_answer
+        self._resume_after_answer = False
+        await self._cancel_stream()
+        self._reply_unsettled = False
+        return resume_film
+
+    async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
+        """Delete what the app holds about the caller, then say whether it worked."""
+
+        if identifies_one_caller(self.caller_id):
+            # An earlier call may still be ringing the crew or closing its socket.
+            # Neither may write the caller's data back.
+            for transfer in (self._crew_transfers or {}).values():
+                if transfer.caller == self.caller_id:
+                    transfer.forget_caller()
+            for call in (self._calls_registry or {}).values():
+                if call.caller_id == self.caller_id:
+                    call.forget_conversation()
+        worked = await self.orchestrator.forget_caller(
+            caller_id=self.caller_id, call_id=self.call_id
+        )
+        if not worked:
+            # Leave room to ask again before the film goes on.
+            self._resume_after_answer, resume_film = resume_film, False
+        generation = self._generation
+        self._stream_task = asyncio.create_task(
+            self._confirm_forgotten(websocket, generation, worked, resume_film)
+        )
+
+    async def _confirm_forgotten(
+        self, websocket: WebSocket, generation: int, worked: bool, resume_film: bool
+    ) -> None:
+        reply = clean_speech(self.orchestrator.forget_reply(worked), self.language)
+        await self._send_text(websocket, generation, reply, interruptible=False)
+        if self._welcome_menu:
+            await self._send_text(websocket, generation, " " + self._menu_options())
+        await self._send_text(websocket, generation, "", last=True)
+        if resume_film:
+            await self._narrate_body(websocket, generation)
+
+    def _menu_options(self) -> str:
+        return MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
 
     def _select_menu_chat(self) -> None:
         """Keep chat selected across reconnects for both speech and digit 1."""
@@ -446,7 +511,8 @@ class CaptainRelaySession:
         crew_transfers = self._crew_transfers
         call_usage = self._call_usage
         crew_transfer_available = (
-            crew_transfers is not None
+            not self.orchestrator.forgotten
+            and crew_transfers is not None
             and call_usage is not None
             and self.call_id not in crew_transfers
             and bool(self._crew_called_number)
@@ -496,12 +562,11 @@ class CaptainRelaySession:
         if menu_kept:
             # Played in another language, or missed: repeat the options. The
             # caller may talk over them, even after a money refusal.
-            options = MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
-            await self._send_text(websocket, generation, " " + options)
+            await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True, **extra)
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:
-            self.orchestrator.history.append({"role": "assistant", "content": stored})
+            self.orchestrator.record_turn("assistant", stored)
         self.orchestrator.persist_caller(self.caller_id, stored)
         if generation != self._generation:
             return
@@ -512,7 +577,7 @@ class CaptainRelaySession:
             self._ensure_current(generation)
             if self._call_block_reason is not None and self._call_block_reason() is not None:
                 return
-            if self.call_id in crew_transfers:
+            if self.call_id in crew_transfers or self.orchestrator.forgotten:
                 return
             transfer = CrewTransfer(
                 deadline_at=deadline_at,
@@ -626,7 +691,7 @@ class CaptainRelaySession:
         if history and history[-1].get("role") == "assistant":
             history.pop()
         if spoken:
-            history.append({"role": "assistant", "content": redact_stored_text(spoken)})
+            self.orchestrator.record_turn("assistant", redact_stored_text(spoken))
         self._reply_unsettled = False
 
     def _rewind_narration(self, utterance: str) -> None:
@@ -923,6 +988,7 @@ async def handle_captain_relay(
                 session.deadline_at,
                 expires_at,
                 session.started_at,
+                forgotten=call.forgotten,
             )
     finally:
         if session is None or not session.transfer_sent:

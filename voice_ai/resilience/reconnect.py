@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from voice_ai.persona.film import NarrationCursor
+from voice_ai.resilience.caller_hash import require_caller_hash
 from voice_ai.resilience.normalize import (
     conversation_history,
     require_film,
@@ -40,6 +41,8 @@ class SessionSnapshot:
     history: tuple[ConversationTurn, ...]
     cursor: NarrationCursor | None
     saved_at: float
+    # Lets ``forget`` find the caller's earlier calls. ``None`` when unknown.
+    caller_hash: str | None = None
 
 
 class SessionReconnectManager:
@@ -71,6 +74,7 @@ class SessionReconnectManager:
         language: str,
         history: Sequence[Mapping[str, object]] | None = None,
         cursor: object | None = None,
+        caller_hash: str | None = None,
     ) -> SessionSnapshot:
         """Replace the snapshot for ``session_id`` and start its window now."""
         key = require_session_id(session_id)
@@ -86,6 +90,7 @@ class SessionReconnectManager:
             history=turns,
             cursor=narration,
             saved_at=float(self._now()),
+            caller_hash=None if caller_hash is None else require_caller_hash(caller_hash),
         )
         self._sessions[key] = snapshot
         logger.info("call session snapshot saved")
@@ -100,6 +105,14 @@ class SessionReconnectManager:
             return None
         logger.info("call session snapshot restored")
         return snapshot
+
+    def forget(self, session_id: str, *, caller_hash: str | None = None) -> None:
+        """Delete this call's snapshot, and every earlier one of the same caller."""
+        for key, snapshot in list(self._sessions.items()):
+            if key == session_id or (
+                caller_hash is not None and snapshot.caller_hash == caller_hash
+            ):
+                del self._sessions[key]
 
     def expire(self) -> int:
         """Delete snapshots outside the window. Return how many were removed."""

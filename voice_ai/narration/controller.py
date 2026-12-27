@@ -390,6 +390,10 @@ class LiveNarration:
         self._detours.append(turn)
         return turn
 
+    def forget_detours(self) -> None:
+        """Delete the questions and answers. The place in the film stays."""
+        self._detours.clear()
+
     async def resume(self) -> tuple[SpokenLine, ...]:
         """Emit ``chapter_resumed`` and play from the saved sentence."""
         if self._state not in (NarrationState.PAUSED, NarrationState.DETOUR):
