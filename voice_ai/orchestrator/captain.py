@@ -125,34 +125,39 @@ _NO_BROWSER_HANDOFF = {
     "en": "Crew callbacks are unavailable on browser calls.",
     "fr": "Les rappels de l'équipage sont indisponibles depuis le navigateur.",
 }
-# Spoken after a "forget me" request, once the result is known. They speak for
-# this app only: it cannot delete what the phone, speech, and AI services keep.
+# Spoken after a "forget me" request, once the result is known. This app cannot
+# delete what the phone, speech, and AI services keep, so he never says it did.
+_OTHER_COMPANIES = {
+    "en": (
+        "The other companies involved in the call, such as the phone and AI services, may keep "
+        "their own records. I can't delete those."
+    ),
+    "fr": (
+        "Les autres sociétés qui interviennent dans l'appel, comme les services de téléphonie et "
+        "d'intelligence artificielle, peuvent garder leurs propres données. Je ne peux pas les "
+        "effacer."
+    ),
+}
 FORGOTTEN = {
     "en": (
         "Done. I deleted everything I found about you in our app, and I won't save anything "
-        "else during this call. The other companies involved in the call, such as the phone and "
-        "AI services, may keep their own records. I can't delete those."
+        f"else during this call. {_OTHER_COMPANIES['en']}"
     ),
     "fr": (
         "C'est fait. J'ai effacé tout ce que j'ai trouvé sur vous dans notre application, et je "
-        "ne garde plus rien pendant cet appel. Les autres sociétés qui interviennent dans "
-        "l'appel, comme les services de téléphonie et d'intelligence artificielle, peuvent "
-        "garder leurs propres données. Je ne peux pas les effacer."
+        f"ne garde plus rien pendant cet appel. {_OTHER_COMPANIES['fr']}"
     ),
 }
 FORGOTTEN_HIDDEN_NUMBER = {
     "en": (
         "Done. I deleted what our app kept about this call, and I won't save anything else "
-        "during it. I can't see your phone number, so I can't find any earlier calls. The other "
-        "companies involved in the call, such as the phone and AI services, may keep their own "
-        "records. I can't delete those."
+        "during it. I can't see your phone number, so I can't find any earlier calls. "
+        f"{_OTHER_COMPANIES['en']}"
     ),
     "fr": (
         "C'est fait. J'ai effacé ce que notre application gardait sur cet appel, et je ne garde "
         "plus rien jusqu'à la fin. Je ne vois pas votre numéro, donc je ne peux pas retrouver "
-        "d'éventuels appels précédents. Les autres sociétés qui interviennent dans l'appel, "
-        "comme les services de téléphonie et d'intelligence artificielle, peuvent garder leurs "
-        "propres données. Je ne peux pas les effacer."
+        f"d'éventuels appels précédents. {_OTHER_COMPANIES['fr']}"
     ),
 }
 FORGET_FAILED = {
@@ -641,28 +646,19 @@ class CaptainOrchestrator:
         self.identify(caller_id)
         self.forget_conversation()
         number = None if self.caller_key is None else caller_id
-
-        def forget_counters() -> None:
-            if number is not None:
-                self.anti_fraud.forget(number, continue_as=self._limit_key)
-
-        steps: tuple[tuple[str, Callable[[], None]], ...] = (
-            (
-                "saved record",
-                lambda: self.memory.forget(hash_caller_id(caller_id, salt=self._caller_salt)),
+        steps: dict[str, Callable[[], None]] = {
+            "saved record": lambda: self.memory.forget(
+                hash_caller_id(caller_id, salt=self._caller_salt)
             ),
-            (
-                "reconnect copies",
-                lambda: self.sessions.forget(call_id, caller_hash=self.caller_key),
-            ),
-            (
-                "callback notes",
-                lambda: self.handoff.forget(call_id=call_id, callback_number=number),
-            ),
-            ("abuse counters", forget_counters),
-        )
+            "reconnect copies": lambda: self.sessions.forget(call_id, caller_hash=self.caller_key),
+            "callback notes": lambda: self.handoff.forget(call_id=call_id, callback_number=number),
+        }
+        if number is not None:
+            steps["abuse counters"] = lambda: self.anti_fraud.forget(
+                number, continue_as=self._limit_key
+            )
         failed: list[str] = []
-        for name, step in steps:
+        for name, step in steps.items():
             try:
                 step()
             except Exception:  # noqa: BLE001 - any failure must reach the caller as "not deleted"

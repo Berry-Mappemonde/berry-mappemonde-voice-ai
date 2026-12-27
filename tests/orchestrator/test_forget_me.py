@@ -688,10 +688,12 @@ def test_the_replies_promise_nothing_about_other_companies():
     [
         ("How do I delete my data?", "en"),
         ("What happens if I press 9?", "en"),
+        ("Stop the story and forget me", "en"),
         ("Comment supprimer mes données ?", "fr"),
+        ("Oubliez cette conversation", "fr"),
     ],
 )
-async def test_a_question_about_deletion_is_explained_without_the_model(
+async def test_an_unclear_request_is_explained_without_the_model(
     orchestrator, memory_path, fake_llm, text, lang
 ):
     """The model could claim that it deleted something."""
@@ -713,8 +715,10 @@ async def test_a_question_about_deletion_is_explained_without_the_model(
     [
         ("Don't forget me on the boat", "en"),
         ("Did you forget me?", "en"),
+        ("Stop calling me", "en"),
         ("9", "en"),
         ("Ne m'oubliez pas sur le bateau", "fr"),
+        ("Ne m'appelez plus", "fr"),
     ],
 )
 async def test_ordinary_sentences_delete_nothing(orchestrator, memory_path, text, lang):

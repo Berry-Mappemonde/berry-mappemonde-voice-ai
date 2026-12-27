@@ -193,7 +193,8 @@ def detect_opt_out(utterance: str = "", *, dtmf: str | None = None) -> OptOutDec
     digit = dtmf is not None and dtmf.strip() == "9"
     if voice is not None:
         channel = "voice+dtmf" if digit else "voice"
-        return OptOutDecision(True, channel, voice.language, voice.intent, voice.rule_id)
+        intent, language = voice
+        return OptOutDecision(True, channel, language, intent, f"{language}:{intent}")
     if digit:
         return OptOutDecision(True, "dtmf", None, "dtmf_9", "dtmf:9")
     return OptOutDecision(False, "none", None, "none", None)

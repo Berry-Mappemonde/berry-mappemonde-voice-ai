@@ -527,8 +527,7 @@ class CaptainRelaySession:
         crew_transfers = self._crew_transfers
         call_usage = self._call_usage
         crew_transfer_available = (
-            not self.orchestrator.forgotten
-            and crew_transfers is not None
+            crew_transfers is not None
             and call_usage is not None
             and self.call_id not in crew_transfers
             and bool(self._crew_called_number)
