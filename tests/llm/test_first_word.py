@@ -1,0 +1,106 @@
+"""The first-word timing script. No network and no real key."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from voice_ai.llm import first_word
+
+AZURE_KEY = "test-azure-key"
+NEBIUS_KEY = "test-nebius-key"
+
+
+@pytest.fixture(autouse=True)
+def _keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AZURE_API_KEY", AZURE_KEY)
+    monkeypatch.setenv("NEBIUS_API_KEY", NEBIUS_KEY)
+
+
+class Upstream:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *deltas: dict, status: int = 200) -> None:
+        self.requests: list[httpx.Request] = []
+        self.deltas, self.status = deltas, status
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            "voice_ai.llm.openai_compat.httpx.AsyncClient",
+            lambda **kw: real_client(transport=httpx.MockTransport(self.handler), **kw),
+        )
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        lines = [f"data: {json.dumps({'choices': [{'delta': d}]})}\n\n" for d in self.deltas]
+        return httpx.Response(self.status, text="".join(lines) + "data: [DONE]\n\n")
+
+
+def answer(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    monkeypatch.setattr("builtins.input", lambda prompt="": text)
+
+
+def test_cost_is_shown_and_nothing_is_sent_without_a_yes(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    answer(monkeypatch, "no")
+    assert first_word.main(["--runs", "2"]) == 1
+    out = capsys.readouterr().out
+    assert "At most $" in out
+    assert "deepseek-v4-flash" in out and "Nemotron-3-Ultra-550b-a55b" in out
+    assert upstream.requests == []
+
+
+def test_measures_both_models_in_both_languages(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye, "}, {"content": "sailor words."})
+    answer(monkeypatch, "yes")
+    assert first_word.main(["--runs", "2"]) == 0
+    out = capsys.readouterr().out
+    assert len(upstream.requests) == 8
+    for kind in ("azure", "nebius"):
+        for language in ("English", "French"):
+            assert any(kind in line and language in line and " ms" in line
+                       for line in out.splitlines())
+    bodies = [json.loads(request.content) for request in upstream.requests]
+    assert {body["max_completion_tokens"] for body in bodies} == {first_word.MAX_OUTPUT_TOKENS}
+    for forbidden in (AZURE_KEY, NEBIUS_KEY, "sailor words"):
+        assert forbidden not in out
+
+
+def test_reasoning_is_reported_as_a_problem(monkeypatch, capsys):
+    Upstream(monkeypatch, {"reasoning_content": "secret plan"}, {"content": "Aye."})
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    out = capsys.readouterr().out
+    assert "REASONING IS ON" in out
+    assert "secret plan" not in out
+
+
+def test_a_stray_think_tag_is_reported_as_a_problem(monkeypatch, capsys):
+    Upstream(monkeypatch, {"content": "secret plan</think>Aye."})
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    assert "REASONING IS ON" in capsys.readouterr().out
+
+
+def test_http_failures_are_reported_by_status(monkeypatch, capsys):
+    Upstream(monkeypatch, status=404)
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    assert "http_404" in capsys.readouterr().out
+
+
+def test_missing_key_stops_before_any_request(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    monkeypatch.delenv("NEBIUS_API_KEY")
+    assert first_word.main(["--yes"]) == 2
+    assert "NEBIUS_API_KEY is unset" in capsys.readouterr().out
+    assert upstream.requests == []
+
+
+def test_another_reserve_model_can_be_measured_and_unknown_prices_are_said(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    assert first_word.main(["--runs", "1", "--yes", "--chain", "nebius:some/other-model"]) == 0
+    assert "price unknown" in capsys.readouterr().out
+    assert {json.loads(r.content)["model"] for r in upstream.requests} == {"some/other-model"}
+
+
+def test_development_providers_are_refused(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    assert first_word.main(["--yes", "--chain", "gemini"]) == 2
+    assert upstream.requests == []

@@ -66,8 +66,10 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
 | `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
-| `LLM_CHAIN` | Optional failover chain, for example `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
+| `LLM_CHAIN` | Failover chain. Real callers: `azure:deepseek-v4-flash,nebius:<nebius-model-id>`. Development: `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
 | `NVIDIA_API_KEY` | NVIDIA NIM key for the `nim:` entries. While it is unset, `nim:` entries are skipped with one startup warning |
+| `AZURE_API_KEY` | Azure key for the `azure:` entry |
+| `NEBIUS_API_KEY` | Nebius Token Factory key for the `nebius:` entry |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
@@ -110,10 +112,15 @@ The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only p
 
 ### LLM failover chain
 
-Gemini stays the primary model. With `LLM_CHAIN` and `NVIDIA_API_KEY` set, the Captain falls back to NVIDIA NIM (Nemotron) when Gemini cannot answer, so an outage, a quota error, or a slow first token does not leave the caller in silence.
+Until `LLM_CHAIN` is set, the service runs Gemini only. Setting it to `azure:deepseek-v4-flash,nebius:<nebius-model-id>`, with `AZURE_API_KEY` and `NEBIUS_API_KEY`, sends real callers to Azure and then to Nebius. If both fail, the Captain speaks the safe reply. `gemini` and `nim` are for development.
 
-- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `gemini` (model optional; `GEMINI_MODEL` when omitted) and `nim` (model required). The NIM model id comes from the dashboard only; the code has no Nemotron default.
-- If `LLM_CHAIN` is unset, or it is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only, exactly as before. A bad value logs one `llm chain config:` warning at startup and never stops the service.
+- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `azure`, `nebius`, `nim` (model required) and `gemini` (model optional; `GEMINI_MODEL` when omitted). For `azure`, the model is the deployment name. Model ids come from the dashboard only.
+- A chain that names `azure` or `nebius` never uses Gemini or NIM. Those entries are skipped with a warning. If the chain is invalid, or no live provider has a key, every answer is the safe reply, so check the startup log for `llm chain config:` after each change.
+- Hidden reasoning is switched off in each request: `reasoning_effort: "none"` for Azure and `chat_template_kwargs: {"enable_thinking": false}` for Nebius. Reasoning fields and `<think>` spans are never spoken.
+- Optional: `AZURE_BASE_URL` (default `https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1`) and `NEBIUS_BASE_URL` (default `https://api.tokenfactory.eu-south1.nebius.com/v1`), https only. Nebius can move a public model to another region. The endpoint page in Token Factory shows the current one. `https://api.tokenfactory.nebius.com/v1` reaches every region, with some added latency.
+- **Check the Nebius model before going live.** Nebius removed `nvidia/Nemotron-3-Ultra-550b-a55b` from its serverless API on 21 December 2026 and recommends `nvidia/Nemotron-3.5-Super-VL`, listed in `us-north1`. The Ultra model needs a dedicated endpoint. [Notice](https://docs.tokenfactory.nebius.com/model-deprecations-december-2026)
+- Before going live, run `python -m voice_ai.llm.first_word` from the repository root with both keys exported. It shows the highest likely cost, asks for a `yes`, then times the first word for both models in English and French. `--chain` measures another model.
+- For a development chain, if `LLM_CHAIN` is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only. A bad value logs one `llm chain config:` warning at startup and never stops the service.
 - Optional: `NIM_BASE_URL` (default `https://integrate.api.nvidia.com/v1`, https only) and `NIM_EXTRA_BODY`, a JSON object keyed by model id whose fields are merged into each request, for example a token or reasoning cap. It cannot replace `model`, `messages`, or `stream`.
 
 How a turn is routed:
@@ -124,9 +131,9 @@ How a turn is routed:
 4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A caller hanging up or barging in is not counted as a failure.
 5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
 
-Transparency logs name the provider and model that actually answered (`ai_source` `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
+Transparency logs name the provider and model that actually answered (`ai_source` `azure`, `nebius`, `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
 
-**Worst case for live-call calibration.** When every provider is slow, the caller hears about `n × LLM_FIRST_TOKEN_TIMEOUT_S + 1 s` of silence before the canned line (two providers at `3.0`: about 7 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard Gemini outage normally reaches NIM within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above Gemini's slow tail.
+**Worst case for live-call calibration.** When every provider is slow, the caller waits up to `n × LLM_FIRST_TOKEN_TIMEOUT_S` before the canned line (two providers at `3.0`: about 6 s; at `2.0`: about 4 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard outage of the first provider normally reaches the second within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above the first provider's slow tail.
 
 ### Browser calling
 

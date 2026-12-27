@@ -41,6 +41,17 @@ class ProviderUnavailable(LLMResponseError):
     """Every provider in the chain was skipped or failed before a first token."""
 
 
+class UnavailableProvider:
+    """Fails at once, so the caller hears the safe reply and no other model is used."""
+
+    source = "unavailable"
+    model = "unavailable"
+
+    async def stream(self, **_: object) -> AsyncIterator[str]:
+        raise ProviderUnavailable("no live LLM provider is configured")
+        yield ""  # makes this an async generator
+
+
 class CircuitBreaker:
     """Closed → open after ``threshold`` consecutive failures → half-open after ``cooldown_s``.
 

@@ -69,6 +69,10 @@ services:
         sync: false
       - key: NVIDIA_API_KEY
         sync: false
+      - key: AZURE_API_KEY
+        sync: false
+      - key: NEBIUS_API_KEY
+        sync: false
       - key: LLM_FIRST_TOKEN_TIMEOUT_S
         value: "3.0"
       - key: PUBLIC_BASE_URL

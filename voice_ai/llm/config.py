@@ -1,14 +1,17 @@
 """Build the live LLM provider from the environment.
 
 ``LLM_CHAIN`` is a comma-separated, ordered list of ``kind:model`` entries,
-for example ``gemini:gemini-3.5-flash-lite,nim:<model-id>``. Kinds are
-``gemini`` (model optional; ``GEMINI_MODEL`` when omitted) and ``nim`` (model
-required). When ``LLM_CHAIN`` is unset, or nothing beyond one Gemini entry
+for example ``azure:<deployment>,nebius:<model-id>``. ``azure`` and ``nebius``
+serve real callers; ``gemini`` (model optional; ``GEMINI_MODEL`` when omitted)
+and ``nim`` are for development. A model is required for every other kind. When ``LLM_CHAIN`` is unset, or nothing beyond one Gemini entry
 survives validation, the result is a plain ``GeminiLLMProvider``: the same
 behaviour as before the router existed.
 
-Configuration problems never raise. They are collected into one warning and
-the build falls back to Gemini only. No model id is hard-coded for NIM.
+Configuration problems never raise. They are collected into one warning. A
+development chain then falls back to Gemini only. A chain that names a live
+provider never does: development entries in it are skipped, and with no usable
+live provider every answer is the Captain's safe reply. No model id is
+hard-coded.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import logging
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from voice_ai.app.llm import (
@@ -38,6 +41,7 @@ from voice_ai.llm.router import (
     DEFAULT_FIRST_TOKEN_TIMEOUT_S,
     RouteSlot,
     TieredRouter,
+    UnavailableProvider,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,7 +56,42 @@ MAX_FIRST_TOKEN_TIMEOUT_S = 30.0
 BASE_OUTER_TIMEOUT_S = 5.0
 OUTER_TIMEOUT_MARGIN_S = 1.0
 
-KINDS = frozenset({"gemini", "nim"})
+
+@dataclass(frozen=True)
+class LiveEndpoint:
+    """How to reach one provider that real callers use."""
+
+    api_key_env: str
+    base_url_env: str
+    default_base_url: str
+    api_key_header: str = "authorization"
+    # Turns hidden reasoning off: it delays the first word and is billed.
+    extra_body: Mapping[str, Any] = field(default_factory=dict)
+
+
+LIVE_ENDPOINTS: Mapping[str, LiveEndpoint] = {
+    # Resource v1 route and ``api-key`` header:
+    # learn.microsoft.com/azure/foundry/openai/api-version-lifecycle
+    # Microsoft does not document how to turn DeepSeek's reasoning off.
+    # ``reasoning_effort`` "none" comes from github.com/anomalyco/models.dev/pull/11392.
+    # Never send ``thinking``: Azure has rejected it with a 400.
+    "azure": LiveEndpoint(
+        api_key_env="AZURE_API_KEY",
+        base_url_env="AZURE_BASE_URL",
+        default_base_url="https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1",
+        api_key_header="api-key",
+        extra_body={"reasoning_effort": "none"},
+    ),
+    # Regional URL: docs.tokenfactory.nebius.com/public-serverless
+    # ``enable_thinking``: NVIDIA's Nemotron 3 Ultra and 3.5 Super VL model cards.
+    "nebius": LiveEndpoint(
+        api_key_env="NEBIUS_API_KEY",
+        base_url_env="NEBIUS_BASE_URL",
+        default_base_url="https://api.tokenfactory.eu-south1.nebius.com/v1",
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    ),
+}
+KINDS = frozenset({"gemini", "nim", *LIVE_ENDPOINTS})
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$")
 
 
@@ -127,6 +166,26 @@ def nim_extra_bodies(env: Mapping[str, str], problems: list[str]) -> dict[str, d
     return parsed
 
 
+def _names_live_provider(raw: str) -> bool:
+    """Whether any entry starts with a live kind, even if the chain is malformed."""
+    return any(item.partition(":")[0].strip().lower() in LIVE_ENDPOINTS for item in raw.split(","))
+
+
+def live_provider(entry: ChainEntry, env: Mapping[str, str]) -> OpenAICompatProvider:
+    """Provider for an ``azure`` or ``nebius`` entry. The key is read on each call."""
+    endpoint = LIVE_ENDPOINTS[entry.kind]
+    assert entry.model is not None  # parse_chain requires a model for live kinds
+    return OpenAICompatProvider(
+        entry.model,
+        source=entry.kind,
+        base_url=env.get(endpoint.base_url_env, "").strip() or endpoint.default_base_url,
+        base_url_env=endpoint.base_url_env,
+        api_key_env=endpoint.api_key_env,
+        api_key_header=endpoint.api_key_header,
+        extra_body=endpoint.extra_body,
+    )
+
+
 def build_llm_from_env(env: Mapping[str, str] | None = None) -> LLMProvider:
     """The live provider: a ``TieredRouter`` when the chain has two or more providers."""
     env = os.environ if env is None else env
@@ -141,6 +200,8 @@ def _build(env: Mapping[str, str], problems: list[str]) -> LLMProvider:
     raw = env.get(LLM_CHAIN_ENV, "").strip()
     if not raw:
         return GeminiLLMProvider()
+    if _names_live_provider(raw):
+        return _build_live(raw, env, problems)
     try:
         entries = parse_chain(raw)
     except ChainConfigError as exc:
@@ -171,6 +232,34 @@ def _build(env: Mapping[str, str], problems: list[str]) -> LLMProvider:
     if len(slots) == 1 and isinstance(slots[0].provider, GeminiLLMProvider):
         return slots[0].provider
     return TieredRouter(slots, first_token_timeout_s=timeout_s)
+
+
+def _build_live(raw: str, env: Mapping[str, str], problems: list[str]) -> LLMProvider:
+    slots: list[RouteSlot] = []
+    try:
+        entries = parse_chain(raw)
+    except ChainConfigError as exc:
+        problems.append(f"{LLM_CHAIN_ENV} is invalid ({exc})")
+        entries = []
+    if any(entry.kind not in LIVE_ENDPOINTS for entry in entries):
+        problems.append("gemini and nim entries skipped; they are for development only")
+    for entry in entries:
+        endpoint = LIVE_ENDPOINTS.get(entry.kind)
+        if endpoint is None:
+            continue
+        if not env.get(endpoint.api_key_env, "").strip():
+            problems.append(f"{endpoint.api_key_env} is unset; {entry.kind} entry skipped")
+            continue
+        try:
+            provider = live_provider(entry, env)
+        except LLMConfigurationError as exc:
+            problems.append(f"{entry.kind} entry skipped ({exc})")
+            continue
+        slots.append(RouteSlot(provider=provider, source=entry.kind, model=provider.model))
+    if not slots:
+        problems.append("no usable live provider; every answer will be the safe reply")
+        return UnavailableProvider()
+    return TieredRouter(slots, first_token_timeout_s=first_token_timeout(env, problems))
 
 
 def _slot(

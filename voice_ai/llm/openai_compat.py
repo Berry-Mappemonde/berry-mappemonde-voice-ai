@@ -1,6 +1,6 @@
-"""Streaming chat completions from an OpenAI-compatible endpoint (NVIDIA NIM).
+"""Streaming chat completions from an OpenAI-compatible endpoint.
 
-The key is read from ``NVIDIA_API_KEY`` on each call. Nothing in this module
+Used for Azure, Nebius, and NVIDIA NIM. The key is read from ``api_key_env`` on each call. Nothing in this module
 logs the key, the prompt, the reply, or a response body.
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -32,10 +32,16 @@ _RESERVED_BODY_KEYS = frozenset({"model", "messages", "stream"})
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _THINK_OPEN = "<think>"
 _THINK_CLOSE = "</think>"
+_REASONING_FIELDS = ("reasoning_content", "reasoning")
 
 
 class OpenAICompatProvider:
-    """``LLMProvider`` over ``POST {base_url}/chat/completions`` with ``stream: true``."""
+    """``LLMProvider`` over ``POST {base_url}/chat/completions`` with ``stream: true``.
+
+    ``api_key_header`` other than ``authorization`` carries the bare key, as Azure's
+    ``api-key`` does. ``base_url_env`` only names the setting in errors. ``on_reasoning``
+    is called, without the text, for each chunk that carries hidden reasoning.
+    """
 
     def __init__(
         self,
@@ -45,6 +51,9 @@ class OpenAICompatProvider:
         base_url: str | None = None,
         extra_body: Mapping[str, Any] | None = None,
         api_key_env: str = NVIDIA_API_KEY_ENV,
+        api_key_header: str = "authorization",
+        base_url_env: str = NIM_BASE_URL_ENV,
+        on_reasoning: Callable[[], None] | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
@@ -54,13 +63,15 @@ class OpenAICompatProvider:
         configured = base_url
         if configured is None:
             configured = os.environ.get(NIM_BASE_URL_ENV, "").strip() or DEFAULT_NIM_BASE_URL
-        self.base_url = validate_base_url(configured)
+        self.base_url = validate_base_url(configured, base_url_env)
         self.extra_body = {
             key: value
             for key, value in dict(extra_body or {}).items()
             if key not in _RESERVED_BODY_KEYS
         }
         self._api_key_env = api_key_env
+        self._api_key_header = api_key_header
+        self.on_reasoning = on_reasoning
         self._http = http_client
         self._owned: httpx.AsyncClient | None = None
 
@@ -104,8 +115,9 @@ class OpenAICompatProvider:
         if not api_key:
             raise LLMConfigurationError(f"{self._api_key_env} is unset")
         body = self.request_body(system=system, user=user, history=history, language=language)
+        bearer = self._api_key_header == "authorization"
         headers = {
-            "authorization": f"Bearer {api_key}",
+            self._api_key_header: f"Bearer {api_key}" if bearer else api_key,
             "content-type": "application/json",
             "accept": "text/event-stream",
         }
@@ -126,6 +138,8 @@ class OpenAICompatProvider:
                     payload = _sse_payload(line)
                     if payload is _DONE:
                         break
+                    if self.on_reasoning is not None and _has_reasoning(payload):
+                        self.on_reasoning()
                     for text in texts_from_openai_payload(payload):
                         spoken = think.feed(text)
                         if spoken:
@@ -137,15 +151,15 @@ class OpenAICompatProvider:
             raise LLMResponseError(f"{self.source} stream failed") from exc
 
 
-def validate_base_url(value: str) -> str:
+def validate_base_url(value: str, setting: str = NIM_BASE_URL_ENV) -> str:
     """Return ``value`` without a trailing slash. https only, http for localhost."""
     parts = urlsplit(value.strip())
     host = (parts.hostname or "").lower()
     if not host or parts.query or parts.fragment or parts.username or parts.password:
-        raise LLMConfigurationError(f"{NIM_BASE_URL_ENV} is not a valid base URL")
+        raise LLMConfigurationError(f"{setting} is not a valid base URL")
     if parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL_HOSTS):
         return value.strip().rstrip("/")
-    raise LLMConfigurationError(f"{NIM_BASE_URL_ENV} must use https")
+    raise LLMConfigurationError(f"{setting} must use https")
 
 
 def chat_messages(
@@ -203,6 +217,15 @@ def texts_from_openai_payload(payload: object) -> list[str]:
         if isinstance(content, str) and content:
             texts.append(content)
     return texts
+
+
+def _has_reasoning(payload: object) -> bool:
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    for choice in choices if isinstance(choices, list) else ():
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if isinstance(delta, dict) and any(delta.get(field) for field in _REASONING_FIELDS):
+            return True
+    return False
 
 
 class _ThinkFilter:
