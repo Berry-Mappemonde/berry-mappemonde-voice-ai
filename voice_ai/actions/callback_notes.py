@@ -4,7 +4,7 @@ A note holds the caller's number, the language, the time and a random reference.
 It never holds what the caller said. Without the three settings nothing is sent.
 
 Only a salted hash of the number is kept, in memory, for the daily limit. It goes
-at the first callback request of a later day.
+when anyone next talks to the Captain on a later day.
 Brevo's message ID is not kept. Nothing private is logged.
 """
 
@@ -57,7 +57,7 @@ class CallbackNotes:
         self._notes: dict[str, str] = {}
         self._sending: dict[str, asyncio.Task[NoteResult]] = {}
         # Results that the caller has not been told yet, because he was cut off.
-        self.untold: dict[str, NoteResult] = {}
+        self._untold: dict[str, NoteResult] = {}
 
     @classmethod
     def from_env(cls) -> CallbackNotes:
@@ -78,14 +78,29 @@ class CallbackNotes:
     def ready(self) -> bool:
         return bool(self._api_key)
 
-    def open_to(self, caller_key: str) -> bool:
-        """True when today's limits leave room for a note about this number."""
-
+    def _start_day(self) -> None:
         today = self._now().astimezone(_PARIS).date()
         if today != self._day:
             self._day, self._count = today, 0
             self._notes = {key: "unsure" for key in self._sending}
-            self.untold = {key: "unsure" for key in self._sending}
+            self._untold = {key: "unsure" for key in self._sending}
+
+    def is_untold(self, caller_key: str) -> bool:
+        """True when the caller has not been told what became of the note."""
+
+        self._start_day()
+        return caller_key in self._untold
+
+    def told(self, caller_key: str) -> None:
+        self._untold.pop(caller_key, None)
+
+    def tell_again(self, caller_key: str, result: NoteResult) -> None:
+        self._untold[caller_key] = result
+
+    def open_to(self, caller_key: str) -> bool:
+        """True when today's limits leave room for a note about this number."""
+
+        self._start_day()
         return self._count < DAILY_CAP and caller_key not in self._notes
 
     async def send(self, caller_key: str, number: str, language: str) -> NoteResult:
@@ -96,7 +111,7 @@ class CallbackNotes:
         if not self.open_to(caller_key):
             return "limit"
         self._count += 1
-        self._notes[caller_key] = self.untold[caller_key] = "unsure"
+        self._notes[caller_key] = self._untold[caller_key] = "unsure"
         task = asyncio.create_task(self._send(caller_key, number, language))
         self._sending[caller_key] = task
         # If the caller talks or hangs up now, the result must still be known.
@@ -107,15 +122,15 @@ class CallbackNotes:
 
         if (sending := self._sending.get(caller_key)) is not None:
             await asyncio.shield(sending)
-        self.untold.pop(caller_key, None)
+        self._untold.pop(caller_key, None)
         return self._notes.pop(caller_key, None)
 
     async def outcome(self, caller_key: str) -> NoteResult:
         """What became of a note that the caller has not been told about."""
 
         if (sending := self._sending.get(caller_key)) is not None:
-            await asyncio.shield(sending)
-        return self.untold.get(caller_key, "refused")
+            return await asyncio.shield(sending)
+        return self._untold.get(caller_key, "refused")
 
     async def wait(self) -> None:
         """Let the notes that are being sent finish."""
@@ -127,7 +142,7 @@ class CallbackNotes:
             result = await self._post(number, language)
         finally:
             del self._sending[caller_key]
-        self.untold[caller_key] = result
+        self._untold[caller_key] = result
         if result == "refused":
             self._notes.pop(caller_key, None)
             self._count = max(0, self._count - 1)

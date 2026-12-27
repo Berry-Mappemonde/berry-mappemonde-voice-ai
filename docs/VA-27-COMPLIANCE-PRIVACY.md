@@ -71,7 +71,7 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 
 ### Callback notes
 
-The caller's number goes to the crew only after a clear yes to a direct question. The email holds the number, the language, the time and a random reference. The app keeps a salted hash of the number in memory for the daily limit, until the first callback request of a later day or a restart, and deletes it on "forget me". It cannot delete the email: the Captain says so, and that the caller can write to the association.
+The caller's number goes to the crew only after a clear yes to a direct question. The email holds the number, the language, the time and a random reference. The app keeps a salted hash of the number in memory for the daily limit, until someone next talks to the Captain on a later day, or a restart, and deletes it on "forget me". It cannot delete the email: the Captain says so, and that the caller can write to the association.
 
 ### Data retention
 

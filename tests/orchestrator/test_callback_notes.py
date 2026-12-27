@@ -125,7 +125,11 @@ async def test_a_clear_yes_sends_one_note_with_only_four_facts(orchestrator, bre
         ("Yes, call me back please", "en"), ("Yes you can give them my number", "en"),
         ("Go ahead", "en"), ("Okay", "en"), ("Um, yes", "en"), ("Oh yes", "en"),
         ("Yes, that's okay", "en"), ("Yes, they can call me", "en"), ("Yup", "en"),
-        ("Yes, thank you very much", "en"), ("That's fine", "en"), ("Yes, no problem", "en"),
+        ("Yes, thank you very much", "en"), ("Yes, that's fine", "en"), ("That would be great", "en"),
+        ("Yes, that would be great", "en"), ("Yes, you can give my number", "en"),
+        ("Oui, pas de souci", "fr"), ("Oui, c'est bon", "fr"), ("Ben oui", "fr"),
+        ("Oui, ils peuvent me rappeler", "fr"),
+        ("Yes, no problem", "en"),
         ("Euh oui", "fr"), ("Oui, merci beaucoup", "fr"), ("Oui, je veux bien", "fr"),
         ("Oui, je suis d'accord", "fr"), ("Oui, pas de problème", "fr"),
         ("Oui, vous pouvez le donner", "fr"),
@@ -155,6 +159,11 @@ async def test_other_clear_yeses(orchestrator, brevo, answer, lang):
         ("Maybe", "en", CALLBACK_UNCLEAR), ("Yes?", "en", CALLBACK_UNCLEAR),
         ("Yes, no", "en", CALLBACK_UNCLEAR), ("Yes but not now", "en", CALLBACK_UNCLEAR),
         ("Yes, I mean no", "en", CALLBACK_UNCLEAR), ("Yeah, right", "en", CALLBACK_UNCLEAR),
+        ("That's okay, thanks.", "en", CALLBACK_UNCLEAR),
+        ("That's fine, thank you.", "en", CALLBACK_UNCLEAR),
+        ("All right, thank you.", "en", CALLBACK_UNCLEAR), ("Alright", "en", CALLBACK_UNCLEAR),
+        ("C'est bon, merci beaucoup", "fr", CALLBACK_UNCLEAR),
+        ("I'd rather not, thank you", "en", CALLBACK_NO),
         ("No problem", "en", CALLBACK_UNCLEAR), ("N'hésitez pas", "fr", CALLBACK_UNCLEAR),
         ("I don't know about that", "en", CALLBACK_UNCLEAR), ("Yes НЕТ", "en", CALLBACK_UNCLEAR),
         ("Peut-être", "fr", CALLBACK_UNCLEAR), ("Oui mais pas maintenant", "fr", CALLBACK_UNCLEAR),
@@ -296,6 +305,44 @@ async def test_talking_while_the_note_is_being_sent_does_not_send_two(
     assert await asking == (CREW_HAS_NOTE if answer == 201 else CALLBACK_UNSURE)["en"]
     assert await call.send(ASK["en"]) == (CALLBACK_LIMIT if answer == 201 else CALLBACK_ASK)["en"]
     assert len(brevo.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_confirmation_that_was_talked_over_is_said_again(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": CALLBACK_SENT[lang][:12]})
+    second = {"en": "No wait, don't give them my number", "fr": "Non, ne donnez pas mon numéro"}
+    assert await call.send(second[lang]) == CREW_HAS_NOTE[lang]
+    heard = CREW_HAS_NOTE[lang].split(". ")[0]
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": heard})
+    assert await call.send({"en": "Where is the boat?", "fr": "Où est le bateau ?"}[lang]) != (
+        CREW_HAS_NOTE[lang]
+    ), "he heard who has it, so the call goes on"
+
+
+@pytest.mark.asyncio
+async def test_talking_over_him_again_and_again_does_not_block_the_call(orchestrator, brevo):
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.send("Yes")
+    said = []
+    for _ in range(4):
+        await call.send({"type": "interrupt", "utteranceUntilInterrupt": ""})
+        said.append(await call.send("Where is the boat?"))
+    assert [line == CREW_HAS_NOTE["en"] for line in said] == [True, True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_old_news_is_dropped_the_next_day(orchestrator, brevo):
+    orchestrator.notes.open_to("any")
+    call = await start(orchestrator)
+    await orchestrator.notes.send(call.captain.caller_key, CALLER_ID, "en")
+    brevo.now += timedelta(days=1)
+    assert await call.send("Where is the boat?") != CREW_HAS_NOTE["en"]
+    assert orchestrator.notes._notes == orchestrator.notes._untold == {}
 
 
 @pytest.mark.asyncio
@@ -506,6 +553,11 @@ def test_every_setting_is_needed(monkeypatch, caplog, missing):
         ("Rappelez-moi, je veux verser cent euros", "fr"),
         ("Je veux soutenir le projet, rappelez-moi", "fr"),
         ("Rappelez-moi pour un virement", "fr"),
+        ("Call me back, I want to give $50", "en"), ("Call me back, I want to give 50 €", "en"),
+        ("Have the crew call me back, I want to give fifty bucks", "en"),
+        ("Call me back, I want to send a check", "en"),
+        ("Call me back, I want to buy a ticket", "en"),
+        ("Je veux adhérer, rappelez-moi", "fr"), ("Rappelez-moi pour ma CB", "fr"),
     ],
 )
 async def test_unusual_payment_wordings_create_no_note(orchestrator, brevo, request_text, lang):
@@ -513,6 +565,25 @@ async def test_unusual_payment_wordings_create_no_note(orchestrator, brevo, requ
     assert MONEY_REFUSALS[lang] in await call.send(request_text)
     await call.send(YES[lang])
     assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_text", "lang"),
+    [
+        ("Rappelez-moi, je vis aux Pays-Bas", "fr"),
+        ("Rappelez-moi au sujet de la banquise", "fr"),
+        ("Rappelez-moi, j'ai une question sur la carte du voyage", "fr"),
+        ("Call me back, I investigate whales", "en"),
+        ("Call me back about my press card", "en"),
+        ("Please check with the crew and call me back", "en"),
+    ],
+)
+async def test_ordinary_requests_are_not_taken_for_payments(
+    orchestrator, brevo, request_text, lang
+):
+    call = await start(orchestrator, lang)
+    assert await call.send(request_text) == CALLBACK_ASK[lang]
 
 
 @pytest.mark.asyncio

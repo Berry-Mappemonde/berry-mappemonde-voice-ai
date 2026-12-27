@@ -555,7 +555,8 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
-        if self.orchestrator.note_untold and self._stream_task and not self._stream_task.done():
+        busy = self._stream_task is not None and not self._stream_task.done()
+        if busy and not self._narrating and self.orchestrator.note_untold:
             # Nothing is playing while a note is being sent, and he has to say the result.
             return
         was_narrating = self._narrating
