@@ -189,7 +189,7 @@
       main:is([data-state="connecting"], [data-state="live"], [data-offer]) .ask { display: none; }
       /* The footer comes right under the card here, so its copy of the link goes. */
       main[data-offer] ~ footer a { display: none; }
-      .page:has(main:is([data-state="connecting"], [data-state="live"])) {
+      .page:has(main:is([data-state="connecting"], [data-state="live"], [data-offer])) {
         padding-bottom: max(
           clamp(
             calc(var(--art-height) * (1 - var(--horizon)) + 12px),
@@ -201,6 +201,15 @@
       }
       /* On a short phone the mast can rise behind these; a halo keeps them readable. */
       .status, footer { text-shadow: 0 0 6px var(--canvas), 0 0 2px var(--canvas); }
+
+      /* Make room for the offer on short phones. The locked preferences
+         return as soon as the caller can use them again. */
+      @media (max-height: 48em) {
+        main[data-offer] .lede,
+        main[data-offer][data-state="live"] .preferences { display: none; }
+        main[data-offer] :is(.lamp, .offer),
+        main[data-offer] ~ footer { margin-top: 16px; }
+      }
     }
 
     @media (max-width: 37.5em) {

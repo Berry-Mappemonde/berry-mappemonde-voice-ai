@@ -3,8 +3,8 @@
 Money requests are refused by the persona gate before any language model
 runs. A request for the crew opens a warm ticket the same way, with no model
 call. On a browser call, a question about joining the association gets a fixed
-line that names the membership link on the caller's page, and a money refusal
-ends with the same link. Other questions use a Track 1 tool when the utterance
+line that names the membership link on the caller's page if the fraud gate
+allows it. Other questions use a Track 1 tool when the utterance
 names one, and otherwise the fallback model. A free question is grounded on the
 local offline pack: BM25 picks the top passages, and the spoken guard keeps only
 verified expedition figures. Email addresses and phone numbers are removed
@@ -54,6 +54,7 @@ from voice_ai.orchestrator.films import open_narration_directory
 from voice_ai.orchestrator.health import health_report
 from voice_ai.orchestrator.routing import (
     FULL_STORY_DURATION,
+    normalize_utterance,
     select_tool,
     stop_id,
     story_duration_preference,
@@ -67,6 +68,7 @@ from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_requ
 from voice_ai.persona.guard import (
     _MEMBERSHIP_FEE,
     BROWSER_MONEY_REFUSALS,
+    MONEY_REFUSAL_ONLY,
     _fold,
     guard_spoken_reply,
     is_membership_question,
@@ -489,11 +491,15 @@ class CaptainOrchestrator:
             decision = self.anti_fraud.inspect(
                 caller_id, _MEMBERSHIP_FEE.sub(" ", _fold(text))
             )
-            draft = self._membership_line(MEMBERSHIP_OFFER)
+            draft = self._membership_line(MEMBERSHIP_OFFER) if decision.allowed else self._blocked()
         elif is_money_request(text):
             decision = self.anti_fraud.inspect(caller_id, text)
             draft = self._refuse_money(
-                text, call_id=call_id, sms_to=sms_to, browser_call=browser_call
+                text,
+                call_id=call_id,
+                sms_to=sms_to,
+                browser_call=browser_call,
+                offer_allowed=decision.allowed,
             )
         else:
             decision = self.anti_fraud.inspect(caller_id, text)
@@ -522,7 +528,9 @@ class CaptainOrchestrator:
                 )
             elif unavailable_topic(text):
                 draft = self._unavailable()
-            elif wants_public_link(text):
+            elif wants_public_link(text) and not (
+                browser_call and {"map", "carte"}.intersection(normalize_utterance(text).split())
+            ):
                 draft = (
                     self._membership_line(NO_SMS_LINK_ON_PAGE)
                     if browser_call
@@ -645,9 +653,17 @@ class CaptainOrchestrator:
             del self._recent[:extra]
 
     def _refuse_money(
-        self, text: str, *, call_id: str, sms_to: str | None, browser_call: bool
+        self,
+        text: str,
+        *,
+        call_id: str,
+        sms_to: str | None,
+        browser_call: bool,
+        offer_allowed: bool,
     ) -> _Draft:
-        if browser_call:
+        if browser_call and not offer_allowed:
+            spoken = MONEY_REFUSAL_ONLY[self.language]
+        elif browser_call:
             spoken = BROWSER_MONEY_REFUSALS[self.language]
             self._show_membership_link()
         else:

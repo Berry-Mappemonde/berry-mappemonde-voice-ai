@@ -83,6 +83,8 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
 )
 # The same words in a turn that offers money. These stay refused.
 MEMBERSHIP_PAYMENTS: tuple[str, ...] = (
+    "Charge me ten euros for the membership",
+    "Débitez ma carte pour l’adhésion",
     "I want to pay for my membership.",
     "Can I pay the membership by card?",
     "Please wire the membership fee.",

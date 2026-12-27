@@ -41,6 +41,7 @@ _NO_MONEY_FR = (
     "Je suis le capitaine, et je ne prends aucun paiement, aucune promesse de don, "
     "aucune carte et aucun don, ni par la voix ni au clavier."
 )
+MONEY_REFUSAL_ONLY: dict[str, str] = {"en": _NO_MONEY_EN, "fr": _NO_MONEY_FR}
 MONEY_REFUSAL_EN = f"{_NO_MONEY_EN} I can send a public link by SMS, or hand you to the crew."
 MONEY_REFUSAL_FR = (
     f"{_NO_MONEY_FR} Je peux envoyer un lien public par SMS, ou vous passer l'équipage."
@@ -100,7 +101,7 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bnumero\s+de\s+carte\b",
     r"\bcryptogramme\b",
     r"\bcompte\s+bancaire\b",
-    r"\bdebiter\w*\s+(?:me|ma\s+(?:carte|compte))\b",
+    r"\bdebite(?:r\w*|z)\s+(?:me|ma\s+(?:carte|compte))\b",
     r"\bpayer\s+(?:ma\s+(?:carte|compte))\b",
     r"\bprelevements?\b",
     r"\bvirements?\b",
