@@ -57,7 +57,7 @@ _CLOSE_EN = (
     r"|(?:when|once|after) (?:the|this|our) call (?:ends|is over)"
     r"|after (?:the|this|our|my) (?:call|conversation)|at the end of (?:the|this|our) call"
     r"|(?:from|in|on|off|out of) (?:your|the) (?:systems?|records?|app|database|memory|lists?"
-    r"|files?|servers?|phone)"
+    r"|files?|servers?)"
     r"|and (?:hang up|goodbye|end the call|thank you))"
 )
 _ASK_YOU_EN = (
@@ -93,9 +93,9 @@ _ABOUT_EN = (
 )
 _MINE_EN = rf"(?:(?:(?:all|any) )?(?:of )?(?:my|our) (?:call )?{_KIND_EN}{_WORD_EN})"
 _OWN_EN = rf"(?:{_MINE_EN}(?: and {_MINE_EN})?|{_THIS_CALL_EN}|{_ABOUT_EN})"
-_DELETE_EN = r"(?:delete|erase|remove|wipe|clear|destroy|get rid of)"
+_DELETE_EN = r"(?:delete|erase|remove|wipe|clear(?! my name)|destroy|get rid of)"
 _GONE_EN = r"(?:deleted|erased|removed|wiped|forgotten|gone)"
-_KEEP_EN = r"(?:keep|save|store|retain|remember|record)"
+_KEEP_EN = r"(?:keep|save|store|retain|record)"
 
 # ─── French ───
 
@@ -209,7 +209,9 @@ _DO_EN: tuple[tuple[str, str], ...] = (
     ),
     (
         "en:do-not-keep",
-        (rf"(?:(?:do not|dont) (?:{_KEEP_EN} {_OWN_EN}|remember me|keep any (?:record|trace) of me)"
+        # Not "don't remember my number": that is the caller who forgot.
+        (rf"(?:(?:do not|dont) (?:{_KEEP_EN} {_OWN_EN}|remember (?:me|anything about me)"
+        r"|keep any (?:record|trace) of me)"
         rf"|stop (?:keeping|saving|storing) {_OWN_EN})"),
     ),
 )
@@ -228,9 +230,12 @@ _SELF_EN: tuple[tuple[str, str], ...] = (
     ("en:mind-deleting", rf"would you mind (?:(?:deleting|erasing|removing) {_OWN_EN}|forgetting me)"),
     (
         "en:do-not-keep",
-        rf"i (?:do not|dont) want you to (?:{_KEEP_EN} {_OWN_EN}|remember me)",
+        rf"i (?:do not|dont) want you to (?:{_KEEP_EN} {_OWN_EN}|remember (?:me|{_OWN_EN}))",
     ),
-    ("en:be-forgotten", rf"{_ASK_SELF_EN} be {_GONE_EN}"),
+    (
+        "en:be-forgotten",
+        rf"{_ASK_SELF_EN} be (?:deleted|erased|forgotten|(?:removed|wiped)(?= from\b))",
+    ),
     ("en:opt-out", rf"(?:{_ASK_SELF_EN} )?opt (?:me )?out"),
     (
         "en:right-to-be-forgotten",
@@ -252,7 +257,11 @@ _DO_FR: tuple[tuple[str, str], ...] = (
         "fr:forget-my-data",
         rf"{_FORGET_FR} (?:(?:toutes? )?(?:mes|mon|ma) {_KNOWN_FR}|{_ABOUT_FR})",
     ),
-    ("fr:delete-me", r"(?:supprime|efface|enleve|retire|raye)[zr]? moi"),
+    # "Enlevez-moi !" alone means "carry me off".
+    (
+        "fr:delete-me",
+        r"(?:(?:supprime|efface|raye)[zr]? moi|(?:enleve|retire)[zr]? moi(?= (?:de|du)\b))",
+    ),
     (
         "fr:do-not-keep",
         (rf"(?:ne |n )?{_KEEP_FR} (?:(?:pas|plus) {_OWN_FR}|rien {_ON_ME_FR}"
@@ -260,7 +269,8 @@ _DO_FR: tuple[tuple[str, str], ...] = (
     ),
 )
 _SELF_FR: tuple[tuple[str, str], ...] = (
-    ("fr:to-forget-me", rf"(?:{_ASK_YOU_FR} m oublier|{_ASK_THAT_FR} m oubli(?:ez|iez|es|e))"),
+    ("fr:to-forget-me", rf"(?P<ask>{_ASK_YOU_FR}) m oublier"),
+    ("fr:to-forget-me", rf"{_ASK_THAT_FR} m oubli(?:ez|iez|es|e)"),
     ("fr:to-forget-me", rf"{_YOU_FR} m oubli(?:ez|es) (?:{_POLITE_FR})"),
     ("fr:delete-data", rf"{_ASK_THAT_FR} (?:{_DELETE_FR}|{_FORGET_FR}) {_OWN_FR}"),
     ("fr:delete-data", rf"{_ASK_SELF_FR} {_DELETE_FR} {_OWN_FR}"),
@@ -270,7 +280,10 @@ _SELF_FR: tuple[tuple[str, str], ...] = (
     ),
     ("fr:data-deleted", rf"{_WISH_FR} que {_OWN_FR} soi(?:t|ent) {_GONE_FR}"),
     ("fr:deletion-of", rf"(?:{_WISH_FR} )?(?:la |l )?(?:suppression|effacement) de {_OWN_FR}"),
-    ("fr:be-forgotten", rf"{_WISH_FR}(?: a)? etre {_GONE_FR}"),
+    (
+        "fr:be-forgotten",
+        rf"{_WISH_FR}(?: a)? etre (?:(?:supprime|efface|oublie)e?|(?:retire|enleve)e?(?= (?:de|du)\b))",
+    ),
     (
         "fr:droit-oubli",
         (rf"(?:(?:j ai|j exerce|j invoque|{_WISH_FR}(?: exercer| utiliser| faire valoir)?) )?"
@@ -337,32 +350,74 @@ RULES = _build_rules()
 _POLITE = re.compile(rf"\b(?:please|{_POLITE_FR}|veuillez)\b")
 # Sentences that add nothing: "Forget me. Now! Thank you, Captain."
 _SMALL_TALK = re.compile(
-    rf"(?:(?:{_OPEN_EN}|{_CLOSE_EN})(?: |$))+|(?:(?:{_OPEN_FR}|{_CLOSE_FR})(?: |$))+"
+    rf"(?:(?:{_OPEN_EN}|{_CLOSE_EN}|stop|hang up|forget me)(?: |$))+"
+    rf"|(?:(?:{_OPEN_FR}|{_CLOSE_FR}|arretez?|stop|raccrochez|oublie[zr]? moi)(?: |$))+"
 )
-# "And then she said. Forget me." and "Never. Forget me."
+# What somebody else said: "She told me one thing. Forget me." Also "Never. Forget me."
+_SPEECH = r"(?:says?|said|told|whispered|shouted|wrote|sang|dit|disait|murmure|crie|ecrit|chante)"
 _TURNS_NEXT = re.compile(
-    r"(?:^|.* )(?:says?|said|told(?: \w+)?|whispered|shouted|wrote|dit|disait|murmure|crie|ecrit)$"
-    r"|(?:please |captain )*(?:dont|do not|never|never ever|jamais|surtout pas)$"
+    rf"(?!.*\b(?:i|j ai|je (?:vous|t|te) ai) (?:just |already |deja )?{_SPEECH}\b).*\b{_SPEECH}\b.*"
+    r"|(?:.* )?(?:dont|do not|never|jamais|surtout pas)"
 )
-# "Please forget me, I am Jane Doe, call 555 0199."
+# "Please forget me, I am Jane Doe, call 555 0199.", but not "I am only joking".
 _WHO_ASKS = re.compile(
-    r" (?:i am|my name is|je suis|je m appelle|mon nom est)(?: \w+){1,3}?(?: (?:call|appelez)[ \d]+)?$"
+    r" (?:(?:my name is|je m appelle|mon nom est)(?: \w+){1,3}?"
+    r"|(?:i am|je suis)(?! (?:not|only|just|so|very|too|really|a|the|pas|trop|tres|un|une|le|la)\b)"
+    r"(?: (?!\w+ing\b)\w+){2,3}?)(?: (?:call|appelez)[ \d]+)?$"
 )
 # "Don't forget me, but delete my data": only the last part counts.
-_BUT = re.compile(r" (?:but|mais) ")
+_NOT_THAT_BUT = re.compile(
+    rf"(?:(?:{_OPEN_EN}|{_OPEN_FR}) )*+(?:dont|do not|never|ne|n) .*? (?:but|mais) (?P<rest>.*)"
+)
+# "Can you" asks. "You have to delete my data?" and "would you forget me?" wonder.
+_CAN_YOU = re.compile(
+    r"(?:can|could) (?:you|i ask you to)\b.*|(?:please )?make sure\b.*"
+    r"|(?:pouvez|pourriez|voulez) vous\b.*|(?:peux|pourrais|veux) tu\b.*"
+    r"|est ce que (?:vous (?:pouvez|pourriez|voulez)|tu (?:peux|pourrais|veux))\b.*"
+)
+_OFFERS = re.compile(
+    r"would you|vous (?:pouvez|pourriez|voulez bien)|tu (?:peux|pourrais|veux bien)"
+    rf"|{_ASK_SELF_EN}"
+)
+_WONDERS = re.compile(r"\b(?:really|already|forever|for good|vraiment|pour toujours|pour de bon)\b")
+# "Ah, oublié mon numéro" tells what happened. Folding would hide the accent.
+_HAPPENED = re.compile(
+    r"\b(?:oubli|supprim|effac|enlev|retir|ray)\u00e9e?s? (?:toute?s? )?(?:mes|mon|ma|notre|cette|cet)\b"
+)
 
 
-def _matches(rule: OptOutRule, sentence: str, *, question: bool, later: list[str]) -> bool:
-    found = rule.pattern.fullmatch(sentence)
+@dataclass(frozen=True, slots=True)
+class _Said:
+    """What came around one sentence."""
+
+    question: bool
+    after_question: bool
+    others: tuple[str, ...]
+
+
+def _matches(rule: OptOutRule, text: str, said: _Said) -> bool:
+    found = rule.pattern.fullmatch(text)
     if found is None:
         return False
-    if not rule.command or found["ask"] is not None or _POLITE.search(sentence) is not None:
+    if _POLITE.search(text) is not None:
         return True
-    # A bare "forget me". With "?" it repeats the words in surprise, and with more
-    # to say after it, it may only change the subject.
-    if question or rule.needs_asking:
+    ask = found.groupdict().get("ask")
+    about_me = rule.intent == "forget_me"
+    if ask is not None:
+        asks = _CAN_YOU.fullmatch(ask) is not None
+        if (said.question or asks) and _WONDERS.search(text) is not None:
+            return False
+        if about_me and ask == "would you":
+            return False
+        return not said.question or asks or (not about_me and _OFFERS.fullmatch(ask) is not None)
+    if not rule.command:
+        return True
+    # A bare "forget me". With "?" it repeats the words in surprise, and right after
+    # a question it may be the answer. Next to anything but small talk it may be a
+    # quote, a song title, or a change of subject.
+    if said.question or said.after_question or rule.needs_asking:
         return False
-    return rule.intent != "forget_me" or all(map(_SMALL_TALK.fullmatch, later))
+    return not about_me or all(map(_SMALL_TALK.fullmatch, said.others))
 
 
 def find_request(utterance: str) -> OptOutRule | None:
@@ -372,18 +427,22 @@ def find_request(utterance: str) -> OptOutRule | None:
         for text, mark in _SENTENCE.findall(_HESITATION.sub(" ", utterance))
         if (folded := fold(text))
     ]
-    sentences = [folded for folded, _ in spoken]
-    for index, (sentence, question) in enumerate(spoken):
-        if index and _TURNS_NEXT.fullmatch(sentences[index - 1]):
+    happened = _HAPPENED.search(unicodedata.normalize("NFC", utterance.casefold())) is not None
+    for index, (text, question) in enumerate(spoken):
+        before, after_question = spoken[index - 1] if index else ("", False)
+        if _TURNS_NEXT.fullmatch(before):
             continue
-        later = sentences[index + 1 :]
-        unnamed = _WHO_ASKS.sub("", sentence) if _POLITE.search(sentence) else sentence
-        last_part = _BUT.split(sentence)[-1]
+        others = tuple(other for at, (other, _) in enumerate(spoken) if at != index)
+        said = _Said(question, after_question, others)
+        unnamed = _WHO_ASKS.sub("", text) if _POLITE.search(text) else text
+        negated = _NOT_THAT_BUT.fullmatch(text)
         for rule in RULES:
-            if _matches(rule, unnamed, question=question, later=later) or (
-                last_part != sentence
+            if happened and rule.command and rule.language == "fr":
+                continue
+            if _matches(rule, unnamed, said) or (
+                negated is not None
                 and rule.intent in ("delete_data", "erase_history")
-                and _matches(rule, last_part, question=question, later=later)
+                and _matches(rule, negated["rest"], said)
             ):
                 return rule
     return None
@@ -406,10 +465,16 @@ _ABOUT_DELETION = re.compile(
     r"|\b(?:delete|erase|remove|wipe) me(?: (?:from|out of) your\b|$)"
     r"|\bbe (?:deleted|erased|forgotten|remembered|recorded)\b"
     r"|\b(?:dont|do not) (?:record (?:me$|this|my)|remember (?:this|my))|\bstop recording\b"
-    r"|\bnothing about me\b|\bif you forgot me\b|\bcancel my call ?back\b"
+    r"|\bnothing about me\b|\bif you forgot me\b|\bcancel (?:my|the) call ?back\b"
     r"|\b(?:in|from|out of) your (?:systems?|records?|database|lists?|files?)\b"
     r"|\b(?:delete|erase) (?:all )?(?:the )?data$"
-    r"|\bforget (?:everything|what i told)(?: i(?: have|ve)? \w+(?: you)?)?$"
+    r"|\b(?:forget|delete|erase) (?:everything|what)(?: (?:i|we)(?: have|ve)? \w+(?: you| about)?)?$"
+    r"|\b(?:dont|do not) (?:keep|save|store|record) any(?:thing)?\b"
+    rf"|\b{_ANY_DELETE_EN} (?:my|our) (?:messages?|address|e ?mail|words|voice|stuff)\b"
+    r"|\b(?:dont|do not) (?:want you to )?(?:use|using|know|knowing|have|having) my"
+    r" (?:phone )?number\b"
+    r"|\bi (?:dont|do not) want you knowing my number\b"
+    r"|\bforget us$|\bpretend i never called\b"
     r"|\bforget who i am\b"
     r"|\bforget (?:that )?(?:i|ive|i have) (?:ever )?(?:called|phoned)\b"
     r"|\bforget (?:this|our) (?:call|conversation)(?: ever| \w*happened|$)"
@@ -423,7 +488,14 @@ _ABOUT_DELETION = re.compile(
     r"|\b(?:efface|effaciez|supprime|supprimiez|oublie)[zr]? tout(?: ce que j\w*\b.*)?$"
     r"|\b(?:supprime|efface|enleve|retire|raye)[zr]? moi(?: de (?:votre|vos|ton|tes)\b|$)"
     rf"|\b{_ANY_KEEP_FR} rien\b|\bm enregistr\w+|\betre (?:efface|oublie|enregistre|supprime)e?\b"
-    r"|\boublie[zr]? (?:tout ce que j\w*|qui je suis|que j\w*|cet appel$|notre conversation$)"
+    r"|\boublie[zr]? (?:tout ce que j\w*|qui je suis|que j\w*|cet appel$|(?:notre|cette) conversation$)"
+    r"|\b(?:oublie|efface|supprime)[zr]? (?:tout )?ce que (?:j ai|je (?:vous|t) ai) \w+$"
+    rf"|\b{_ANY_DELETE_FR} nos\b"
+    rf"|\b{_ANY_DELETE_FR} (?:mes|mon) (?:messages?|adresses?|mots|paroles)\b"
+    r"|\b(?:gdpr|rgpd)\b"
+    r"|\b(?:ayez|aies|utilise[zr]?|utilisiez) (?:pas )?mon numero\b"
+    r"|\bm (?:efface[zr]?|effaciez|supprime[zr]?|supprimiez)\b|\bnotez rien\b"
+    r"|\bsouven\w+ pas de moi\b|\boublie[zr]? nous$|\bannule[zr]? (?:le|mon) rappel\b"
     r"|\b(?:de|dans) (?:votre|vos|ton|tes) (?:systemes?|base|listes?|fichiers?|memoire)\b"
     r"|\b(?:efface|supprime)[zr]? (?:toutes )?les donnees$|\bcomment (?:faire|je fais|vous demander) .*m oubli\w+"
     r"|\bmon consentement\b|\bdroit a l oubli\b|\bdes(?:inscri|abonne)\w*"
