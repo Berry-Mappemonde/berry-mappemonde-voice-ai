@@ -10,8 +10,13 @@ import httpx
 import pytest
 
 from voice_ai.app.llm import GeminiLLMProvider
-from voice_ai.llm import TieredRouter, build_llm_from_env, outer_timeout_seconds
-from voice_ai.naviguide_ext.transparency import is_ai_generated_source
+from voice_ai.llm import (
+    TieredRouter,
+    UnavailableProvider,
+    build_llm_from_env,
+    outer_timeout_seconds,
+)
+from voice_ai.naviguide_ext.transparency import attach_ai_transparency, is_ai_generated_source
 from voice_ai.resilience.fallback import (
     CANNED_CAPTAIN_EN,
     CANNED_CAPTAIN_FR,
@@ -201,3 +206,44 @@ async def test_logs_hold_no_key_and_no_words(caplog: pytest.LogCaptureFixture):
 @pytest.mark.parametrize("source", ["azure", "nebius"])
 def test_answers_are_labelled_as_ai(source: str):
     assert is_ai_generated_source(source)
+
+
+@pytest.mark.parametrize(
+    ("source", "model"),
+    [("azure", "deepseek-v4-flash"), ("nebius", "some/other-model")],
+)
+def test_transparency_keeps_the_exact_model_id(source: str, model: str):
+    turn = {"text": "Aye.", "source": source, "engine": source, "model": model}
+    labelled = attach_ai_transparency(turn)
+    assert (labelled["ai_generated"], labelled["ai_source"], labelled["ai_model"]) == (
+        True,
+        source,
+        model,
+    )
+
+
+@pytest.mark.parametrize("raw", ['"azure:deepseek-v4-flash"', "azure deepseek-v4-flash"])
+def test_a_mistyped_live_chain_never_builds_gemini(raw: str):
+    provider = build_llm_from_env({**ENV, "LLM_CHAIN": raw})
+    assert isinstance(provider, UnavailableProvider)
+
+
+@pytest.mark.asyncio
+async def test_blank_text_does_not_count_as_a_first_word():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == AZURE_HOST:
+            blank = {"choices": [{"delta": {"content": "\n\n"}}]}
+            return httpx.Response(200, text=f"data: {json.dumps(blank)}\n\ndata: [DONE]\n\n")
+        return sse({"content": "\n"}, {"content": "Aye."})
+
+    assert "".join(await speak(router_with(handler))).strip() == "Aye."
+
+
+@pytest.mark.parametrize(
+    "chunks", [["plan</think>Aye."], ["</th", "ink>Aye."]], ids=["one-chunk", "split-tag"]
+)
+@pytest.mark.asyncio
+async def test_a_closing_tag_alone_is_not_spoken(chunks: list[str]):
+    assert "".join(await speak(router_with(lambda r: sse(*({"content": c} for c in chunks))))) == (
+        "Aye."
+    )

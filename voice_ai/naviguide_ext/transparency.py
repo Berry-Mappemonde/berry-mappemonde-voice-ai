@@ -108,7 +108,7 @@ def _model_name(payload: dict[str, Any]) -> str:
     explicit = str(payload.get("model") or "").strip()
     source = str(payload.get("source") or "").strip()
     inner = _unwrap_engine(payload.get("engine"))
-    if explicit and is_ai_generated_source(explicit):
+    if explicit and (is_ai_generated_source(explicit) or source.lower() in _LIVE_SOURCES):
         return explicit
     # OpenRouter keeps its own id (gpt-4o-mini), the same way NIM keeps gpt-oss.
     if explicit and (

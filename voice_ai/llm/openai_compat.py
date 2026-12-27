@@ -40,7 +40,7 @@ class OpenAICompatProvider:
 
     ``api_key_header`` other than ``authorization`` carries the bare key, as Azure's
     ``api-key`` does. ``base_url_env`` only names the setting in errors. ``on_reasoning``
-    is called, without the text, for each chunk that carries hidden reasoning.
+    is called, without the text, when a reply carries hidden reasoning.
     """
 
     def __init__(
@@ -138,12 +138,14 @@ class OpenAICompatProvider:
                     payload = _sse_payload(line)
                     if payload is _DONE:
                         break
-                    if self.on_reasoning is not None and _has_reasoning(payload):
-                        self.on_reasoning()
+                    reasoning = _has_reasoning(payload)
                     for text in texts_from_openai_payload(payload):
                         spoken = think.feed(text)
+                        reasoning = reasoning or think.dropped
                         if spoken:
                             yield spoken
+                    if reasoning and self.on_reasoning is not None:
+                        self.on_reasoning()
                 tail = think.flush()
                 if tail:
                     yield tail
@@ -220,7 +222,14 @@ def texts_from_openai_payload(payload: object) -> list[str]:
 
 
 def _has_reasoning(payload: object) -> bool:
-    choices = payload.get("choices") if isinstance(payload, dict) else None
+    """Whether a chunk carries reasoning text, or usage that counts reasoning tokens."""
+    if not isinstance(payload, dict):
+        return False
+    usage = payload.get("usage")
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    if isinstance(details, dict) and details.get("reasoning_tokens"):
+        return True
+    choices = payload.get("choices")
     for choice in choices if isinstance(choices, list) else ():
         delta = choice.get("delta") if isinstance(choice, dict) else None
         if isinstance(delta, dict) and any(delta.get(field) for field in _REASONING_FIELDS):
@@ -232,32 +241,52 @@ class _ThinkFilter:
     """Drop ``<think>…</think>`` spans, including tags split across chunks.
 
     Reasoning models can put their thinking in ``content``. It must never be
-    spoken to a caller.
+    spoken to a caller. Some prompt templates open the span themselves, so only
+    ``</think>`` arrives: the tag and the text just before it are dropped, but
+    text already passed on in earlier chunks cannot be taken back. That is why
+    reasoning is switched off in the request. ``dropped`` is true once real
+    reasoning text was seen.
     """
 
     def __init__(self) -> None:
         self._inside = False
         self._pending = ""
+        self._seen_text = False
+        self.dropped = False
 
     def feed(self, text: str) -> str:
         buffer = self._pending + text
         self._pending = ""
-        out: list[str] = []
+        out = ""
         while buffer:
-            tag = _THINK_CLOSE if self._inside else _THINK_OPEN
-            index = buffer.find(tag)
-            if index >= 0:
+            close = buffer.find(_THINK_CLOSE)
+            start = -1 if self._inside else buffer.find(_THINK_OPEN)
+            if close >= 0 and (start < 0 or close < start):
+                hidden = buffer[:close] if self._inside else out + buffer[:close]
+                if hidden.strip() or (not self._inside and self._seen_text):
+                    self.dropped = True
                 if not self._inside:
-                    out.append(buffer[:index])
-                buffer = buffer[index + len(tag):]
-                self._inside = not self._inside
+                    out = ""
+                self._inside = False
+                buffer = buffer[close + len(_THINK_CLOSE):]
                 continue
-            keep = _partial_suffix(buffer, tag)
+            if start >= 0:
+                out += buffer[:start]
+                self._inside = True
+                buffer = buffer[start + len(_THINK_OPEN):]
+                continue
+            keep = _partial_suffix(buffer, _THINK_CLOSE)
             if not self._inside:
-                out.append(buffer[: len(buffer) - keep])
+                keep = max(keep, _partial_suffix(buffer, _THINK_OPEN))
+            passed = buffer[: len(buffer) - keep]
+            if not self._inside:
+                out += passed
+            elif passed.strip():
+                self.dropped = True
             self._pending = buffer[len(buffer) - keep:] if keep else ""
             break
-        return "".join(out)
+        self._seen_text = self._seen_text or bool(out.strip())
+        return out
 
     def flush(self) -> str:
         """Text held back as a possible tag start, when the stream ends outside a span."""

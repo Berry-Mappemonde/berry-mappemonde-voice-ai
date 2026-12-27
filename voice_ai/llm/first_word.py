@@ -6,9 +6,10 @@ exported:
     python -m voice_ai.llm.first_word
 
 It makes real, paid requests. It shows the highest likely cost and waits for a
-typed ``yes`` first. It uses the live providers and the Captain's prompt, and
-opens a new connection for each request, as a call with pauses does. It never
-prints a key or a reply.
+typed ``yes`` first. It uses the live providers and
+opens a new connection for each request, as a call with pauses does. The prompt
+is the Captain's, without the retrieved passages and history of a real call, so
+real calls can be a little slower. It never prints a key or a reply.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from voice_ai.llm.config import (
     LIVE_ENDPOINTS,
     ChainConfigError,
     ChainEntry,
+    first_token_timeout,
     live_provider,
     parse_chain,
 )
@@ -95,7 +97,6 @@ async def measure(provider: OpenAICompatProvider, language: Language) -> Sample:
 
     provider.on_reasoning = saw_reasoning
     first_ms: float | None = None
-    reply = ""
     outcome = "ok"
     started = time.perf_counter()
     try:
@@ -107,7 +108,6 @@ async def measure(provider: OpenAICompatProvider, language: Language) -> Sample:
             ):
                 if first_ms is None and text.strip():
                     first_ms = (time.perf_counter() - started) * 1000
-                reply += text
     except TimeoutError:
         outcome = "timeout"
     except Exception as exc:  # noqa: BLE001 - report the kind of failure, never its text
@@ -116,12 +116,14 @@ async def measure(provider: OpenAICompatProvider, language: Language) -> Sample:
         await provider.aclose()
     if outcome == "ok" and first_ms is None:
         outcome = "empty"
-    return Sample(outcome, first_ms, reasoning or "think>" in reply)
+    return Sample(outcome, first_ms, reasoning)
 
 
 async def measure_entry(entry: ChainEntry, runs: int) -> dict[str, list[Sample]]:
     provider = live_provider(entry, os.environ)
+    # Live calls do not send these two. Usage shows reasoning that the host hides.
     provider.extra_body["max_completion_tokens"] = MAX_OUTPUT_TOKENS
+    provider.extra_body["stream_options"] = {"include_usage": True}
     samples: dict[str, list[Sample]] = {language.name: [] for language in LANGUAGES}
     for _ in range(runs):
         for language in LANGUAGES:
@@ -135,7 +137,9 @@ async def measure_all(
     return await asyncio.gather(*(measure_entry(entry, runs) for entry in entries))
 
 
-def report_line(entry: ChainEntry, language: str, samples: Sequence[Sample]) -> tuple[str, bool]:
+def report_line(
+    entry: ChainEntry, language: str, samples: Sequence[Sample], limit_s: float
+) -> tuple[str, bool]:
     """One result line, and whether every request was good."""
     times = [s.first_word_ms for s in samples if s.outcome == "ok" and s.first_word_ms is not None]
     failures = sorted({s.outcome for s in samples if s.outcome != "ok"})
@@ -147,10 +151,15 @@ def report_line(entry: ChainEntry, language: str, samples: Sequence[Sample]) -> 
     line = f"{entry.kind:7} {language:8} {timing}, {len(times)}/{len(samples)} answered"
     if failures:
         line += f", failures: {', '.join(failures)}"
+    if "http_400" in failures:
+        line += " (this may come from the extra fields only this script sends)"
+    slow = sum(ms > limit_s * 1000 for ms in times)
+    if slow:
+        line += f", TOO SLOW for calls: {slow} over the {limit_s:g} s limit"
     reasoning = any(s.reasoning for s in samples)
     if reasoning:
         line += ", REASONING IS ON: do not go live"
-    return line, not failures and not reasoning
+    return line, not failures and not slow and not reasoning
 
 
 def _runs(value: str) -> int:
@@ -195,17 +204,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         note = NOTES.get((entry.kind, entry.model or ""))
         if note:
             print(f"    {note}")
-    print(f"At most ${total:.4f} for the models with a known price, if reasoning stays off.")
+    print(f"At most ${total:.4f} at the listed prices. Models without a price are not counted.")
     if not args.yes and input("Type yes to start: ").strip().lower() != "yes":
         print("Stopped. Nothing was sent.")
         return 1
 
+    problems: list[str] = []
+    limit_s = first_token_timeout(os.environ, problems)
+    print("\n".join([*problems, f"Limit for the first word on a call: {limit_s:g} s"]))
     good = True
     for entry, by_language in zip(
         entries, asyncio.run(measure_all(entries, args.runs)), strict=True
     ):
         for language, samples in by_language.items():
-            line, line_good = report_line(entry, language, samples)
+            line, line_good = report_line(entry, language, samples, limit_s)
             good = good and line_good
             print(line)
     return 0 if good else 1

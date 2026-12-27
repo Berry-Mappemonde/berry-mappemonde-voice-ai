@@ -74,7 +74,7 @@ LIVE_ENDPOINTS: Mapping[str, LiveEndpoint] = {
     # learn.microsoft.com/azure/foundry/openai/api-version-lifecycle
     # Microsoft does not document how to turn DeepSeek's reasoning off.
     # ``reasoning_effort`` "none" comes from github.com/anomalyco/models.dev/pull/11392.
-    # Never send ``thinking``: Azure has rejected it with a 400.
+    # Never send ``thinking``: github.com/openclaw/openclaw/issues/87737 reports a 400.
     "azure": LiveEndpoint(
         api_key_env="AZURE_API_KEY",
         base_url_env="AZURE_BASE_URL",
@@ -167,8 +167,9 @@ def nim_extra_bodies(env: Mapping[str, str], problems: list[str]) -> dict[str, d
 
 
 def _names_live_provider(raw: str) -> bool:
-    """Whether any entry starts with a live kind, even if the chain is malformed."""
-    return any(item.partition(":")[0].strip().lower() in LIVE_ENDPOINTS for item in raw.split(","))
+    """Whether the text names a live kind anywhere, even if the chain is malformed."""
+    lowered = raw.lower()
+    return any(kind in lowered for kind in LIVE_ENDPOINTS)
 
 
 def live_provider(entry: ChainEntry, env: Mapping[str, str]) -> OpenAICompatProvider:

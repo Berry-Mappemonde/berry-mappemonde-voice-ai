@@ -23,6 +23,7 @@ class Upstream:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, *deltas: dict, status: int = 200) -> None:
         self.requests: list[httpx.Request] = []
         self.deltas, self.status = deltas, status
+        self.usage: dict | None = None
         real_client = httpx.AsyncClient
         monkeypatch.setattr(
             "voice_ai.llm.openai_compat.httpx.AsyncClient",
@@ -32,6 +33,8 @@ class Upstream:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         lines = [f"data: {json.dumps({'choices': [{'delta': d}]})}\n\n" for d in self.deltas]
+        if self.usage is not None:
+            lines.append(f"data: {json.dumps({'choices': [], 'usage': self.usage})}\n\n")
         return httpx.Response(self.status, text="".join(lines) + "data: [DONE]\n\n")
 
 
@@ -73,8 +76,9 @@ def test_reasoning_is_reported_as_a_problem(monkeypatch, capsys):
     assert "secret plan" not in out
 
 
-def test_a_stray_think_tag_is_reported_as_a_problem(monkeypatch, capsys):
-    Upstream(monkeypatch, {"content": "secret plan</think>Aye."})
+@pytest.mark.parametrize("text", ["plan</think>Aye.", "<think>secret plan</think>Aye."])
+def test_think_tags_are_reported_as_a_problem(text, monkeypatch, capsys):
+    Upstream(monkeypatch, {"content": text})
     assert first_word.main(["--runs", "1", "--yes"]) == 1
     assert "REASONING IS ON" in capsys.readouterr().out
 
@@ -104,3 +108,18 @@ def test_development_providers_are_refused(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye."})
     assert first_word.main(["--yes", "--chain", "gemini"]) == 2
     assert upstream.requests == []
+
+
+def test_reasoning_tokens_in_usage_are_reported_as_a_problem(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    upstream.usage = {"completion_tokens_details": {"reasoning_tokens": 60}}
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    assert "REASONING IS ON" in capsys.readouterr().out
+    assert json.loads(upstream.requests[0].content)["stream_options"] == {"include_usage": True}
+
+
+def test_a_first_word_slower_than_the_live_limit_is_a_problem(monkeypatch, capsys):
+    Upstream(monkeypatch, {"content": "Aye."})
+    monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_S", "0.000001")
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    assert "TOO SLOW" in capsys.readouterr().out

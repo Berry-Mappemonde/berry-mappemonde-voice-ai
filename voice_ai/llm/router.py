@@ -288,14 +288,20 @@ class TieredRouter:
 
 
 async def _first_token(agen: AsyncIterator[str]) -> str | None:
-    """First non-empty piece, or ``None`` when the stream ends without one."""
+    """First piece with a visible character, or ``None`` when the stream ends without one.
+
+    Blank text before it is kept in front. On its own it is not an answer, so it
+    must not stop the failover.
+    """
+    blank = ""
     while True:
         try:
             token = await agen.__anext__()
         except StopAsyncIteration:
             return None
-        if token:
-            return token
+        if token.strip():
+            return blank + token
+        blank += token
 
 
 async def _close(agen: AsyncIterator[str]) -> None:
