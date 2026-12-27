@@ -107,6 +107,8 @@ class CircuitBreaker:
         return None
 
     def record_success(self) -> None:
+        if self.state == "open":
+            return  # an older reply ended well after newer requests failed
         self.failures = 0
         self._open_until = None
         self._trial_in_flight = False
@@ -285,7 +287,7 @@ class TieredRouter:
                 if waiting_since is not None and self._too_long(waiting_since):
                     slot.breaker.record_failure()
                 else:
-                    slot.breaker.record_success()
+                    slot.breaker.release()
                 raise
             except Exception as exc:
                 slot.breaker.record_failure()

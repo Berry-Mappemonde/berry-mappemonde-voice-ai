@@ -375,6 +375,34 @@ async def test_callers_who_speak_into_a_long_silence_still_open_the_breaker(
         assert router.slots[0].breaker.state == "open"
 
 
+def test_an_older_reply_ending_well_does_not_close_an_open_breaker(clock: Clock):
+    breaker = CircuitBreaker(clock=clock)
+    for _ in range(3):
+        breaker.record_failure()
+    breaker.record_success()
+    assert breaker.state == "open"
+    clock.now += 60
+    assert breaker.acquire() is None
+    breaker.record_success()
+    assert breaker.state == "closed"
+
+
+@pytest.mark.asyncio
+async def test_a_quick_barge_in_after_the_first_word_keeps_the_failure_count(clock: Clock):
+    upstream = Upstream(ok(gemini_sse("Aye, ", "more")), ok(nim_sse("no")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    breaker.record_failure()
+    breaker.record_failure()
+    async with client:
+        stream = router.stream(system="s", user=USER_TEXT)
+        await stream.__anext__()
+        await stream.aclose()
+        assert breaker.failures == 2
+        await ask(router)
+        assert breaker.failures == 0
+
+
 @pytest.mark.asyncio
 async def test_close_mid_stream_after_commit_closes_without_a_failure(clock: Clock):
     body = Body(gemini_sse("Aye, ", "more", "and more"))

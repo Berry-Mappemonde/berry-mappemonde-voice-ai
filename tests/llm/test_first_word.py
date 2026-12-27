@@ -108,7 +108,7 @@ def test_the_real_cost_comes_from_the_reported_usage(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye."})
     upstream.usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
     first_word.main(["--runs", "1", "--yes", "--chain", "azure:deepseek-v4-flash"])
-    assert "cost $15.4880" in capsys.readouterr().out  # 8 requests at $0.484 + $1.452
+    assert "cost at most $15.4880" in capsys.readouterr().out  # 8 requests at $0.484 + $1.452
 
 
 def test_the_highest_cost_grows_with_runs_and_uses_the_dearest_azure_version():

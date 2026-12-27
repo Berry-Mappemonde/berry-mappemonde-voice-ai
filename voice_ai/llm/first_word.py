@@ -52,7 +52,7 @@ CHARS_PER_TOKEN = 3
 # USD per million input and output tokens, read on 2026-12-27. Check the provider's page.
 PRICES: dict[tuple[str, str], tuple[float, float]] = {
     # The dearest V4 Flash version on Azure's public price list for France and Sweden
-    # (prices.azure.com/api/retail/prices). The cheapest is 0.19 and 0.51. The
+    # (prices.azure.com/api/retail/prices). Another version is 0.19 and 0.51. The
     # deployment name does not say which version it runs.
     ("azure", "deepseek-v4-flash"): (0.484, 1.452),
     ("nebius", "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"): (0.60, 2.40),
@@ -140,7 +140,7 @@ def cost_line(entry: ChainEntry, samples: Sequence[Sample]) -> str:
     costs = [cost for s in samples if (cost := real_cost(entry, s)) is not None]
     if not costs:
         return "  cost not reported by the host"
-    return f"  cost ${sum(costs):.4f}, reported for {len(costs)} of {len(samples)} requests"
+    return f"  cost at most ${sum(costs):.4f}, reported for {len(costs)} of {len(samples)} requests"
 
 
 async def measure(
