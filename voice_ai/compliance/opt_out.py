@@ -186,13 +186,13 @@ _ABOUT_CALLER = re.compile(
     rf"|ca|dit|nous|qui|trace|transcript|deletion|suppression|{_DATA})\b"
 )
 _FORGET_IT = re.compile(
-    r"\bi (?:\w+ )?forgot\b|\bforget (?:about )?(?:it|that|my (?:\w+ )?question)\b(?! all)"
+    r"\bi (?:\w+ )?forgot\b|\bforget (?:about )?(?:it|that|my (?:\w+ )?question)\b(?! (?:all|number))"
     r"|\boublie[rz]? (?:ca|ma (?:\w+ )?question)\b"
 )
 # The "me" of "text me" or "tell me" is not what would be erased.
 _ASKS_ME = re.compile(
     r"\b(?:call|ring|phone|text|send|resend|give|tell|show|get|let|help|connect|transfer|hand"
-    r"|put) me\b(?! (?:off|out))"
+    r"|put) me\b(?! (?:off|out|delet|eras|remov|forgot))"
     r"|\b(?:rappel|envo|renvo|pass|dit|dis|donn|racont|mett|transfer)\w* moi\b"
     r"|\bme (?:rappel|envo|renvo|pass|dir|donn|racont|mett|transfer)\w*"
 )

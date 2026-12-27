@@ -57,6 +57,10 @@ def test_a_refusal_is_not_a_request(text: str) -> None:
         "Je ne veux pas le film, je veux parler à l'équipage",
         "Pourquoi pas parler à l'équipage ?",
         "Rappelez-moi, pas maintenant mais demain",
+        "Rappelez-moi plus tard",
+        "Je veux parler à l'équipage plus tard",
+        "Je ne comprends pas rappelez-moi",
+        "The crew didn't call me back",
     ],
 )
 def test_a_request_next_to_a_negative_word_still_counts(text: str) -> None:
@@ -64,6 +68,9 @@ def test_a_request_next_to_a_negative_word_still_counts(text: str) -> None:
 
 
 def test_only_the_refused_half_is_dropped() -> None:
+    assert wants_public_link("Envoie-moi le lien plus tard") is True
+    assert wants_public_link("You didn't send me the link") is True
+    assert wants_public_link("Ça ne marche pas envoie-moi le lien") is True
     assert wants_public_link("Don't text me the link, call me back") is False
     assert wants_public_link("Don't call me back, text me the link") is True
     assert wants_public_link("don't call me back text me the link") is True

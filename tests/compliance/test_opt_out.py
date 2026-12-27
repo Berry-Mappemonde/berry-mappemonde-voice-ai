@@ -714,6 +714,8 @@ def test_a_long_utterance_is_checked_quickly():
         "I don't want to be recorded, call me back",
         "Erase what I said and call me back",
         "Forgot me please",
+        "Text me the link and forget that number",
+        "Get me deleted, text me the link",
         "Request deletion",
         "Forget all that, text me the link",
         "Ne gardez aucune trace",

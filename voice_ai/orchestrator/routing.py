@@ -363,14 +363,14 @@ _CONTACT = "|".join(re.escape(_plain(phrase)) for phrase in _HANDOFF + _CALLBACK
 # "Don't", then only words like "want you to" before what is refused. "I don't want the
 # film, I want the crew" and "don't forget to call me back" are still requests.
 _DONT = (
-    r"(?:(?<!why )(?:don t|dont|do not|didn t|not)|never|no longer|no need|nobody|no one"
-    r"|(?<!pourquoi )(?<!oublie )(?<!oubliez )(?<!oublier )(?:pas|plus|jamais))"
+    r"(?:(?<!why )(?:don t|dont|do not|not)|(?:i|rather you) didn t|never|no longer|no need|nobody|no one"
+    r"|(?<!pourquoi )(?<!oublie )(?<!oubliez )(?<!oublier )(?:pas|plus|jamais)(?! \w+ moi\b))"
     r"(?: (?:want|wish|need|like|ask|asking|think i|have|let|bother|should|ever|please|anyone|anybody"
     r"|you|the|crew|to|for|and|veux|voudrais|envie|besoin|que|qu|on|vous|tu|l|equipage|me|m|de|d))*"
 )
 _REFUSED_CONTACT = re.compile(
     rf"\b{_DONT} (?:{_CONTACT})(?: (?:or|nor|ou|ni) (?:{_CONTACT}))*\b"
-    rf"|\b(?:{_CONTACT}) (?:pas|plus|jamais)\b"
+    rf"|\b(?:{_CONTACT}) (?:pas|plus(?! tard)|jamais)\b"
 )
 _REFUSED_TEXT = re.compile(
     rf"\b{_DONT} (?:(?:a|any|un|des) )?(?:text|sms|texto|message|lien|link|envo"
