@@ -17,6 +17,7 @@ QUESTIONS = [
     ("fr", "Qui préside l'association ?", "association-bureau"),
     ("en", "Who is the treasurer?", "association-bureau"),
     ("fr", "Comment devenir membre ?", "association-membership"),
+    ("fr", "Combien coûte l'inscription ?", "association-membership"),
     ("en", "How much is membership?", "association-membership"),
     ("fr", "Parlez-moi de l'échange scolaire.", "association-school-exchange"),
     ("en", "Tell me about the school exchange.", "association-school-exchange"),
