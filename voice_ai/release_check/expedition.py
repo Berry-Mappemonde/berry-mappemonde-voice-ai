@@ -1,8 +1,8 @@
 """P0-3 expedition fact consistency.
 
-Official departure is 2027-05-15 (15 May 2027). The route is 38747 nautical
-miles. The crew is 6. The 2026 virtual simulation is a separate figure: its
-year stays 2026 and its approach sum stays different from the official route.
+Departure is envisaged from 15 May 2027, once the boat is financed.
+The route is 38747 nautical miles. The crew is 6. The 2026 virtual simulation
+keeps its own year and a separate approach sum.
 Film narration is not part of this check.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +21,18 @@ GATE = "expedition-facts"
 TITLE = "P0-3 expedition fact consistency"
 
 OFFICIAL_DEPARTURE_ISO = "2027-05-15"
-OFFICIAL_DEPARTURE_EN = "15 May 2027"
-OFFICIAL_DEPARTURE_FR = "15 mai 2027"
+_REFERENCE_DATE_EN = "15 May 2027"
+_DEPARTURE = {
+    "en": "Departure is envisaged from 15 May 2027, once the boat is financed.",
+    "fr": "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+}
+_MARITIME = {
+    "en": "Departure from La Rochelle is envisaged from 15 May 2027, once the boat is financed.",
+    "fr": "Le départ de La Rochelle est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+}
+_UNQUALIFIED_DATE = re.compile(
+    r"\b(?:15\s+(?:may|mai)|may\s+15|2027-05-15|(?:15/05|05/15)/2027)\b", re.IGNORECASE
+)
 OFFICIAL_ROUTE_NM = 38747
 OFFICIAL_CREW = 6
 SIMULATION_YEAR = 2026
@@ -31,6 +42,7 @@ SIMULATION_ROLE = "2026_virtual_simulation_legs"
 _CATALOG = Path("voice_ai/tools/catalog.py")
 _EXPEDITION = Path("voice_ai/tools/data/expedition.json")
 _PROMPTS = Path("voice_ai/persona/prompts.py")
+_FACTS = Path("voice_ai/offline_pack/facts.py")
 _FRAMING = Path("voice_ai/persona/framing.py")
 
 _CATALOG_INTS = {
@@ -48,7 +60,7 @@ _CONFLATION = (
     "15 mai 2026",
     "2026-05-15",
 )
-_CANONICAL = (_CATALOG, _EXPEDITION, _PROMPTS, _FRAMING)
+_CANONICAL = (_CATALOG, _EXPEDITION, _PROMPTS, _FRAMING, _FACTS)
 
 
 def check_expedition(root: Path) -> GateResult:
@@ -70,7 +82,7 @@ def check_expedition(root: Path) -> GateResult:
 
     catalog_values = _catalog_values(catalog_text, findings)
     document = _expedition_document(expedition_text, findings)
-    _prose(catalog_text, prompts_text, framing_text, findings)
+    _prose(root, catalog_text, prompts_text, framing_text, findings)
     _conflation(root, findings)
     if catalog_values is not None and document is not None:
         _separate(catalog_values, document, findings)
@@ -247,35 +259,111 @@ def _expedition_document(text: str, findings: list[Finding]) -> dict[str, Any] |
 
 
 def _prose(
+    root: Path,
     catalog_text: str,
     prompts_text: str,
     framing_text: str,
     findings: list[Finding],
 ) -> None:
     catalog_needles = (
-        OFFICIAL_DEPARTURE_EN,
+        _REFERENCE_DATE_EN,
         str(OFFICIAL_ROUTE_NM),
         f"crew is {OFFICIAL_CREW}",
         str(SIMULATION_YEAR),
     )
     _require_needles(_CATALOG.as_posix(), catalog_text, catalog_needles, findings)
-    prompt_needles = (
-        OFFICIAL_DEPARTURE_EN,
-        f"{OFFICIAL_ROUTE_NM} nautical miles",
-        f"crew of {OFFICIAL_CREW}",
-        f"{SIMULATION_YEAR} virtual simulation",
-        OFFICIAL_DEPARTURE_FR,
-        f"{OFFICIAL_ROUTE_NM} milles nautiques",
-        f"équipage de {OFFICIAL_CREW}",
-        f"simulation virtuelle de {SIMULATION_YEAR}",
-    )
-    _require_needles(_PROMPTS.as_posix(), prompts_text, prompt_needles, findings)
+    prompts = _spoken_prompts(root, prompts_text, findings)
+    required = {
+        "en": (
+            f"{OFFICIAL_ROUTE_NM} nautical miles",
+            f"crew of {OFFICIAL_CREW}",
+            f"{SIMULATION_YEAR} virtual simulation",
+        ),
+        "fr": (
+            f"{OFFICIAL_ROUTE_NM} milles nautiques",
+            f"équipage de {OFFICIAL_CREW}",
+            f"simulation virtuelle de {SIMULATION_YEAR}",
+        ),
+    }
+    for lang, needles in required.items():
+        prompt = prompts.get(f"CAPTAIN_SYSTEM_{lang.upper()}", "")
+        _require_needles(_PROMPTS.as_posix(), prompt, (_DEPARTURE[lang], *needles), findings)
+        # An approved example must not hide a second, unconditional promise.
+        rest = prompt.replace(_DEPARTURE[lang], "").replace(_MARITIME[lang], "")
+        if _UNQUALIFIED_DATE.search(rest):
+            findings.append(
+                Finding(
+                    gate=GATE,
+                    code="prose_mismatch",
+                    message=f"{lang} departure date outside the conditional wording",
+                    path=_PROMPTS.as_posix(),
+                )
+            )
     framing_needles = (
-        OFFICIAL_DEPARTURE_EN,
+        _REFERENCE_DATE_EN,
         "virtual simulation",
         str(SIMULATION_YEAR),
     )
     _require_needles(_FRAMING.as_posix(), framing_text, framing_needles, findings)
+
+
+def _spoken_prompts(root: Path, text: str, findings: list[Finding]) -> dict[str, str]:
+    """Resolve the checked tree's literal prompt fields without importing its code."""
+    tree = parse_python(text)
+    if not isinstance(tree, ast.Module):
+        return {}
+    imports = {
+        alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == "voice_ai.offline_pack.facts"
+        for alias in node.names
+    }
+    fields: dict[str, dict[str, str]] = {}
+    if imports:
+        facts = parse_python(_load(root, _FACTS, findings) or "")
+        if not isinstance(facts, ast.Module):
+            return {}
+        for node in facts.body:
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
+                continue
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in imports:
+                try:
+                    fields[target.id] = ast.literal_eval(node.value)
+                except (TypeError, ValueError):
+                    return {}
+    return {
+        node.targets[0].id: _prompt_value(node.value, fields)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+    }
+
+
+def _prompt_value(node: ast.expr, fields: dict[str, dict[str, str]]) -> str:
+    """Accept plain strings or f-strings with literal language lookups only."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "strip"
+        and not node.args
+        and not node.keywords
+    ):
+        node = node.func.value
+    parts: list[str] = []
+    for part in node.values if isinstance(node, ast.JoinedStr) else [node]:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            parts.append(part.value)
+        elif isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Subscript):
+            lookup = part.value
+            if not isinstance(lookup.value, ast.Name) or part.format_spec or part.conversion != -1:
+                return ""
+            value = fields.get(lookup.value.id, {}).get(_literal(lookup.slice))
+            if not isinstance(value, str):
+                return ""
+            parts.append(value)
+        else:
+            return ""
+    return "".join(parts)
 
 
 def _require_needles(
