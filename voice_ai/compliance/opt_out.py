@@ -26,8 +26,9 @@ def fold(text: str) -> str:
 # ─── Clear requests ───
 
 _POLITE = (
-    r"(?:please|captain|now|yes|ok|okay|hi|hello|thanks|thank you|goodbye|um|uh"
-    r"|s il (?:vous|te) plait|capitaine|maintenant|oui|d accord|bonjour|merci|au revoir|euh)"
+    r"(?:please|captain|just|now|yes|yeah|ok|okay|hi|hey|hello|thanks|thank you|bye|goodbye|um|uh"
+    r"|s il (?:vous|te) plait|capitaine|simplement|maintenant|oui|d accord|bonjour|merci"
+    r"|au revoir|euh)"
 )
 _WANT_EN = r"(?:i (?:want|would like)|i d like)"
 _WANT_FR = r"(?:je (?:veux|voudrais)|j aimerais)"
@@ -42,7 +43,7 @@ _DELETE_EN = rf"(?:{_ASK_EN} )?(?:delete|erase|remove|wipe|clear)"
 _DELETE_FR = rf"(?:(?:{_ASK_FR}|{_WANT_FR}) )?(?:supprim|effac)(?:e|er|es|ez|iez)"
 
 _MY_DATA_EN = r"(?:all )?(?:of )?my (?:personal )?(?:data|info|information|(?:phone )?number)"
-_MY_DATA_FR = r"(?:toutes )?mes (?:donnees|informations)(?: personnelles)?"
+_MY_DATA_FR = r"(?:toutes )?mes (?:donnees|infos?|informations)(?: personnelles)?"
 _KNOWN_EN = r"everything (?:you (?:have|know) )?(?:about|on) me"
 _KNOWN_FR = r"tout ce que (?:vous (?:avez|savez)|tu (?:as|sais)) sur moi"
 
@@ -61,8 +62,9 @@ _REQUESTS = (
     ("erase_history", "fr", rf"{_DELETE_FR} mon historique"),
     ("opt_out", "fr", r"(?:j ai (?:le )?)?droit a l oubli"),
 )
+# The request may be repeated: "forget me, please, forget me".
 _RULES = tuple(
-    (intent, language, re.compile(rf"(?:{_POLITE} )*(?:{request})(?: {_POLITE})*"))
+    (intent, language, re.compile(rf"(?:{_POLITE} )*({request})(?: {_POLITE}| \1)*"))
     for intent, language, request in _REQUESTS
 )
 _QUESTION = re.compile(rf"\b{_CAN_YOU}\b")
@@ -83,46 +85,51 @@ def find_request(utterance: str) -> tuple[str, str] | None:
 
 # ─── Unclear sentences, answered with how to ask ───
 
-_ERASE = r"(?:(?:delet|eras|remov|wip|suppr|effac|enlev|retir)\w*|clear|get rid of)"
-_KEEP = (
-    r"(?:(?:keep|record|gard|conserv|enregistr|sauvegard)\w*|kept|stor(?:e|ed|ing)"
-    r"|sav(?:e|ed|ing))"
+# A word that erases and a word for what we keep, anywhere in the sentence.
+_ERASE = re.compile(
+    r"\b(?:(?:delet|eras|remov|wip|suppr|effac|enlev)\w*|get rid of|take (?:me|my \w+) (?:off|out)"
+    r"|raye[rz]|retir(?:er|ez)|retire (?:moi|mon|mes|de))\b"
+    # "Don't keep my number", but not "call me back and keep my number".
+    r"|\b(?:don t|dont|do not|stop) (?:want you to )?(?:keep|sav|stor|record|us)(?:e|ing)?\b"
+    r"|\b(?:don t|dont|do not) want (?:my|you to (?:have|know))\b"
+    r"|\b(?:ne|n|que vous|que tu) (?:gard|conserv|enregistr|sauvegard|memoris|utilis|retene|note"
+    r"|ayez|aies)\w*"
+    # "Forget my number", but not "I always forget my number".
+    rf"|^(?:{_POLITE} )*(?:(?:{_ASK_EN}|{_ASK_FR}) )?(?:forget|oubli(?:e|er|ez|iez))\b"
 )
-_MINE = (
-    r"(?:(?:my|our|this) (?:\w+ )?(?:data|info|information|details|number|name|address|history"
-    r"|records?|recordings?|voice|account|call|conversation|chat|messages?)|(?:about|on|of) me"
-    r"|(?:mes|mon|ma|nos|notre|cet|cette) (?:donnees|informations?|coordonnees|numero|nom|adresse"
-    r"|historique|enregistrements?|voix|compte|appel|conversation|messages?)|sur moi"
-    r"|(?:your|votre) (?:systeme?|list|liste|database|base|memory|memoire))"
+_KEPT = re.compile(
+    r"\b(?:(?:my|our|this|the) call|(?:about|on) me|i (?:ever )?called|i told you|everything|anything"
+    r"|it all|data|infos?|informations?|details|number|name|address|account|history|records?"
+    r"|recordings?|conversation|messages?|email|profile|voice|traces?|lists?|systems?|files?"
+    r"|database|memory"
+    r"|sur moi|ai appele|(?:vous|t) ai dit|tout|rien|donnees|coordonnees|numero|nom|adresse"
+    r"|compte|dossier|profil|historique|enregistrements?|appel|voix|listes?|systemes?"
+    r"|fichiers?|memoire)\b"
 )
-_FORGET_ME = r"(?:forget (?:about )?me|oublie[rz]? moi|m oubli(?:er|es|ez|iez))"
-_ABOUT_MY_DATA = re.compile(
-    rf"\b(?:{_ERASE}|{_KEEP}) (?:\w+ ){{0,5}}?{_MINE}\b"
-    rf"|\b{_MINE} (?:\w+ ){{0,3}}?(?:{_ERASE}|{_KEEP})\b"
-    rf"|\b{_ERASE} (?:everything|it all|tout)\b|\b(?:everything|tout) {_ERASE}\b"
-    rf"|\b{_ERASE} (?:me|moi)(?: {_POLITE})*$|\b{_KEEP} (?:anything|rien)\b"
-    r"|\brecord\w* me\b|\bm enregistr\w*|\btake (?:me|my \w+) (?:off|out of) your\b"
-    # "Forget this call" at the start is about the call. "I forget my number" is not.
-    rf"|^(?:{_POLITE} )*(?:forget|oublie[rz]?) (?:{_MINE}|everything$|tout$|(?:that )?i called\b"
-    r"|que je (?:vous|t) ai appele\b|(?:\w+ ){1,5}(?:about me|sur moi)\b"
-    r"|(?:everything |what )i told you|(?:tout )?ce que je (?:vous|t) ai dit\b)"
-    r"|\b(?:to be|etre) (?:forgotten|erased|deleted|oublie|efface|supprime)"
-    r"|\bopt (?:me )?out\b|\bdroit a l oubli\b|\b(?:my|mon) consent"
+_FORGET_ME_FR = r"(?:m oubli(?:er|es|ez|iez)|qu on m oublie)"
+_ABOUT_FORGETTING = re.compile(
+    rf"\bforget (?:about )?me\b|\boubli\w* moi\b|\b{_FORGET_ME_FR}\b"
+    rf"|\b(?:delete|erase|remove|(?:supprime|efface)[rz]?) (?:me|moi)(?: {_POLITE})*$"
+    r"|\bm (?:effac|supprim|enregistr)\w+"
+    r"|\b(?:to be|etre) (?:forgotten|erased|deleted|removed|oublie|efface|supprime)"
+    r"|\bopt (?:me )?out\b|\bdroit a l (?:oubli|effacement)\b"
+    r"|\bright to erasure\b|\b(?:gdpr|rgpd)\b"
+    r"|\b(?:unsubscribe|desinscri|desabonn|(?:my|mon) consent|my data\b|mes donne)"
+    r"|\bt want you to remember me\b"
     r"|\b(?:press|touche|tape[rz]?|appu\w+ sur(?: le)?) (?:9|nine|neuf)\b"
 )
 # "Don't forget me on the boat", "will the crew forget me?"
 _PLAIN_TALK = re.compile(
-    r"\b(?:\w*n t|dont|wont|not|never|did|will(?! you)|how could|they"
-    r"|n|ne|pas|va|vas|vont|allez|comment)"
-    rf" (?!worry |mind )(?:\w+ ){{0,3}}{_FORGET_ME}\b|\b{_FORGET_ME} (?:nots?|pas|jamais)\b"
+    r"\b(?:\w*n t|dont|wont|not|never|they|crew|did you|how could you)(?: you| ever| want you to)?"
+    r" forget me\b|\bforget me nots?\b"
+    rf"|\b(?:ne|n|pas|va|vas|vont|allez)(?: que (?:vous|tu))? {_FORGET_ME_FR}\b"
+    rf"|\b(?:{_FORGET_ME_FR}|oubli\w* moi) (?:pas|jamais)\b"
 )
 
 
 def asks_about_deletion(utterance: str) -> bool:
-    """True for words about the caller's own data that are not a clear request."""
-    if find_request(utterance) is not None:
-        return False
+    """True for words about deleting the caller's own data, clear or not."""
     folded = fold(utterance)
-    if _ABOUT_MY_DATA.search(folded):
+    if _ERASE.search(folded) and _KEPT.search(folded):
         return True
-    return bool(re.search(rf"\b{_FORGET_ME}\b", folded)) and not _PLAIN_TALK.search(folded)
+    return bool(_ABOUT_FORGETTING.search(folded)) and not _PLAIN_TALK.search(folded)

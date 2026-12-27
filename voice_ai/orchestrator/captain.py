@@ -643,7 +643,6 @@ class CaptainOrchestrator:
         one left by an older version goes too.
         """
 
-        self.identify(caller_id)
         self.forget_conversation()
         number = None if self.caller_key is None else caller_id
         steps: dict[str, Callable[[], None]] = {
