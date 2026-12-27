@@ -246,3 +246,12 @@ def test_the_guardrails_do_not_call_the_memory_free_of_personal_data(captain) ->
     assert "PII-free" not in text
     assert "with no PII" not in text
     assert "It is not free of personal data" in text
+
+
+def test_the_keypad_statements_allow_for_the_welcome_menu() -> None:
+    draft = DRAFT.read_text(encoding="utf-8")
+    architecture = ARCHITECTURE.read_text(encoding="utf-8")
+    assert "keypad tones are logged and ignored" not in draft
+    assert "Keypad tones are discarded" not in draft
+    assert "keypad tones never reach the model or a payment service" in draft
+    assert "DTMF is logged and discarded" not in architecture

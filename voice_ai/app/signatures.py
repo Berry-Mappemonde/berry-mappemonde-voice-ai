@@ -21,6 +21,8 @@ from starlette.requests import Request
 logger = logging.getLogger(__name__)
 
 _TOKEN_QUERY = re.compile(r"([?&]token=)[^&\s\"']+")
+# The whole query of a call socket, however the token's name is written.
+_SOCKET_QUERY = re.compile(r"(^/ws/?\?).+", re.DOTALL)
 # 13 to 19 digits, spaces or hyphens allowed. A card-like run is not a secret
 # we store, and it must not reach a log line.
 _CARD_RUN = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u202f-]?){13,19}(?!\d)")
@@ -35,6 +37,7 @@ def mask_card_runs(text: str) -> str:
 
 def redact_secrets(text: str) -> str:
     """Remove per-call tokens and card-like digit runs before a string is logged."""
+    text = _SOCKET_QUERY.sub(r"\1redacted", text)
     return mask_card_runs(_TOKEN_QUERY.sub(r"\1redacted", text))
 
 
@@ -45,6 +48,8 @@ class SecretRedactionFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = redact_secrets(record.msg)
         if isinstance(record.args, tuple):
+            if record.args and str(record.args[0]).lower() == "x-twilio-signature":
+                record.args = (record.args[0], *("redacted" for _ in record.args[1:]))
             record.args = tuple(
                 redact_secrets(arg) if isinstance(arg, str) else arg for arg in record.args
             )

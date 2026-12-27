@@ -20,7 +20,7 @@ The image `CMD` is `/app/start.sh`. That script starts `python -m voice_ai.worke
 uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
 ```
 
-That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off. Uvicorn still logs the address of each `/ws` socket, so the app replaces the per-call token in that line with `redacted`.
+That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off. Uvicorn still logs the address of each `/ws` socket, so the app replaces the query in that line, with the per-call token, by `redacted`.
 
 **Do not attach a phone number until Q1, Q2, and Q3 pass.** `GET /healthz` on `create_captain_app` returns `200`. The body reports snapshot freshness and `"secrets": []`. `status` is `ok` when a snapshot directory is configured and `degraded` when it is not. Render treats any status outside `2xx`/`3xx` as a failed check (five-second budget). Confirm `200` on the commit you are about to serve, then walk the gates below.
 
@@ -225,7 +225,7 @@ This repository speaks raw Conversation Relay: the app returns `<Connect><Conver
   ```
 
   Expect `200`, then `403`. `404` on `/healthz` means stop. `200` on unsigned `/twiml` means `TWILIO_AUTH_TOKEN` is unset or the signature check is gone. Stop.
-- [ ] Place one signed call only after the two curls pass. The greeting opens with "Captain speaking. I am an AI, and this call is transcribed." Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (`/ws?token=redacted` is expected: the app redacts `token=` on its own loggers and on `uvicorn.error`, and access logs are disabled).
+- [ ] Place one signed call only after the two curls pass. The greeting opens with "Captain speaking. I am an AI, and this call is transcribed." Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (`/ws?redacted` is expected: the app redacts `token=` on its own loggers and on `uvicorn.error`, and access logs are disabled).
 
 ### Q3 — Week 6 and week 7 gate
 

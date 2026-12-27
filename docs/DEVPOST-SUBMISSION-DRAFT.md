@@ -51,7 +51,7 @@ Four parts carry most of the weight.
 
 **Numbers only from verified facts.** Every reply, whether it comes from the model, a tool or a fixed line, passes through a number guard before it is spoken. A sentence whose figure, in digits or in words, is not in the verified facts for that turn is dropped. While the model streams, a small buffer holds back half-finished words and figures so that nothing is spoken before it has been checked. If no sentence survives, the Captain says the figure is not in his current logbook.
 
-**The zero-payment rule.** Money is handled by code that runs before the model, not by a line in the prompt. A payment request never reaches the model. The Captain gives a fixed refusal that cannot be talked over, keypad tones are logged and ignored, there is no payment tool, and the instructions Twilio receives for the call contain no payment or keypad-collection step. If the team sets a crew phone number, the server can also tell Twilio to transfer the call to that number, and to no other. The only thing he can send is a link to a public page.
+**The zero-payment rule.** Money is handled by code that runs before the model, not by a line in the prompt. A payment request never reaches the model. The Captain gives a fixed refusal that cannot be talked over, keypad tones never reach the model or a payment service, there is no payment tool, and the instructions Twilio receives for the call contain no payment step. In the phone welcome menu, 1 chooses a chat and 2 chooses the story. If the team sets a crew phone number, the server can also tell Twilio to transfer the call to that number, and to no other. The only thing he can send is a link to a public page.
 
 **Phone and browser on one Captain.** The browser page uses Twilio's Voice SDK to place a call into the same Conversation Relay path as the phone line, so both reach the same Captain, with the same guards, limits and voices. Before the server hands the page a short-lived call token, it checks the page's origin, a Cloudflare Turnstile challenge and a per-address rate limit. Browser calling is built and tested offline. It is switched off on the deployed service until its Twilio and Turnstile keys are set.
 
@@ -111,7 +111,7 @@ Each rule is enforced in code, and a test fails if it is skipped. The full map i
 
 **No invented numbers.** Any sentence whose digits or spelled-out numbers are not already in the facts is dropped, in English and in French. Tool answers go through the same filter.
 
-**No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones are discarded. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
+**No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones cannot pay. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
 
 **Signed webhooks, failing closed.** Twilio signs each request. A missing token, a missing signature or a wrong signature gets a refusal. Tokens and signatures are never logged.
 

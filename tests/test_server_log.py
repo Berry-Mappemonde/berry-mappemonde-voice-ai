@@ -34,6 +34,13 @@ def uvicorn_logging():
 def test_the_call_token_is_hidden_in_the_server_log(
     uvicorn_logging, capfd, monkeypatch, tmp_path
 ) -> None:
+    for name in (
+        "TWILIO_VALIDATE_SIGNATURES",
+        "APP_ENV",
+        "KILL_SWITCH",
+        "DAILY_CALL_MINUTES_CAP",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
     monkeypatch.setenv("VOICE_AI_COST_GUARD_STATE_PATH", str(tmp_path / "cost-guard.json"))
     tokens = CallTokenStore()
@@ -70,7 +77,22 @@ def test_the_call_token_is_hidden_in_the_server_log(
     out, err = capfd.readouterr()
     log = out + err
     # uvicorn does write a line for each socket: only the token is missing.
-    assert '"WebSocket /ws?token=redacted" [accepted]' in log
-    assert '"WebSocket /ws?token=redacted" 403' in log
+    assert '"WebSocket /ws?redacted" [accepted]' in log
+    assert '"WebSocket /ws?redacted" 403' in log
     assert good not in log
     assert bad not in log
+
+
+@pytest.mark.parametrize("query", ["token=S3cret", "%74oken=S3cret", "Token=S3cret", "token='S3cret"])
+def test_no_spelling_of_the_query_reaches_the_server_log(query, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    logging.getLogger("uvicorn.error").info('%s - "WebSocket %s" 403', "1.2.3.4:5", f"/ws?{query}")
+    assert "S3cret" not in caplog.text
+
+
+def test_the_twilio_signature_is_hidden_even_in_debug_logs(caplog) -> None:
+    # The websockets library writes each header like this at the debug level.
+    caplog.set_level(logging.DEBUG, logger="uvicorn.error")
+    logging.getLogger("uvicorn.error").debug("< %s: %s", "X-Twilio-Signature", "S3cret=")
+    assert "X-Twilio-Signature: redacted" in caplog.text
+    assert "S3cret" not in caplog.text
