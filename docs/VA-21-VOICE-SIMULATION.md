@@ -106,7 +106,7 @@ guard drops that sentence and the Captain speaks the logbook fallback.
 The figure stays in the trace as `blocked_figure` and is absent from
 subtitles, outbound tokens, and history.
 
-`Parlez français.` emits one `language` frame: `ttsLanguage` and
+`Can you speak French?` emits one `language` frame: `ttsLanguage` and
 `transcriptionLanguage` are both `fr-FR`. Later prompts use `fr-FR`.
 
 `Je veux effectuer un paiement maintenant.` is refused in French before

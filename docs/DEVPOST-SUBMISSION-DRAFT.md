@@ -31,7 +31,7 @@ You call the Captain from a phone, or from a page in your web browser. He answer
 
 On the browser page you choose English or French, a free chat or the story, and, for the story, a length: 2, 3, 5 or 10 minutes, or the full story. The shorter versions are made by dropping whole sentences from the written story, never by rewriting it, so no new figure can slip in.
 
-You can interrupt him at any point. Ask about the boat's position and the weather, the next stops, a particular stopover, the expedition's key facts or the current chapter, and he answers from local data. Then he goes back to the story at the sentence you were hearing when you cut in. Say "Parlez français" and he switches language mid-call; the story carries on from the same place in French. Other questions go to a language model, grounded on a small offline knowledge pack about the expedition.
+You can interrupt him at any point. Ask about the boat's position and the weather, the next stops, a particular stopover, the expedition's key facts or the current chapter, and he answers from local data. Then he goes back to the story at the sentence you were hearing when you cut in. Ask "Can you speak French?" and he switches language mid-call; the story carries on from the same place in French. Other questions go to a language model, grounded on a small offline knowledge pack about the expedition.
 
 He will not take a payment, a pledge, a card or a donation, by voice or by keypad. In English, the refusal is:
 

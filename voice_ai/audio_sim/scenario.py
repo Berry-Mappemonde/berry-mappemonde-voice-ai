@@ -135,7 +135,7 @@ SPEECH: tuple[SpeechBeat, ...] = (
         110_000,
         120_000,
         "fr",
-        "Parlez français.",
+        "Can you speak French?",
         "One language frame: ttsLanguage and transcriptionLanguage fr-FR.",
         "English to French once, mid-call.",
     ),

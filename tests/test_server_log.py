@@ -35,7 +35,7 @@ def test_the_call_token_is_hidden_in_the_server_log(
     uvicorn_logging, capfd, monkeypatch, tmp_path
 ) -> None:
     monkeypatch.setenv("VOICE_AI_COST_CAP_USD", "20")
-    monkeypatch.setenv("VOICE_AI_COST_GUARD_PATH", str(tmp_path / "cost-guard.json"))
+    monkeypatch.setenv("VOICE_AI_COST_GUARD_STATE_PATH", str(tmp_path / "cost-guard.json"))
     tokens = CallTokenStore()
     good = tokens.issue()
     bad = "NotATokenThisServerIssued"
