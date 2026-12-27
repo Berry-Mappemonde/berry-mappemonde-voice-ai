@@ -1,7 +1,8 @@
 """Streaming chat completions from an OpenAI-compatible endpoint.
 
-Used for Azure, Nebius, and NVIDIA NIM. The key is read from ``api_key_env`` on each call. Nothing in this module
-logs the key, the prompt, the reply, or a response body.
+Used for Azure, Nebius, and NVIDIA NIM. The key is read from ``api_key_env`` on
+each call. Nothing in this module logs the key, the prompt, the reply, or a
+response body.
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ class OpenAICompatProvider:
     ``api_key_header`` other than ``authorization`` carries the bare key, as Azure's
     ``api-key`` does. ``base_url_env`` only names the setting in errors. ``on_reasoning``
     is called, without the text, when a reply carries hidden reasoning,
-    and ``on_cut_off`` when a token limit ended the reply.
+    ``on_cut_off`` when a token limit ended the reply, and ``on_usage`` with the token
+    counts when the host sends them.
     """
 
     def __init__(
@@ -56,6 +58,7 @@ class OpenAICompatProvider:
         base_url_env: str = NIM_BASE_URL_ENV,
         on_reasoning: Callable[[], None] | None = None,
         on_cut_off: Callable[[], None] | None = None,
+        on_usage: Callable[[Mapping[str, Any]], None] | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
@@ -75,6 +78,7 @@ class OpenAICompatProvider:
         self._api_key_header = api_key_header
         self.on_reasoning = on_reasoning
         self.on_cut_off = on_cut_off
+        self.on_usage = on_usage
         self._http = http_client
         self._owned: httpx.AsyncClient | None = None
 
@@ -126,6 +130,7 @@ class OpenAICompatProvider:
         }
         url = f"{self.base_url}/chat/completions"
         think = _ThinkFilter()
+        guard = _GptOssGuard() if "gpt-oss" in self.model.lower() else None
         try:
             async with self._client().stream(
                 "POST", url, headers=headers, json=body
@@ -144,6 +149,8 @@ class OpenAICompatProvider:
                     reasoning = _has_reasoning(payload)
                     for text in texts_from_openai_payload(payload):
                         spoken = think.feed(text)
+                        if guard is not None:
+                            spoken = guard.feed(spoken)
                         reasoning = reasoning or think.dropped
                         if spoken:
                             yield spoken
@@ -151,7 +158,12 @@ class OpenAICompatProvider:
                         self.on_reasoning()
                     if self.on_cut_off is not None and _cut_off(payload):
                         self.on_cut_off()
+                    usage = payload.get("usage") if isinstance(payload, dict) else None
+                    if self.on_usage is not None and isinstance(usage, dict):
+                        self.on_usage(usage)
                 tail = think.flush()
+                if guard is not None:
+                    tail = guard.feed(tail) + guard.flush()
                 if tail:
                     yield tail
         except httpx.HTTPError as exc:
@@ -305,6 +317,40 @@ class _ThinkFilter:
         """Text held back as a possible tag start, when the stream ends outside a span."""
         pending, self._pending = self._pending, ""
         return "" if self._inside else pending
+
+
+class _GptOssGuard:
+    """Stop a gpt-oss reply whose raw reasoning reaches the spoken text.
+
+    gpt-oss always reasons. The host should move that to its own field. If its
+    parser fails, the reply starts with the channel name (``analysis`` or
+    ``commentary``) or holds a ``<|…|>`` marker. The error makes the router try the
+    next provider, or the Captain gives the safe reply.
+    """
+
+    _CHANNELS = ("analysis", "commentary")
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._started = False
+
+    def feed(self, text: str) -> str:
+        if "<|" in text:
+            raise LLMResponseError("the reply holds raw reasoning")
+        if self._started:
+            return text
+        self._held += text
+        start = self._held.lstrip()
+        if start.startswith(self._CHANNELS):
+            raise LLMResponseError("the reply holds raw reasoning")
+        if any(channel.startswith(start) for channel in self._CHANNELS):
+            return ""  # too short to tell yet
+        self._started = True
+        return self.flush()
+
+    def flush(self) -> str:
+        held, self._held = self._held, ""
+        return held
 
 
 def _partial_suffix(text: str, tag: str) -> int:

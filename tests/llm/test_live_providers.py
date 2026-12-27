@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -23,8 +24,9 @@ from voice_ai.resilience.fallback import (
     FallbackLLMProvider,
 )
 
-NEMOTRON = "nvidia/Nemotron-3-Ultra-550b-a55b"
-CHAIN = f"azure:deepseek-v4-flash,nebius:{NEMOTRON}"
+RESERVE = "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
+GPT_OSS = "openai/gpt-oss-120b"
+CHAIN = f"azure:deepseek-v4-flash,nebius:{RESERVE}"
 AZURE_KEY = "test-azure-key"
 NEBIUS_KEY = "test-nebius-key"
 ENV = {"LLM_CHAIN": CHAIN, "AZURE_API_KEY": AZURE_KEY, "NEBIUS_API_KEY": NEBIUS_KEY}
@@ -97,8 +99,8 @@ async def test_nebius_answers_when_azure_fails_with_the_documented_request():
     assert request.headers["authorization"] == f"Bearer {NEBIUS_KEY}"
     assert "api-key" not in request.headers
     body = json.loads(request.content)
-    assert body["model"] == NEMOTRON
-    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["model"] == RESERVE
+    assert body["reasoning_effort"] == "none"
 
 
 @pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
@@ -125,15 +127,15 @@ async def test_both_failing_gives_the_safe_reply_at_once(language: str, line: st
     "env",
     [
         {"LLM_CHAIN": CHAIN},
-        {**ENV, "LLM_CHAIN": f"azure:deepseek-v4-flash,,nebius:{NEMOTRON}"},
+        {**ENV, "LLM_CHAIN": f"azure:deepseek-v4-flash,,nebius:{RESERVE}"},
         {**ENV, "LLM_CHAIN": "azure:"},
         {
             **ENV,
+            "LLM_CHAIN": "azure:deepseek-v4-flash",
             "AZURE_BASE_URL": "http://azure.example.com",
-            "NEBIUS_BASE_URL": "http://nebius.example.com",
         },
     ],
-    ids=["no-keys", "malformed", "no-model", "insecure-urls"],
+    ids=["no-keys", "malformed", "no-model", "insecure-url"],
 )
 @pytest.mark.asyncio
 async def test_an_unusable_live_chain_never_falls_back_to_gemini(
@@ -175,17 +177,90 @@ def test_keys_alone_change_nothing_until_llm_chain_is_set():
     assert type(build_llm_from_env(env)) is GeminiLLMProvider
 
 
-def test_base_urls_can_be_overridden_and_errors_name_the_right_setting(
+def test_the_azure_url_can_be_overridden_and_errors_name_the_setting(
     caplog: pytest.LogCaptureFixture,
 ):
-    env = {
-        **ENV,
-        "NEBIUS_BASE_URL": "https://api.tokenfactory.nebius.com/v1/",
-        "AZURE_BASE_URL": "http://azure.example.com",
-    }
-    router = build_llm_from_env(env)
-    assert [s.provider.base_url for s in router.slots] == ["https://api.tokenfactory.nebius.com/v1"]
+    router = build_llm_from_env({**ENV, "AZURE_BASE_URL": "https://azure.example.com/v1/"})
+    assert router.slots[0].provider.base_url == "https://azure.example.com/v1"
+    build_llm_from_env({**ENV, "AZURE_BASE_URL": "http://azure.example.com"})
     assert "AZURE_BASE_URL must use https" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_each_nebius_model_uses_its_own_european_url_and_reasoning_level():
+    seen: dict[str, tuple[str, str]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen[body["model"]] = (request.url.host, body["reasoning_effort"])
+        return httpx.Response(503)
+
+    env = {**ENV, "LLM_CHAIN": f"nebius:{RESERVE},nebius:{GPT_OSS}"}
+    await speak(router_with(handler, env))
+    assert seen == {
+        RESERVE: ("api.tokenfactory.eu-south1.nebius.com", "none"),
+        GPT_OSS: ("api.tokenfactory.eu-north1.nebius.com", "low"),
+    }
+
+
+@pytest.mark.parametrize(
+    "model", ["nvidia/Nemotron-3.5-Super-VL", "deepseek-ai/DeepSeek-V4.1-Flash-1017"]
+)
+def test_a_nebius_model_outside_europe_is_never_used(
+    model: str, caplog: pytest.LogCaptureFixture
+):
+    router = build_llm_from_env({**ENV, "LLM_CHAIN": f"azure:deepseek-v4-flash,nebius:{model}"})
+    assert isinstance(router, TieredRouter)
+    assert [slot.source for slot in router.slots] == ["azure"]
+    assert "nebius entry skipped" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        ["analysis", "We need to answer.", "assistantfinal", "Aye."],
+        ["ana", "lysisWe need to answer."],
+        ["commentary to the user"],
+        ["<|channel|>analysis<|message|>We need to answer."],
+        ["<", "|channel|>analysis"],
+    ],
+    ids=["plain", "split", "commentary", "markers", "split-marker"],
+)
+@pytest.mark.asyncio
+async def test_raw_gpt_oss_reasoning_gives_the_safe_reply_instead(chunks: list[str]):
+    env = {**ENV, "LLM_CHAIN": f"nebius:{GPT_OSS}"}
+    router = router_with(lambda r: sse(*({"content": c} for c in chunks)), env)
+    assert await speak(router) == [CANNED_CAPTAIN_EN]
+
+
+@pytest.mark.parametrize("chunks", [["a", "nchor is up."], ["Analysis", " done."], ["an"]])
+@pytest.mark.asyncio
+async def test_normal_gpt_oss_text_is_spoken_in_full(chunks: list[str]):
+    env = {**ENV, "LLM_CHAIN": f"nebius:{GPT_OSS}"}
+    router = router_with(
+        lambda r: sse({"reasoning": "secret plan"}, *({"content": c} for c in chunks)), env
+    )
+    assert "".join(await speak(router)) == "".join(chunks)
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_provider_is_skipped_after_three_callers():
+    azure_calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal azure_calls
+        if request.url.host == AZURE_HOST:
+            azure_calls += 1
+            await asyncio.sleep(30)
+        return sse({"content": "Aye."})
+
+    router = router_with(handler, {**ENV, "LLM_FIRST_TOKEN_TIMEOUT_S": "0.1"})
+    for _ in range(3):
+        assert await speak(router) == ["Aye."]
+    started = time.perf_counter()
+    assert await speak(router) == ["Aye."]
+    assert time.perf_counter() - started < 0.1
+    assert azure_calls == 3
 
 
 @pytest.mark.asyncio

@@ -10,8 +10,8 @@ behaviour as before the router existed.
 Configuration problems never raise. They are collected into one warning. A
 development chain then falls back to Gemini only. A chain that names a live
 provider never does: development entries in it are skipped, and with no usable
-live provider every answer is the Captain's safe reply. No model id is
-hard-coded.
+live provider every answer is the Captain's safe reply. Nebius models must be in
+``NEBIUS_MODELS``.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import logging
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from typing import Any
 
 from voice_ai.app.llm import (
@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
 LLM_CHAIN_ENV = "LLM_CHAIN"
+AZURE_BASE_URL_ENV = "AZURE_BASE_URL"
 FIRST_TOKEN_TIMEOUT_ENV = "LLM_FIRST_TOKEN_TIMEOUT_S"
 NIM_EXTRA_BODY_ENV = "NIM_EXTRA_BODY"
 
@@ -58,38 +59,53 @@ OUTER_TIMEOUT_MARGIN_S = 1.0
 
 
 @dataclass(frozen=True)
+class LiveModel:
+    """Where a live model answers, and how its hidden reasoning is kept down."""
+
+    base_url: str
+    # Reasoning delays the first word and is billed.
+    reasoning_effort: str = "none"
+
+    @property
+    def always_reasons(self) -> bool:
+        return self.reasoning_effort != "none"
+
+
+# Resource v1 route and ``api-key`` header:
+# learn.microsoft.com/azure/foundry/openai/api-version-lifecycle
+# Microsoft does not document how to turn DeepSeek's reasoning off.
+# ``reasoning_effort`` "none" comes from github.com/anomalyco/models.dev/pull/11392.
+# Never send ``thinking``: github.com/openclaw/openclaw/issues/87737 reports a 400.
+AZURE_DEFAULT = LiveModel("https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1")
+
+# Only models that Nebius lists in an EU region. Any other model is refused, so a
+# chain cannot send callers' words to a US region by mistake. Regions, read on
+# 2026-12-27: tokenfactory.nebius.com/api/public/models_info. URL per region:
+# docs.tokenfactory.nebius.com/public-serverless. Nebius can move a public model
+# without notice and does not guarantee the region, even with a regional URL.
+NEBIUS_MODELS: Mapping[str, LiveModel] = {
+    # Spain. "none" is in Nebius's API schema and in DeepSeek's own request mapping.
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": LiveModel(
+        "https://api.tokenfactory.eu-south1.nebius.com/v1"
+    ),
+    # Finland. The model has no "off": low, medium and high are its only levels.
+    "openai/gpt-oss-120b": LiveModel(
+        "https://api.tokenfactory.eu-north1.nebius.com/v1", reasoning_effort="low"
+    ),
+}
+
+
+@dataclass(frozen=True)
 class LiveEndpoint:
-    """How to reach one provider that real callers use."""
+    """The key of one provider that real callers use."""
 
     api_key_env: str
-    base_url_env: str
-    default_base_url: str
     api_key_header: str = "authorization"
-    # Turns hidden reasoning off: it delays the first word and is billed.
-    extra_body: Mapping[str, Any] = field(default_factory=dict)
 
 
 LIVE_ENDPOINTS: Mapping[str, LiveEndpoint] = {
-    # Resource v1 route and ``api-key`` header:
-    # learn.microsoft.com/azure/foundry/openai/api-version-lifecycle
-    # Microsoft does not document how to turn DeepSeek's reasoning off.
-    # ``reasoning_effort`` "none" comes from github.com/anomalyco/models.dev/pull/11392.
-    # Never send ``thinking``: github.com/openclaw/openclaw/issues/87737 reports a 400.
-    "azure": LiveEndpoint(
-        api_key_env="AZURE_API_KEY",
-        base_url_env="AZURE_BASE_URL",
-        default_base_url="https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1",
-        api_key_header="api-key",
-        extra_body={"reasoning_effort": "none"},
-    ),
-    # Regional URL: docs.tokenfactory.nebius.com/public-serverless
-    # ``enable_thinking``: NVIDIA's Nemotron 3 Ultra and 3.5 Super VL model cards.
-    "nebius": LiveEndpoint(
-        api_key_env="NEBIUS_API_KEY",
-        base_url_env="NEBIUS_BASE_URL",
-        default_base_url="https://api.tokenfactory.eu-south1.nebius.com/v1",
-        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-    ),
+    "azure": LiveEndpoint("AZURE_API_KEY", api_key_header="api-key"),
+    "nebius": LiveEndpoint("NEBIUS_API_KEY"),
 }
 KINDS = frozenset({"gemini", "nim", *LIVE_ENDPOINTS})
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$")
@@ -172,18 +188,30 @@ def _names_live_provider(raw: str) -> bool:
     return any(kind in lowered for kind in LIVE_ENDPOINTS)
 
 
+def live_model(entry: ChainEntry, env: Mapping[str, str]) -> LiveModel:
+    """Settings of an ``azure`` or ``nebius`` entry."""
+    if entry.kind == "azure":
+        override = env.get(AZURE_BASE_URL_ENV, "").strip()
+        return replace(AZURE_DEFAULT, base_url=override) if override else AZURE_DEFAULT
+    model = NEBIUS_MODELS.get(entry.model or "")
+    if model is None:
+        raise LLMConfigurationError("the model is not in the list of models served from the EU")
+    return model
+
+
 def live_provider(entry: ChainEntry, env: Mapping[str, str]) -> OpenAICompatProvider:
     """Provider for an ``azure`` or ``nebius`` entry. The key is read on each call."""
-    endpoint = LIVE_ENDPOINTS[entry.kind]
     assert entry.model is not None  # parse_chain requires a model for live kinds
+    endpoint = LIVE_ENDPOINTS[entry.kind]
+    model = live_model(entry, env)
     return OpenAICompatProvider(
         entry.model,
         source=entry.kind,
-        base_url=env.get(endpoint.base_url_env, "").strip() or endpoint.default_base_url,
-        base_url_env=endpoint.base_url_env,
+        base_url=model.base_url,
+        base_url_env=AZURE_BASE_URL_ENV,
         api_key_env=endpoint.api_key_env,
         api_key_header=endpoint.api_key_header,
-        extra_body=endpoint.extra_body,
+        extra_body={"reasoning_effort": model.reasoning_effort},
     )
 
 

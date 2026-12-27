@@ -66,7 +66,7 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
 | `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
-| `LLM_CHAIN` | Failover chain. Real callers: `azure:deepseek-v4-flash,nebius:<nebius-model-id>`. Development: `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
+| `LLM_CHAIN` | Failover chain. Real callers: `azure:deepseek-v4-flash,nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`, only after the speed test passes. Development: `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
 | `NVIDIA_API_KEY` | NVIDIA NIM key for the `nim:` entries. While it is unset, `nim:` entries are skipped with one startup warning |
 | `AZURE_API_KEY` | Azure key for the `azure:` entry |
 | `NEBIUS_API_KEY` | Nebius Token Factory key for the `nebius:` entry |
@@ -112,14 +112,22 @@ The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only p
 
 ### LLM failover chain
 
-Until `LLM_CHAIN` is set, the service runs Gemini only. Setting it to `azure:deepseek-v4-flash,nebius:<nebius-model-id>`, with `AZURE_API_KEY` and `NEBIUS_API_KEY`, sends real callers to Azure and then to Nebius. If both fail, the Captain speaks the safe reply. `gemini` and `nim` are for development.
+Until `LLM_CHAIN` is set, the service runs Gemini only. Do not set it for real callers before the speed test below passes. Setting it to `azure:deepseek-v4-flash,nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`, with `AZURE_API_KEY` and `NEBIUS_API_KEY`, sends real callers to Azure and then to Nebius. If both fail, the Captain speaks the safe reply. `gemini` and `nim` are for development.
 
-- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `azure`, `nebius`, `nim` (model required) and `gemini` (model optional; `GEMINI_MODEL` when omitted). For `azure`, the model is the deployment name. Model ids come from the dashboard only.
+- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `azure`, `nebius`, `nim` (model required) and `gemini` (model optional; `GEMINI_MODEL` when omitted). For `azure`, the model is the deployment name. The chain is set in the dashboard only.
 - A chain that names `azure` or `nebius` never uses Gemini or NIM. Those entries are skipped with a warning. If the chain is invalid, or no live provider has a key, every answer is the safe reply, so check the startup log for `llm chain config:` after each change.
-- Hidden reasoning is switched off in each request: `reasoning_effort: "none"` for Azure and `chat_template_kwargs: {"enable_thinking": false}` for Nebius. Reasoning fields and complete `<think>` spans are never spoken. If a host ignored the switch and sent reasoning as plain text with only a closing `</think>`, the first part could be spoken, so the timing script below must pass before going live.
-- Optional: `AZURE_BASE_URL` (default `https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1`) and `NEBIUS_BASE_URL` (default `https://api.tokenfactory.eu-south1.nebius.com/v1`), https only. Nebius can move a public model to another region. The endpoint page in Token Factory shows the current one. `https://api.tokenfactory.nebius.com/v1` reaches every region, with some added latency.
-- **Check the Nebius model before going live.** Nebius removed `nvidia/Nemotron-3-Ultra-550b-a55b` from its serverless API on 21 December 2026 and recommends `nvidia/Nemotron-3.5-Super-VL`, listed in `us-north1`. The Ultra model needs a dedicated endpoint. [Notice](https://docs.tokenfactory.nebius.com/model-deprecations-december-2026)
-- Before going live, run `python -m voice_ai.llm.first_word` from the repository root with both keys exported. It shows the highest likely cost, asks for a `yes`, then times the first word for both models in English and French. It exits with an error if a request fails, reasoning is on, a reply is cut off, or a first word is slower than `LLM_FIRST_TOKEN_TIMEOUT_S`. `--chain` measures another model.
+- `nebius` accepts only the models in `NEBIUS_MODELS` in `voice_ai/llm/config.py`, each with its own EU URL. Any other model is skipped with a warning:
+
+  | Model | Region | URL | `reasoning_effort` |
+  |---|---|---|---|
+  | `deepseek-ai/DeepSeek-V4.1-Flash-1017-fast` (first choice) | `eu-south1`, Spain | `https://api.tokenfactory.eu-south1.nebius.com/v1` | `none` |
+  | `openai/gpt-oss-120b` (second choice) | `eu-north1`, Finland | `https://api.tokenfactory.eu-north1.nebius.com/v1` | `low` |
+
+- **The EU region is not guaranteed.** Nebius says a public model can move to another region without notice, that a regional URL "does not guarantee where your requests are processed", and that only a dedicated endpoint fixes the region. Check the region on the endpoint page before going live. [Nebius regions](https://docs.tokenfactory.nebius.com/public-serverless)
+- Turn on Zero Data Retention in the Nebius account before the speed test. Without it Nebius keeps inputs and outputs, and turning it on can change the speed.
+- Hidden reasoning is off for both DeepSeek models (`reasoning_effort: "none"`). gpt-oss cannot turn it off, so it uses `low`, its lowest level: the caller waits while it reasons. Reasoning fields and complete `<think>` spans are never spoken, and a gpt-oss reply that starts with raw reasoning is stopped. If a DeepSeek host ignored the setting and sent reasoning as plain text with only a closing `</think>`, the first part could be spoken, so the speed test must pass before going live.
+- Optional: `AZURE_BASE_URL` (default `https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1`), https only.
+- **Speed test.** Run `python -m voice_ai.llm.first_word` from the repository root with both keys exported. It shows the highest likely cost and asks for a `yes`. It then asks Azure and both Nebius models four Captain questions in English and French, and shows the first word, the full answer, the cost, and `PASS` or `FAIL` for each model. A model fails if a request fails, unexpected reasoning is on, a reply is cut off, or a first word is slower than `LLM_FIRST_TOKEN_TIMEOUT_S`. Use `--runs 5` for steadier numbers and `--chain` for fewer models. On a real call the donation question gets a fixed reply and never reaches a model.
 - For a development chain, if `LLM_CHAIN` is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only. A bad value logs one `llm chain config:` warning at startup and never stops the service.
 - Optional: `NIM_BASE_URL` (default `https://integrate.api.nvidia.com/v1`, https only) and `NIM_EXTRA_BODY`, a JSON object keyed by model id whose fields are merged into each request, for example a token or reasoning cap. It cannot replace `model`, `messages`, or `stream`.
 

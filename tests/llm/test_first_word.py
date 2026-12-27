@@ -51,20 +51,22 @@ def test_cost_is_shown_and_nothing_is_sent_without_a_yes(monkeypatch, capsys):
     assert first_word.main(["--runs", "2"]) == 1
     out = capsys.readouterr().out
     assert "At most $" in out
-    assert "deepseek-v4-flash" in out and "Nemotron-3-Ultra-550b-a55b" in out
+    assert "deepseek-v4-flash" in out and "DeepSeek-V4.1-Flash-1017-fast" in out
+    assert "openai/gpt-oss-120b" in out
     assert upstream.requests == []
 
 
-def test_measures_both_models_in_both_languages(monkeypatch, capsys):
+def test_measures_every_model_in_both_languages(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye, "}, {"content": "sailor words."})
     answer(monkeypatch, "yes")
     assert first_word.main(["--runs", "2"]) == 0
     out = capsys.readouterr().out
-    assert len(upstream.requests) == 8
-    for kind in ("azure", "nebius"):
+    assert len(upstream.requests) == 2 * 3 * 2 * 4  # runs, models, languages, questions
+    for model in ("deepseek-v4-flash", "DeepSeek-V4.1-Flash-1017-fast", "gpt-oss-120b"):
+        section = out.split(f"{model}: PASS")[1]
         for language in ("English", "French"):
-            assert any(kind in line and language in line and " ms" in line
-                       for line in out.splitlines())
+            [line] = [x for x in section.splitlines() if language in x][:1]
+            assert "first word" in line and "full answer" in line
     bodies = [json.loads(request.content) for request in upstream.requests]
     assert {body["max_completion_tokens"] for body in bodies} == {first_word.MAX_OUTPUT_TOKENS}
     for forbidden in (AZURE_KEY, NEBIUS_KEY, "sailor words"):
@@ -92,6 +94,49 @@ def test_http_failures_are_reported_by_status(monkeypatch, capsys):
     assert "http_404" in capsys.readouterr().out
 
 
+def test_captain_questions_are_asked_in_both_languages(monkeypatch):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    first_word.main(["--runs", "1", "--yes", "--chain", "azure:deepseek-v4-flash"])
+    asked = " ".join(json.loads(r.content)["messages"][-1]["content"] for r in upstream.requests)
+    for words in ("next stop", "donation", "leave", "member",
+                  "prochaine escale", "un don", "partez", "membre"):
+        assert words in asked
+
+
+def test_the_real_cost_comes_from_the_reported_usage(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "Aye."})
+    upstream.usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+    first_word.main(["--runs", "1", "--yes", "--chain", "azure:deepseek-v4-flash"])
+    assert "cost $5.6000" in capsys.readouterr().out  # 8 requests at $0.19 + $0.51
+
+
+def test_missing_usage_is_not_shown_as_free(monkeypatch, capsys):
+    Upstream(monkeypatch, {"content": "Aye."})
+    first_word.main(["--runs", "1", "--yes", "--chain", "azure:deepseek-v4-flash"])
+    assert "cost not reported" in capsys.readouterr().out
+
+
+GPT_OSS = "nebius:openai/gpt-oss-120b"
+
+
+def test_gpt_oss_hidden_reasoning_is_measured_but_allowed(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"reasoning": "secret plan"}, {"content": "Aye."})
+    upstream.usage = {"completion_tokens_details": {"reasoning_tokens": 60}}
+    assert first_word.main(["--runs", "1", "--yes", "--chain", GPT_OSS]) == 0
+    out = capsys.readouterr().out
+    assert "hidden reasoning held back the first word by" in out
+    assert "60 tokens" in out
+    assert "secret plan" not in out
+
+
+def test_gpt_oss_reasoning_in_the_spoken_text_fails(monkeypatch, capsys):
+    Upstream(monkeypatch, {"content": "analysisWe need a secret plan."})
+    assert first_word.main(["--runs", "1", "--yes", "--chain", GPT_OSS]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL" in out
+    assert "secret plan" not in out
+
+
 def test_missing_key_stops_before_any_request(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye."})
     monkeypatch.delenv("NEBIUS_API_KEY")
@@ -100,11 +145,11 @@ def test_missing_key_stops_before_any_request(monkeypatch, capsys):
     assert upstream.requests == []
 
 
-def test_another_reserve_model_can_be_measured_and_unknown_prices_are_said(monkeypatch, capsys):
+def test_a_model_outside_europe_is_refused(monkeypatch, capsys):
     upstream = Upstream(monkeypatch, {"content": "Aye."})
-    assert first_word.main(["--runs", "1", "--yes", "--chain", "nebius:some/other-model"]) == 0
-    assert "price unknown" in capsys.readouterr().out
-    assert {json.loads(r.content)["model"] for r in upstream.requests} == {"some/other-model"}
+    assert first_word.main(["--yes", "--chain", "nebius:nvidia/Nemotron-3.5-Super-VL"]) == 2
+    assert "nebius" in capsys.readouterr().out
+    assert upstream.requests == []
 
 
 def test_development_providers_are_refused(monkeypatch, capsys):
