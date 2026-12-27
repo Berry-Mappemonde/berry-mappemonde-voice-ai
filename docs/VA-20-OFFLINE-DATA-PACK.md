@@ -60,10 +60,16 @@ deadline is not the departure.
 
 ## Dataset
 
-`schema_version` is `1`. Each passage has an id, a topic, an English and a
+`schema_version` is `2`. Each passage has an id, a topic, an English and a
 French title, both texts, keyword lists, and a `facts` object. Topics are
 `expedition`, `stopover`, `oceanography`, `conservation`, `safety`,
 `transparency`, `hackathon`, and `film`.
+
+Version 2 adds [record provenance](enterprise-ai/passage-sources.md).
+The catalog fields `source`, `status` and `date` stay outside ranking,
+spoken text and allowed numbers. The loader accepts older version 1
+exports only through an explicit path. Those records have an empty
+source and date and default to draft.
 
 The stopover overview lists the calls by name and has no digits. Each of
 the 19 calls has its own card. Sea approaches are introduced with "In the

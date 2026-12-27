@@ -12,6 +12,7 @@ import math
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,11 @@ from voice_ai.offline_pack.facts import (
 )
 
 DATA_PATH = Path(__file__).resolve().parent / "knowledge.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+_SOURCE_RE = re.compile(
+    r"voice_ai/tools/data/expedition\.json#"
+    r"(?:departure_date|route_nm|crew_count|boat|stops|(?:stops/id|projects/stop_id)=[a-z0-9-]+)"
+)
 TOPICS = frozenset({
     "expedition",
     "stopover",
@@ -104,6 +109,10 @@ class KnowledgePassage:
     keywords_en: tuple[str, ...]
     keywords_fr: tuple[str, ...]
     facts: dict[str, Any]
+    # Catalog metadata stays outside the ranking fields and speech facts.
+    source: str = ""
+    status: str = "draft"
+    date: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "keywords_en", tuple(self.keywords_en))
@@ -142,17 +151,19 @@ def load_knowledge(path: str | None = None) -> KnowledgePack:
     if not isinstance(payload, dict):
         raise TypeError("knowledge dataset must be an object")
     schema_version = payload.get("schema_version")
-    if schema_version != SCHEMA_VERSION:
+    # Explicit file overrides can still read pre-metadata exports.
+    legacy = path is not None and type(schema_version) is int and schema_version == 1
+    if not legacy and (type(schema_version) is not int or schema_version != SCHEMA_VERSION):
         raise ValueError(f"unsupported schema_version: {schema_version!r}")
     provenance = _plain(payload.get("provenance"), "provenance")
     copied_from = _plain(payload.get("copied_from"), "copied_from")
     if copied_from != "voice_ai/tools/data/expedition.json":
         raise ValueError("copied_from is not the vendored expedition plan")
     _check_invariants(payload.get("invariants"))
-    passages = _passages(payload.get("passages"))
+    passages = _passages(payload.get("passages"), legacy=legacy)
     _check_collection(passages)
     return KnowledgePack(
-        schema_version=SCHEMA_VERSION,
+        schema_version=schema_version,
         provenance=provenance,
         copied_from=copied_from,
         passages=passages,
@@ -187,7 +198,7 @@ def _check_invariants(value: Any) -> None:
         raise ValueError("simulated approach sum must stay distinct from the route")
 
 
-def _passages(value: Any) -> tuple[KnowledgePassage, ...]:
+def _passages(value: Any, *, legacy: bool) -> tuple[KnowledgePassage, ...]:
     if not isinstance(value, list) or not value:
         raise ValueError("passages must be a non-empty list")
     parsed: list[KnowledgePassage] = []
@@ -195,7 +206,7 @@ def _passages(value: Any) -> tuple[KnowledgePassage, ...]:
     for index, item in enumerate(value):
         if not isinstance(item, dict):
             raise TypeError(f"passage {index} must be an object")
-        passage = _passage(item, index)
+        passage = _passage(item, index, legacy=legacy)
         if passage.id in seen:
             raise ValueError(f"duplicate passage id: {passage.id}")
         seen.add(passage.id)
@@ -204,7 +215,7 @@ def _passages(value: Any) -> tuple[KnowledgePassage, ...]:
     return tuple(parsed)
 
 
-def _passage(item: dict[str, Any], index: int) -> KnowledgePassage:
+def _passage(item: dict[str, Any], index: int, *, legacy: bool) -> KnowledgePassage:
     passage_id = item.get("id")
     if not isinstance(passage_id, str) or _ID_RE.fullmatch(passage_id) is None:
         raise ValueError(f"passage {index} has an invalid id")
@@ -215,9 +226,23 @@ def _passage(item: dict[str, Any], index: int) -> KnowledgePassage:
     if not isinstance(facts, dict):
         raise TypeError(f"{passage_id} facts must be an object")
     _json_value(facts, passage_id)
+    source, status, revision = "", "draft", ""
+    if not legacy:
+        source, status, revision = item.get("source"), item.get("status"), item.get("date")
+        if not isinstance(source, str) or (source and not _SOURCE_RE.fullmatch(source)):
+            raise ValueError(f"{passage_id} has an invalid source")
+        if status not in ("draft", "superseded", "validated") or (
+            status == "validated" and not source
+        ):
+            raise ValueError(f"{passage_id} has an invalid status or lacks evidence")
+        if not isinstance(revision, str) or date.fromisoformat(revision).isoformat() != revision:
+            raise ValueError(f"{passage_id} has an invalid date")
     return KnowledgePassage(
         id=passage_id,
         topic=topic,
+        source=source,
+        status=status,
+        date=revision,
         title_en=_plain(item.get("title_en"), f"{passage_id} title_en"),
         title_fr=_plain(item.get("title_fr"), f"{passage_id} title_fr"),
         text_en=_prose(item.get("text_en"), f"{passage_id} text_en"),
