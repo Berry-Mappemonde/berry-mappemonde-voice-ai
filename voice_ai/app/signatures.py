@@ -39,7 +39,7 @@ def redact_secrets(text: str) -> str:
 
 
 class SecretRedactionFilter(logging.Filter):
-    """Redact per-call tokens that reach a ``voice_ai`` logger."""
+    """Redact per-call tokens that reach a ``voice_ai`` or uvicorn logger."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):

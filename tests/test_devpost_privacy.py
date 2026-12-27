@@ -12,7 +12,7 @@ import pytest
 from uvicorn.config import LOGGING_CONFIG
 
 from voice_ai.app.llm import FakeLLMProvider
-from voice_ai.app.twiml import build_captain_twiml
+from voice_ai.app.twiml import build_captain_twiml, build_crew_dial_twiml
 from voice_ai.demo_ui.app import packaged_snapshot_dir
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.orchestrator.relay import CrewTransfer
@@ -21,6 +21,8 @@ from voice_ai.webrtc import router as webrtc_router
 
 ROOT = Path(__file__).resolve().parents[1]
 DRAFT = ROOT / "docs" / "DEVPOST-SUBMISSION-DRAFT.md"
+GUARDRAILS = ROOT / "docs" / "SAFETY-AND-GUARDRAILS.md"
+ARCHITECTURE = ROOT / "docs" / "ARCHITECTURE.md"
 NUMBER = "+33612345678"
 INTRODUCTION = (
     "My name is Marie, my email is marie@example.com and my number is 06 12 34 56 78. "
@@ -220,3 +222,27 @@ def test_the_twiml_never_asks_twilio_to_record(monkeypatch) -> None:
     assert "ConversationRelay" in xml
     assert "record" not in xml.casefold()
     assert "does not ask Twilio to record" in _section()
+
+
+def test_the_transfer_statements_match_the_transfer_code(monkeypatch) -> None:
+    monkeypatch.delenv("CREW_DIAL_NUMBER", raising=False)
+    assert build_crew_dial_twiml(caller_id=NUMBER, remaining_seconds=600) is None
+    monkeypatch.setenv("CREW_DIAL_NUMBER", "+33100000000")
+    xml = build_crew_dial_twiml(caller_id=NUMBER, remaining_seconds=600)
+    assert xml is not None and "<Dial" in xml and "+33100000000" in xml
+
+    draft = DRAFT.read_text(encoding="utf-8")
+    assert "or call-transfer step" not in draft
+    assert "tell Twilio to transfer the call to that number" in draft
+    architecture = ARCHITECTURE.read_text(encoding="utf-8")
+    assert "The TwiML has no `<Dial>`." not in architecture
+    assert "There is no `<Dial>`." not in architecture
+
+
+def test_the_guardrails_do_not_call_the_memory_free_of_personal_data(captain) -> None:
+    _say(captain.fork_call(), INTRODUCTION)
+    assert "Marie" in _disk(captain)
+    text = " ".join(GUARDRAILS.read_text(encoding="utf-8").split())
+    assert "PII-free" not in text
+    assert "with no PII" not in text
+    assert "It is not free of personal data" in text

@@ -67,6 +67,9 @@ from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+# uvicorn logs the address of each /ws socket here, token included, and
+# --no-access-log does not stop it.
+install_secret_redaction(logging.getLogger("uvicorn.error"))
 
 _DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
