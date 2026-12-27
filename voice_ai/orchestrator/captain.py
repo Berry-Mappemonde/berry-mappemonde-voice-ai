@@ -178,12 +178,12 @@ FORGET_HELP = {
 }
 _FORGOTTEN_NO_CONTACT = {
     "en": (
-        "We were asked to forget this number, so I can't use it any more in this call. "
+        "We were asked to forget this call, so I can't send a text or reach the crew until it ends. "
         "Please call again if you want a text or the crew."
     ),
     "fr": (
-        "On nous a demandé d'oublier ce numéro, donc je ne peux plus l'utiliser pendant cet "
-        "appel. Rappelez si vous voulez un SMS ou l'équipage."
+        "On nous a demandé d'oublier cet appel, donc je ne peux plus envoyer de SMS ni joindre "
+        "l'équipage avant la fin. Rappelez si vous voulez un SMS ou l'équipage."
     ),
 }
 # Caller ids that stand for "no number": many people share each of them. The

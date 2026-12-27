@@ -136,6 +136,11 @@ class RelayReconnect:
     # The caller asked to be forgotten: the resumed call must not save either.
     forgotten: bool = False
 
+    def forget_caller(self) -> None:
+        """Keep only the mark. It may stay until the next call connects."""
+        self.forgotten = True
+        self.caller_key = None
+
 
 @dataclass(repr=False, slots=True)
 class CrewTransfer:
@@ -311,6 +316,9 @@ class CaptainRelaySession:
                 self._calls_registry[self.call_id] = self.orchestrator
         self.caller_id = _caller_id(message)
         self.orchestrator.identify(self.caller_id)
+        if self.orchestrator.forgotten:
+            # Count questions under a one-off key, not under the number just given.
+            self.orchestrator.forget_conversation()
         called = message.get("to")
         call_type = message.get("callType")
         phone = call_type == "PSTN" or (call_type is None and is_e164(self.caller_id))
@@ -450,7 +458,7 @@ class CaptainRelaySession:
                     call.forget_conversation()
             for waiting in (self._reconnects or {}).values():
                 if waiting.caller_key == caller_key:
-                    waiting.forgotten = True
+                    waiting.forget_caller()
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
@@ -991,15 +999,17 @@ async def handle_captain_relay(
                 session.deadline_at,
                 asyncio.get_running_loop().time() + call.sessions.window_seconds,
             )
-            reconnects[token] = RelayReconnect(
+            waiting = RelayReconnect(
                 session.call_id,
                 session.preferences,
                 session.deadline_at,
                 expires_at,
                 session.started_at,
                 caller_key=call.caller_key,
-                forgotten=call.forgotten,
             )
+            if call.forgotten:
+                waiting.forget_caller()
+            reconnects[token] = waiting
     finally:
         if session is None or not session.transfer_sent:
             call_usage.finish()

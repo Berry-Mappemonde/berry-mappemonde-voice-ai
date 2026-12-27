@@ -32,7 +32,7 @@ from voice_ai.orchestrator.captain import (
     FORGOTTEN_HIDDEN_NUMBER,
     identifies_one_caller,
 )
-from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer
+from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer, RelayReconnect
 from voice_ai.resilience import hash_caller_id
 
 BROWSER_ID = "client:web_0123456789abcdef"
@@ -222,6 +222,9 @@ async def test_a_hidden_number_never_deletes_another_persons_data(orchestrator):
     assert len(orchestrator.anti_fraud._buckets[caller_hash(WITHHELD)].hits) == before
     await call.send(say("Where is the boat?"))
     assert len(orchestrator.anti_fraud._buckets[caller_hash(WITHHELD)].hits) == before + 1
+    orchestrator.anti_fraud._buckets.clear()
+    # The number is hidden, so he must not talk about "this number".
+    assert "number" not in await call.send(say("Text me the link please"))
     assert [ticket.call_id for ticket in orchestrator.handoff.tickets] == ["CA-stranger"]
     assert orchestrator.sessions.active_sessions() == ("CA-stranger",)
     assert live.captain.history and not live.captain.forgotten
@@ -354,11 +357,11 @@ async def test_nothing_is_saved_for_the_rest_of_the_call(
 @pytest.mark.parametrize(
     ("text", "lang", "words"),
     [
-        ("Text me the link please", "en", "We were asked to forget this number"),
-        ("I want to talk to the crew", "en", "We were asked to forget this number"),
-        ("Take my credit card", "en", "We were asked to forget this number"),
-        ("Envoie-moi le lien", "fr", "On nous a demandé d'oublier ce numéro"),
-        ("Je voudrais parler à l'équipage", "fr", "On nous a demandé d'oublier ce numéro"),
+        ("Text me the link please", "en", "We were asked to forget this call"),
+        ("I want to talk to the crew", "en", "We were asked to forget this call"),
+        ("Take my credit card", "en", "We were asked to forget this call"),
+        ("Envoie-moi le lien", "fr", "On nous a demandé d'oublier cet appel"),
+        ("Je voudrais parler à l'équipage", "fr", "On nous a demandé d'oublier cet appel"),
     ],
 )
 async def test_he_says_why_he_cannot_text_or_call_the_crew(orchestrator, text, lang, words):
@@ -501,6 +504,42 @@ def _setup(sid: str, caller: str) -> dict[str, object]:
         "type": "setup", "callSid": sid, "from": caller, "to": INBOUND["To"],
         "customParameters": {"mode": "chat", "lang": "en"},
     }
+
+
+@pytest.mark.parametrize("asks_elsewhere", [False, True])
+def test_the_mark_for_a_dropped_call_does_not_name_the_caller(
+    orchestrator, crew_env, monkeypatch, asks_elsewhere
+):
+    """The mark stays until the next call connects, so it must not hold the hash."""
+    marks: list[RelayReconnect] = []
+    build = RelayReconnect.__init__
+
+    def remember(self, *args, **kwargs):
+        build(self, *args, **kwargs)
+        marks.append(self)
+
+    monkeypatch.setattr(RelayReconnect, "__init__", remember)
+    usage = CallUsage(daily_minutes=60, max_concurrent_calls=3)
+    with TestClient(create_captain_app(orchestrator=orchestrator, call_usage=usage)) as client:
+        connect = _socket(client, sid="CA-dropped")
+        with connect() as socket:
+            socket.send_json(_setup("CA-dropped", CALLER_ID))
+            socket.send_json(say("Where is the boat?") if asks_elsewhere else NINE)
+            _receive(socket)
+            socket.close(code=1006)
+        if asks_elsewhere:
+            with _socket(client, sid="CA-now")() as socket:
+                socket.send_json(_setup("CA-now", CALLER_ID))
+                socket.send_json(NINE)
+                _receive(socket)
+        assert [(mark.forgotten, mark.caller_key) for mark in marks] == [(True, None)]
+        with connect() as socket:
+            socket.send_json({**_setup("CA-dropped", CALLER_ID), "connectionType": "reconnect"})
+            socket.send_json(say("Where is the boat?"))
+            _receive(socket)
+            # Questions are still counted, but not under the caller's number.
+            assert len(orchestrator.anti_fraud._buckets) == 1
+            assert caller_hash(CALLER_ID) not in orchestrator.anti_fraud._buckets
 
 
 @pytest.mark.parametrize("resumed", [False, True])
