@@ -41,15 +41,10 @@ from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
-from voice_ai.compliance import asks_about_deletion
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
-from voice_ai.naviguide_ext import (
-    NO_NUMBER_FILTER,
-    SpokenGuardResult,
-    attach_ai_transparency,
-)
+from voice_ai.naviguide_ext import SpokenGuardResult, attach_ai_transparency
 from voice_ai.naviguide_ext import guard_spoken_reply as guard_tracked_reply
 from voice_ai.offline_pack import OfflineKnowledgeRetriever, RetrievalResult
 from voice_ai.orchestrator.films import open_narration_directory
@@ -569,9 +564,6 @@ class CaptainOrchestrator:
             )
         elif not decision.allowed:
             draft = self._blocked()
-        elif asks_about_deletion(text):
-            # The model must not be the one to say that something was deleted.
-            draft = self._fixed_reply(FORGET_HELP, source="forget-me")
         elif language_only_request(text):
             draft = self._language_ack(text)
         elif (
@@ -588,7 +580,7 @@ class CaptainOrchestrator:
         elif (
             self.forgotten and not browser and (wants_handoff(text) or wants_public_link(text))
         ):
-            draft = self._fixed_reply(_FORGOTTEN_NO_CONTACT, source="forget-me")
+            draft = self._forgotten_no_contact()
         elif wants_handoff(text):
             draft = self._crew_handoff(
                 text,
@@ -874,10 +866,10 @@ class CaptainOrchestrator:
             model_transparency=transparency,
         )
 
-    def _fixed_reply(self, replies: Mapping[str, str], *, source: str) -> _Draft:
-        # Fixed text: its only figure is the key to press, which the logbook does not list.
-        guard = guard_tracked_reply(replies[self.language], NO_NUMBER_FILTER, lang=self.language)
-        transparency = _mark(guard.text, source=source, model=None, engine=source)
+    def _forgotten_no_contact(self) -> _Draft:
+        spoken = _FORGOTTEN_NO_CONTACT[self.language]
+        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
+        transparency = _mark(guard.text, source="forget-me", model=None, engine="forget-me")
         return _Draft(
             text=guard.text,
             guard=guard,

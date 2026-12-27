@@ -85,51 +85,73 @@ def find_request(utterance: str) -> tuple[str, str] | None:
 
 # ─── Unclear sentences, answered with how to ask ───
 
-# A word that erases and a word for what we keep, anywhere in the sentence.
+_DATA = (
+    r"(?:data|infos?|informations?|details|number|name|address|account|history|records?|recordings?"
+    r"|conversation|chat|email|profile|voice|traces?|lists?|systems?|files?|database|memory"
+    r"|donnees|coordonnees|numero|nom|adresse|compte|dossier|profil|historique|enregistrements?"
+    r"|appel|voix|listes?|systemes?|fichiers?|memoire)"
+)
+_MINE = (
+    rf"(?:(?:my|our|mon|ma|mes|notre|nos) (?:\w+ )?(?:{_DATA}|call|messages?)|(?:this|the) call"
+    r"|(?:this|cette) conversation|cet appel|(?:about|on) me|sur moi"
+    r"|anything|rien|everything(?! else)|tout(?! ca))"
+)
+# Two words anywhere in one sentence. "Delete the data" is about us. "Don't keep the data"
+# may be about anything, so there it has to be "my data".
 _ERASE = re.compile(
-    r"\b(?:(?:delet|eras|remov|wip|suppr|effac|enlev)\w*|get rid of|take (?:me|my \w+) (?:off|out)"
-    r"|raye[rz]|retir(?:er|ez)|retire (?:moi|mon|mes|de))\b"
-    # "Don't keep my number", but not "call me back and keep my number".
-    r"|\b(?:don t|dont|do not|stop) (?:want you to )?(?:keep|sav|stor|record|us)(?:e|ing)?\b"
-    r"|\b(?:don t|dont|do not) want (?:my|you to (?:have|know))\b"
-    r"|\b(?:ne|n|que vous|que tu) (?:gard|conserv|enregistr|sauvegard|memoris|utilis|retene|note"
-    r"|ayez|aies)\w*"
-    # "Forget my number", but not "I always forget my number".
-    rf"|^(?:{_POLITE} )*(?:(?:{_ASK_EN}|{_ASK_FR}) )?(?:forget|oubli(?:e|er|ez|iez))\b"
+    r"\b(?:(?:delet|eras|remov|wip|suppr|effac|enlev)\w*|get rid of|(?<!s )clear (?:me|my|all)"
+    r"|(?:take|get) (?:me|my \w+) (?:off|out of)|taken off|raye[rz]|retir(?:er|ez)"
+    r"|retire (?:moi|mon|mes|de))\b"
 )
-_KEPT = re.compile(
-    r"\b(?:(?:my|our|this|the) call|(?:about|on) me|i (?:ever )?called|i told you|everything|anything"
-    r"|it all|data|infos?|informations?|details|number|name|address|account|history|records?"
-    r"|recordings?|conversation|messages?|email|profile|voice|traces?|lists?|systems?|files?"
-    r"|database|memory"
-    r"|sur moi|ai appele|(?:vous|t) ai dit|tout|rien|donnees|coordonnees|numero|nom|adresse"
-    r"|compte|dossier|profil|historique|enregistrements?|appel|voix|listes?|systemes?"
-    r"|fichiers?|memoire)\b"
+_ERASED = re.compile(rf"\b(?:{_DATA}|{_MINE}|it all)\b")
+_DONT_KEEP = re.compile(
+    r"\b(?:don t|dont|do not|stop) (?:keep|sav|stor|record|us)(?:e|ing)?\b"
+    r"|\b(?:don t|dont|do not) want (?:my|you to (?:have|know|keep|save|store|use|record)"
+    r"|(?:\w+ ){1,4}(?:kept|saved|stored|recorded))\b"
+    r"|\b(?:ne|n) (?:gard|conserv|enregistr|sauvegard|memoris|utilis|retene|note)\w*"
+    r"|\bveux (?:pas|plus) que\b"
 )
-_FORGET_ME_FR = r"(?:m oubli(?:er|es|ez|iez)|qu on m oublie)"
-_ABOUT_FORGETTING = re.compile(
-    rf"\bforget (?:about )?me\b|\boubli\w* moi\b|\b{_FORGET_ME_FR}\b"
-    rf"|\b(?:delete|erase|remove|(?:supprime|efface)[rz]?) (?:me|moi)(?: {_POLITE})*$"
-    r"|\bm (?:effac|supprim|enregistr)\w+"
-    r"|\b(?:to be|etre) (?:forgotten|erased|deleted|removed|oublie|efface|supprime)"
-    r"|\bopt (?:me )?out\b|\bdroit a l (?:oubli|effacement)\b"
-    r"|\bright to erasure\b|\b(?:gdpr|rgpd)\b"
-    r"|\b(?:unsubscribe|desinscri|desabonn|(?:my|mon) consent|my data\b|mes donne)"
-    r"|\bt want you to remember me\b"
+_KEPT = re.compile(rf"\b{_MINE}\b")
+_OTHER_WORDS = re.compile(
+    rf"\b(?:delete|erase|remove|(?:supprime|efface)[rz]?) (?:me|moi|it|them|les?)(?: {_POLITE})*$"
+    r"|\bm (?:effac|supprim|enregistr)\w+|\bt want you to remember me\b"
+    r"|\b(?:stop|don t|dont|do not) record(?:ing)?\b"
+    r"|\b(?:be|etre) (?:forgotten|erased|deleted|removed|oublie|efface|supprime|enregistre)"
+    r"|\bopt (?:me )?out\b|\bdroit a l (?:oubli|effacement)\b|\bright to erasure\b"
+    r"|\b(?:gdpr|rgpd|unsubscribe|desinscri|desabonn|(?:my|mon) consent|my data\b|mes donne)"
     r"|\b(?:press|touche|tape[rz]?|appu\w+ sur(?: le)?) (?:9|nine|neuf)\b"
 )
-# "Don't forget me on the boat", "will the crew forget me?"
-_PLAIN_TALK = re.compile(
-    r"\b(?:\w*n t|dont|wont|not|never|they|crew|did you|how could you)(?: you| ever| want you to)?"
-    r" forget me\b|\bforget me nots?\b"
-    rf"|\b(?:ne|n|pas|va|vas|vont|allez)(?: que (?:vous|tu))? {_FORGET_ME_FR}\b"
-    rf"|\b(?:{_FORGET_ME_FR}|oubli\w* moi) (?:pas|jamais)\b"
+_FORGET = re.compile(
+    r"\bforget (?:about )?me\b|\boubli\w* moi\b|\bm oubli(?:er|es|ez|iez)\b|\bqu on m oublie\b"
+    # "Forget my number", but not "I always forget my number" or "don't forget my number".
+    rf"|(?:^|\b(?:{_POLITE}|you|can|could|to|and|vous|tu|pouvez|peux|d|de|et) )"
+    rf"(?:forget|oubli(?:e|es|er|ez|iez)) (?:(?:all )?{_MINE}|(?:\w+ ){{1,5}}(?:about me|sur moi)"
+    r"|(?:that )?i (?:ever )?called|what i told you|que (?:j|je \w+) ai appele"
+    r"|ce que je (?:vous|t) ai dit)\b"
+)
+_I_DELETED = re.compile(
+    r"\bi (?:(?:ve|have|just|already|accidentally) )*(?:deleted|erased|removed|wiped)\b"
+    r"|\bai (?:deja )?(?:efface|supprime|enleve)\b"
+)
+_DONT_FORGET_ME = re.compile(
+    r"\b(?:\w*n t|dont|wont|not|never) (?:you |ever )?forget me\b"
+    r"|\b(?:ne|pas|jamais) m oubli\w+|^m oublie[sz]? (?:pas|jamais)\b"
 )
 
 
 def asks_about_deletion(utterance: str) -> bool:
-    """True for words about deleting the caller's own data, clear or not."""
-    folded = fold(utterance)
-    if _ERASE.search(folded) and _KEPT.search(folded):
-        return True
-    return bool(_ABOUT_FORGETTING.search(folded)) and not _PLAIN_TALK.search(folded)
+    """True when a sentence may be about deleting the caller's own data, clearly or not."""
+    without_pauses = re.sub(r"\.{2,}|\u2026", " ", utterance)
+    for sentence in re.split(r"[.!?;\n]", without_pauses):
+        said = _I_DELETED.sub("", fold(sentence))
+        if (
+            (_ERASE.search(said) and _ERASED.search(said))
+            or (_DONT_KEEP.search(said) and _KEPT.search(said))
+            or _OTHER_WORDS.search(said)
+        ):
+            return True
+        # "No, I don't, forget me" is not "don't forget me".
+        for clause in sentence.split(","):
+            if _FORGET.search(_DONT_FORGET_ME.sub("", fold(clause))):
+                return True
+    return False

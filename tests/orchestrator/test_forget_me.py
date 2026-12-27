@@ -683,26 +683,68 @@ def test_the_replies_promise_nothing_about_other_companies():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("caller", [CALLER_ID, WITHHELD, BROWSER_ID])
 @pytest.mark.parametrize(
     ("text", "lang"),
     [
         ("How do I delete my data?", "en"),
         ("What happens if I press 9?", "en"),
         ("Stop the story and forget me", "en"),
+        ("I don't want to talk to the crew. Forget me.", "en"),
+        ("Forget me. I want to talk to the crew.", "en"),
+        ("Text me the link and forget my number", "en"),
+        ("Delete my data and my card number", "en"),
         ("Comment supprimer mes données ?", "fr"),
-        ("Oubliez cette conversation", "fr"),
+        ("Oubliez-moi, pas besoin de me rappeler.", "fr"),
+        ("Oublie mon numéro et envoie-moi le lien", "fr"),
     ],
 )
-async def test_an_unclear_request_is_explained_without_the_model(
-    orchestrator, memory_path, fake_llm, text, lang
+async def test_what_may_be_a_forget_request_is_explained_and_does_nothing_else(
+    orchestrator, memory_path, fake_llm, monkeypatch, caller, text, lang
 ):
-    """The model could claim that it deleted something."""
-    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(lang=lang)
-    spoken = await call.send(say(text, "fr-FR" if lang == "fr" else "en-US"))
-    assert spoken == FORGET_HELP[lang]
-    assert fake_llm.calls == []
+    """No transfer, no ticket, no text, no model, and nothing is saved."""
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.05)
+    transfers: dict[str, CrewTransfer] = {}
+    call = await Call(
+        orchestrator, caller=caller, sid="CA-now", crew_transfers=transfers,
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    ).start(lang=lang)
+    call.session.deadline_at = asyncio.get_running_loop().time() + 600
+    assert await call.send(text) == FORGET_HELP[lang]
     assert call.captain.forgotten is False
-    assert held(orchestrator, memory_path)["disk"] == [caller_hash(CALLER_ID)]
+    assert call.captain.history == []
+    assert held(orchestrator, memory_path) == EMPTY
+    assert transfers == {}
+    assert call.session.transfer_sent is False
+    assert fake_llm.calls == []
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_explanation_can_be_interrupted_and_leaves_the_history_alone(orchestrator):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start()
+    await call.send("Where is the boat?")
+    before = [dict(turn) for turn in call.captain.history]
+    await call.session.on_message(call.socket, json.dumps(say("Forget my number")))
+    await call.session._stream_task
+    assert all("interruptible" not in sent for sent in call.socket.sent)
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": "If you want our app"})
+    assert call.captain.history == before
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "lang"),
+    [
+        ("I deleted your message, can you send the link again?", "en"),
+        ("J'ai effacé ton message, envoie-moi le lien", "fr"),
+    ],
+)
+async def test_the_link_is_sent_again_after_the_caller_deleted_the_text(orchestrator, text, lang):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(lang=lang)
+    await call.send(text)
+    assert len(orchestrator.sms.sent) == 1
     await call.session.aclose()
 
 
@@ -714,7 +756,6 @@ async def test_an_unclear_request_is_explained_without_the_model(
     ("text", "lang"),
     [
         ("Don't forget me on the boat", "en"),
-        ("Did you forget me?", "en"),
         ("Stop calling me", "en"),
         ("9", "en"),
         ("Ne m'oubliez pas sur le bateau", "fr"),
@@ -764,6 +805,17 @@ async def test_a_noise_does_not_cut_the_confirmation_short(orchestrator):
 
 
 @pytest.mark.asyncio
+async def test_a_possible_forget_request_does_not_start_the_story(orchestrator):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None)
+    spoken = await call.send("Forget me, then tell me the story")
+    assert spoken == f"{FORGET_HELP['en']} {MENU_OPTIONS_EN}"
+    assert call.session.preferences.get("mode") is None
+    await call.session.on_message(call.socket, json.dumps({"type": "dtmf", "digit": "2"}))
+    assert call.session.preferences["mode"] == "story"
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_the_french_menu_is_repeated_in_french(orchestrator):
     call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None, lang="fr")
     assert await call.send(NINE) == f"{FORGOTTEN['fr']} {MENU_OPTIONS_FR}"
@@ -801,6 +853,20 @@ async def test_nine_during_the_film_deletes_and_the_film_goes_on(
     spoken = call.socket.take()
     assert first == "The expedition left Saint-Maur."
     assert spoken.startswith((FORGOTTEN if works else FORGET_FAILED)["en"])
+    assert spoken.endswith("The leg toward Marigot is short.")
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_film_goes_on_after_the_explanation(orchestrator):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode="story")
+    while not call.socket.sent:
+        await asyncio.sleep(0)
+    call.socket.take()
+    await call.session.on_message(call.socket, json.dumps(say("Forget my number")))
+    await asyncio.wait_for(call.session._stream_task, 5)
+    spoken = call.socket.take()
+    assert spoken.startswith(FORGET_HELP["en"])
     assert spoken.endswith("The leg toward Marigot is short.")
     await call.session.aclose()
 

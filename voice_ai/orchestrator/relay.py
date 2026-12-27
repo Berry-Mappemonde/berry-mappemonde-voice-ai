@@ -59,7 +59,7 @@ from voice_ai.app.twiml import (
     signed_relay_url,
     use_pstn_welcome_menu,
 )
-from voice_ai.compliance import detect_opt_out
+from voice_ai.compliance import asks_about_deletion, detect_opt_out
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
@@ -80,6 +80,7 @@ from voice_ai.narration.pacing import (
 )
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import (
+    FORGET_HELP,
     CaptainOrchestrator,
     language_only_request,
     redact_stored_text,
@@ -389,6 +390,11 @@ class CaptainRelaySession:
         if detect_opt_out(voice).opted_out:
             await self._forget_caller(websocket, resume_film)
             return
+        if asks_about_deletion(voice):
+            # It may be a request to be forgotten, so nothing else happens here: no
+            # transfer, no ticket, no text, no model, and the words are not kept.
+            self._say_fixed(websocket, FORGET_HELP[self.orchestrator.language], resume_film)
+            return
         if self._welcome_menu and menu_selects_story(voice):
             await self._begin_menu_story(websocket)
             return
@@ -462,16 +468,27 @@ class CaptainRelaySession:
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
-        generation = self._generation
+        reply = self.orchestrator.forget_reply(worked)
+        self._say_fixed(websocket, reply, resume_film, interruptible=False)
+
+    def _say_fixed(
+        self, websocket: WebSocket, reply: str, resume_film: bool, **extra: object
+    ) -> None:
+        """Say one fixed reply, then go back to the menu or the film."""
+
         self._stream_task = asyncio.create_task(
-            self._confirm_forgotten(websocket, generation, worked, resume_film)
+            self._send_fixed(websocket, self._generation, reply, resume_film, extra)
         )
 
-    async def _confirm_forgotten(
-        self, websocket: WebSocket, generation: int, worked: bool, resume_film: bool
+    async def _send_fixed(
+        self,
+        websocket: WebSocket,
+        generation: int,
+        reply: str,
+        resume_film: bool,
+        extra: Mapping[str, object],
     ) -> None:
-        reply = clean_speech(self.orchestrator.forget_reply(worked), self.language)
-        await self._send_text(websocket, generation, reply, interruptible=False)
+        await self._send_text(websocket, generation, clean_speech(reply, self.language), **extra)
         if self._welcome_menu:
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True)

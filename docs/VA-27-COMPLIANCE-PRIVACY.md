@@ -59,8 +59,8 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 
 | Channel | What matches | Intent |
 | --- | --- | --- |
-| Voice, English | `forget me`, `delete my data`, `erase my history`, and close variants (`erase my data`, `opt out`, `right to be forgotten`, `stop calling me`) | `forget_me`, `delete_data`, `erase_history`, or `opt_out` |
-| Voice, French | `oublie-moi`, `supprime mes données`, `efface mes données`, `efface mon historique`, `droit à l'oubli`, `ne m'appelez plus` | same family |
+| Voice, English | A clear request said on its own: `forget me`, `delete my data`, `erase my history`, and close variants (`erase my data`, `delete my number`, `opt out`, `I have a right to be forgotten`). A question also needs "please". `stop calling me` does not match | `forget_me`, `delete_data`, `erase_history`, or `opt_out` |
+| Voice, French | A clear request said on its own: `oublie-moi`, `supprime mes données`, `efface mes données`, `efface mon historique`, `droit à l'oubli`. A question also needs « s'il vous plaît ». `ne m'appelez plus` does not match | same family |
 | DTMF | `9` only, including a spoken "press 9" or "appuyez sur 9" | `dtmf_9` |
 
 `don't forget me` and `n'oublie pas` are not opt-outs. Digits other than `9` are not opt-outs. Accents and apostrophes are folded before matching, so `Oubliez-moi` and `SUPPRIME MES DONNÉES` match.
