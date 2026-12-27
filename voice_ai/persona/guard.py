@@ -476,9 +476,10 @@ def _misframed(sentence: str) -> bool:
         return True
     figures = _figures(sentence)
     folded = _fold_frame(sentence)
-    if re.search(r"\b(?:today,? the boat is|aujourd'hui,? le bateau est)\b", folded):
-        if not any(frame in folded for frame in _SIMULATION_FRAMES):
-            return True
+    if re.search(
+        r"\b(?:today,? the boat is|aujourd'hui,? le bateau est)\b", folded
+    ) and not any(frame in folded for frame in _SIMULATION_FRAMES):
+        return True
     if _presents_simulation_as_route(folded, figures):
         return True
     if "2026" in figures and not any(frame in folded for frame in _SIMULATION_FRAMES):

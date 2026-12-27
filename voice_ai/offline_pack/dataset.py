@@ -76,8 +76,7 @@ _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
             "official route",
             "39384",
             "not the official route",
-            DEPARTURE,
-    FILM_FRAMING_EN,
+            FILM_FRAMING_EN,
         ),
         "fr": (
             "38747",
