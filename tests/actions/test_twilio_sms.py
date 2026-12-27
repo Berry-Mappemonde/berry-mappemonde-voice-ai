@@ -682,8 +682,32 @@ def test_forget_waits_for_a_text_that_is_being_sent() -> None:
         )
         assert entered.wait(timeout=2)
         threading.Timer(0.1, release.set).start()
+        began = time.monotonic()
         sender.forget(call_id="call-1", to=_TO)
+        assert time.monotonic() - began < 1.5  # as soon as it is sent, not after the full wait
         assert _held(_TO) == 0
+        assert sender._counts == {}
+        sender.close()
+
+
+def test_forget_does_not_wait_for_a_text_to_somebody_else() -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        assert release.wait(timeout=2)
+        return _ok(request)
+
+    with _client(handler) as (client, _seen):
+        sender = _sender(client)
+        sender.send_link(
+            call_id="call-1", to="+15555550101", url=allowlisted_url("info", "en"), language="en"
+        )
+        assert entered.wait(timeout=2)
+        sender.forget(call_id="call-2", to=_TO)
+        assert not release.is_set()
+        assert _held("+15555550101") == 1  # still on its way
+        release.set()
         sender.close()
 
 

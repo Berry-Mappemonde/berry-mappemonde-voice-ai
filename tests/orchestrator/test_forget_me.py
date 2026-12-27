@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -24,7 +25,13 @@ from voice_ai.app.twiml import (
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
-from voice_ai.orchestrator.captain import FORGET_FAILED, FORGET_HELP, FORGOTTEN
+from voice_ai.orchestrator.captain import (
+    FORGET_FAILED,
+    FORGET_HELP,
+    FORGOTTEN,
+    FORGOTTEN_HIDDEN_NUMBER,
+    identifies_one_caller,
+)
 from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer
 from voice_ai.resilience import hash_caller_id
 
@@ -208,11 +215,99 @@ async def test_a_hidden_number_never_deletes_another_persons_data(orchestrator):
         orchestrator, caller=WITHHELD, sid="CA-now", calls_registry=registry
     ).start()
     await _talk(call)
-    assert await call.send(say("Forget me")) == FORGOTTEN["en"]
+    before = len(orchestrator.anti_fraud._buckets[caller_hash(WITHHELD)].hits)
+    # He does not claim to have found everything: earlier calls cannot be matched.
+    assert await call.send(say("Forget me")) == FORGOTTEN_HIDDEN_NUMBER["en"]
+    # Everybody who hides the number shares one limit. Asking does not reset it.
+    assert len(orchestrator.anti_fraud._buckets[caller_hash(WITHHELD)].hits) == before
+    await call.send(say("Where is the boat?"))
+    assert len(orchestrator.anti_fraud._buckets[caller_hash(WITHHELD)].hits) == before + 1
     assert [ticket.call_id for ticket in orchestrator.handoff.tickets] == ["CA-stranger"]
     assert orchestrator.sessions.active_sessions() == ("CA-stranger",)
     assert live.captain.history and not live.captain.forgotten
     await live.session.aclose()
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_number_gets_no_saved_record(orchestrator, memory_path):
+    """The record would be shared by everybody who hides the number."""
+    call = await Call(orchestrator, caller=WITHHELD, sid="CA-now").start(lang="fr")
+    await call.send("Où est le bateau ?")
+    await call.session.aclose()
+    assert held(orchestrator, memory_path)["disk"] == []
+    assert orchestrator.sessions.restore("CA-now").caller_hash is None
+    again = await Call(orchestrator, caller=WITHHELD, sid="CA-again").start(lang="fr")
+    assert await again.send(NINE) == FORGOTTEN_HIDDEN_NUMBER["fr"]
+    await again.session.aclose()
+
+
+@pytest.mark.parametrize(
+    ("caller", "one_person"),
+    [
+        (CALLER_ID, True), (BROWSER_ID, True),
+        # The digits spell ANONYMOUS, RESTRICTED, BLOCKED, UNKNOWN, and UNAVAILABLE.
+        ("+266696687", False), ("+7378742833", False), ("+2562533", False),
+        ("+8656696", False), ("+86282452253", False),
+        ("Anonymous", False), ("anonymous-caller", False), ("restricted", False),
+        ("blocked", False), ("Private", False), ("unknown", False), ("unavailable", False),
+        ("sip:anonymous@anonymous.invalid", False),
+    ],
+)
+def test_which_caller_ids_stand_for_one_person(caller, one_person):
+    assert identifies_one_caller(caller) is one_person
+
+
+def _transfer(caller: str) -> CrewTransfer:
+    return CrewTransfer(
+        deadline_at=1000.0, caller=caller, called_number=MENU_NUMBER, language="en",
+        summary="wants to visit the boat", callback_number=caller,
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    )
+
+
+@pytest.mark.asyncio
+async def test_open_calls_and_transfers_of_other_callers_are_left_alone(orchestrator):
+    registry: dict[str, CaptainOrchestrator] = {}
+    transfers = {"CA-mine": _transfer(CALLER_ID), "CA-theirs": _transfer(OTHER_CALLER)}
+    other = await Call(
+        orchestrator, caller=OTHER_CALLER, sid="CA-other", calls_registry=registry
+    ).start()
+    await other.send("Where is the boat?")
+    call = await Call(
+        orchestrator, caller=CALLER_ID, sid="CA-now", calls_registry=registry,
+        crew_transfers=transfers,
+    ).start()
+    await call.send(NINE)
+    assert other.captain.history and not other.captain.forgotten
+    mine, theirs = transfers["CA-mine"], transfers["CA-theirs"]
+    assert (mine.caller, mine.summary, mine.callback_number) == (None, "", None)
+    assert (theirs.caller, theirs.callback_number) == (OTHER_CALLER, OTHER_CALLER)
+    assert theirs.summary == "wants to visit the boat"
+    await other.session.aclose()
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_asking_does_not_reset_the_limit_on_questions(orchestrator, fake_llm):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start()
+    for _ in range(orchestrator.anti_fraud.max_requests):
+        await call.send("Where is the boat?")
+    await call.send(NINE)
+    assert "I need a moment" in await call.send("Tell me about the birds")
+    assert fake_llm.calls == []
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_a_text_does_not_hold_up_other_calls(orchestrator, monkeypatch):
+    threads: list[threading.Thread] = []
+    monkeypatch.setattr(
+        orchestrator.sms, "forget", lambda **_: threads.append(threading.current_thread())
+    )
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start()
+    await call.send(NINE)
+    assert threads and threads[0] is not threading.current_thread()
     await call.session.aclose()
 
 
@@ -259,11 +354,11 @@ async def test_nothing_is_saved_for_the_rest_of_the_call(
 @pytest.mark.parametrize(
     ("text", "lang", "words"),
     [
-        ("Text me the link please", "en", "You asked me to forget you"),
-        ("I want to talk to the crew", "en", "You asked me to forget you"),
-        ("Take my credit card", "en", "You asked me to forget you"),
-        ("Envoie-moi le lien", "fr", "Vous m'avez demandé de vous oublier"),
-        ("Je voudrais parler à l'équipage", "fr", "Vous m'avez demandé de vous oublier"),
+        ("Text me the link please", "en", "We were asked to forget this number"),
+        ("I want to talk to the crew", "en", "We were asked to forget this number"),
+        ("Take my credit card", "en", "We were asked to forget this number"),
+        ("Envoie-moi le lien", "fr", "On nous a demandé d'oublier ce numéro"),
+        ("Je voudrais parler à l'équipage", "fr", "On nous a demandé d'oublier ce numéro"),
     ],
 )
 async def test_he_says_why_he_cannot_text_or_call_the_crew(orchestrator, text, lang, words):
@@ -324,8 +419,36 @@ async def test_another_open_call_from_the_same_number_stops_saving_too(
     assert left == {key: [] for key in left}
 
 
-def _socket(client: TestClient, lang: str = "en"):
-    response = _post(client, "/twiml", {**INBOUND, "mode": "chat", "lang": lang})
+@pytest.mark.asyncio
+async def test_a_crew_transfer_being_announced_is_dropped(orchestrator, monkeypatch):
+    """Another call from the same number asks while this one announces the transfer."""
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.05)
+    transfers: dict[str, CrewTransfer] = {}
+    registry: dict[str, CaptainOrchestrator] = {}
+    first = await Call(
+        orchestrator, caller=CALLER_ID, sid="CA-first", calls_registry=registry,
+        crew_transfers=transfers, call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    ).start()
+    first.session.deadline_at = asyncio.get_running_loop().time() + 600
+    await first.session.on_message(first.socket, json.dumps(say("I want to talk to the crew")))
+    while not any(message.get("last") for message in first.socket.sent):
+        await asyncio.sleep(0)
+    assert "I'll put you through" in first.socket.take()
+    call = await Call(
+        orchestrator, caller=CALLER_ID, sid="CA-now", calls_registry=registry
+    ).start()
+    await call.send(NINE)
+    await asyncio.wait_for(first.session._stream_task, 2)
+    assert transfers == {}
+    assert first.session.transfer_sent is False
+    await first.session.aclose()
+    await call.session.aclose()
+
+
+def _socket(client: TestClient, lang: str = "en", sid: str = INBOUND["CallSid"]):
+    response = _post(
+        client, "/twiml", {**INBOUND, "CallSid": sid, "mode": "chat", "lang": lang}
+    )
     url = ElementTree.fromstring(response.text).find("Connect/ConversationRelay").get("url")
     parsed = urlsplit(url)
     return lambda: client.websocket_connect(
@@ -371,6 +494,59 @@ def test_a_dropped_line_does_not_start_saving_again(
                 assert client.app.state._calls_by_session["CA123"].history == []
                 socket.close(code=1006)
         assert held(orchestrator, memory_path) == EMPTY
+
+
+def _setup(sid: str, caller: str) -> dict[str, object]:
+    return {
+        "type": "setup", "callSid": sid, "from": caller, "to": INBOUND["To"],
+        "customParameters": {"mode": "chat", "lang": "en"},
+    }
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize(
+    ("caller", "asks_as", "forgotten"),
+    [
+        (CALLER_ID, CALLER_ID, True),
+        (OTHER_CALLER, CALLER_ID, False),
+        (WITHHELD, WITHHELD, False),
+    ],
+)
+def test_a_second_call_waiting_to_reconnect_saves_nothing(
+    orchestrator, memory_path, crew_env, caller, asks_as, forgotten, resumed
+):
+    """One call lost its line. Meanwhile the same person asks in another call.
+
+    ``resumed``: the new socket is already open, but has not said who is calling.
+    """
+    usage = CallUsage(daily_minutes=60, max_concurrent_calls=3)
+    with TestClient(create_captain_app(orchestrator=orchestrator, call_usage=usage)) as client:
+        waiting = _socket(client, sid="CA-waiting")
+        with waiting() as socket:
+            socket.send_json(_setup("CA-waiting", caller))
+            socket.send_json(say("Where is the boat?"))
+            _receive(socket)
+            socket.close(code=1006)
+
+        def ask() -> None:
+            with _socket(client, sid="CA-now")() as other:
+                other.send_json(_setup("CA-now", asks_as))
+                other.send_json(NINE)
+                assert "deleted" in _receive(other)
+
+        if not resumed:
+            ask()
+        with waiting() as socket:
+            if resumed:
+                ask()
+            socket.send_json({**_setup("CA-waiting", caller), "connectionType": "reconnect"})
+            socket.send_json(say("Where is the boat?"))
+            _receive(socket)
+            history = client.app.state._calls_by_session["CA-waiting"].history
+            assert bool(history) is not forgotten
+        left = held(orchestrator, memory_path)
+        assert left["snapshots"] == ([] if forgotten else ["CA-waiting"])
+        assert left["disk"] == ([caller_hash(caller)] if caller == OTHER_CALLER else [])
 
 
 @pytest.mark.parametrize("dial_started", [False, True])
@@ -432,10 +608,36 @@ async def test_a_failed_deletion_is_admitted_and_can_be_retried(
     assert held(orchestrator, memory_path) == EMPTY
 
 
+@pytest.mark.asyncio
+async def test_a_copy_that_could_not_be_deleted_is_not_loaded_again(orchestrator, monkeypatch):
+    """The deletion fails, then the line drops and the same call comes back."""
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start()
+    await call.send("Where is the boat?")
+    call.captain.checkpoint("CA-now")
+
+    def broken(*_args, **_kwargs):
+        raise OSError("no")
+
+    monkeypatch.setattr(orchestrator.sessions, "forget", broken)
+    assert await call.send(NINE) == FORGET_FAILED["en"]
+    resumed = orchestrator.fork_call()
+    resumed.forget_conversation()
+    assert await resumed.restore_session("CA-now") is False
+    assert resumed.history == []
+    resumed.close()
+    await call.session.aclose()
+
+
 def test_the_replies_promise_nothing_about_other_companies():
-    for lang, words in (("en", "I can't delete those"), ("fr", "Je ne peux pas les effacer")):
-        assert words in FORGOTTEN[lang]
-        assert "Twilio" not in FORGOTTEN[lang]
+    for reply in (FORGOTTEN, FORGOTTEN_HIDDEN_NUMBER):
+        assert "phone and AI services, may keep their own records. I can't delete those." in (
+            reply["en"]
+        )
+        assert "peuvent garder leurs propres données. Je ne peux pas les effacer." in reply["fr"]
+    assert "I can't find any earlier calls" in FORGOTTEN_HIDDEN_NUMBER["en"]
+    assert "je ne peux pas retrouver d'éventuels appels précédents" in (
+        FORGOTTEN_HIDDEN_NUMBER["fr"]
+    )
     for lang, done in (("en", "Done"), ("fr", "C'est fait")):
         assert FORGOTTEN[lang].startswith(done)
         assert done not in FORGET_FAILED[lang]
@@ -507,6 +709,18 @@ async def test_the_phone_menu_still_works_after_nine(
 
 
 @pytest.mark.asyncio
+async def test_a_noise_does_not_cut_the_confirmation_short(orchestrator):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None)
+    await call.session.on_message(call.socket, json.dumps(NINE))
+    await call.session._stream_task
+    confirmation, menu = [m for m in call.socket.sent if m.get("token", "").strip()]
+    assert confirmation["token"] == FORGOTTEN["en"]
+    assert confirmation["interruptible"] is False
+    assert menu.get("interruptible") is not False
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_the_french_menu_is_repeated_in_french(orchestrator):
     call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None, lang="fr")
     assert await call.send(NINE) == f"{FORGOTTEN['fr']} {MENU_OPTIONS_FR}"
@@ -525,7 +739,15 @@ async def test_no_other_digit_deletes(orchestrator, memory_path, digit):
 
 
 @pytest.mark.asyncio
-async def test_nine_during_the_film_deletes_and_the_film_goes_on(orchestrator):
+@pytest.mark.parametrize("works", [True, False])
+async def test_nine_during_the_film_deletes_and_the_film_goes_on(
+    orchestrator, monkeypatch, works
+):
+    def broken(*_args, **_kwargs):
+        raise OSError("disk is full")
+
+    if not works:
+        monkeypatch.setattr(orchestrator.memory, "forget", broken)
     call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode="story")
     while not call.socket.sent:
         await asyncio.sleep(0)
@@ -535,7 +757,7 @@ async def test_nine_during_the_film_deletes_and_the_film_goes_on(orchestrator):
     await asyncio.wait_for(call.session._stream_task, 5)
     spoken = call.socket.take()
     assert first == "The expedition left Saint-Maur."
-    assert spoken.startswith(FORGOTTEN["en"])
+    assert spoken.startswith((FORGOTTEN if works else FORGET_FAILED)["en"])
     assert spoken.endswith("The leg toward Marigot is short.")
     await call.session.aclose()
 

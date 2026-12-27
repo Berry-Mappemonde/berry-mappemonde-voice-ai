@@ -81,7 +81,6 @@ from voice_ai.narration.pacing import (
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.captain import (
     CaptainOrchestrator,
-    identifies_one_caller,
     language_only_request,
     redact_stored_text,
 )
@@ -125,13 +124,15 @@ CREW_TRANSFER_REASON = "crew-transfer"
 _CREW_ANNOUNCEMENT_SECONDS = 4.0
 
 
-@dataclass(frozen=True)
+@dataclass
 class RelayReconnect:
     call_sid: str
     preferences: dict[str, str]
     deadline_at: float
     expires_at: float
     started_at: float | None = None
+    # ``CaptainOrchestrator.caller_key`` of the call that lost its line.
+    caller_key: str | None = None
     # The caller asked to be forgotten: the resumed call must not save either.
     forgotten: bool = False
 
@@ -181,6 +182,7 @@ class CaptainRelaySession:
         lookahead: LookaheadWindow | None = None,
         words_per_minute: float = DEFAULT_WORDS_PER_MINUTE,
         reconnect: RelayReconnect | None = None,
+        reconnects: dict[str, RelayReconnect] | None = None,
         crew_transfers: dict[str, CrewTransfer] | None = None,
         call_block_reason: Callable[[], str | None] | None = None,
         call_usage: CallUsage | None = None,
@@ -199,6 +201,13 @@ class CaptainRelaySession:
         # Set by the call loop. Receives a call page ``duration`` value.
         self.on_story_duration: Callable[[str], None] | None = None
         self._reconnect = reconnect
+        if reconnect is not None:
+            # Known before the new socket says who is calling, so another call
+            # from the same person can already mark this one as forgotten.
+            orchestrator.caller_key = reconnect.caller_key
+            if reconnect.forgotten:
+                orchestrator.forget_conversation()
+        self._reconnects = reconnects
         self._crew_transfers = crew_transfers
         self._call_block_reason = call_block_reason
         self._call_usage = call_usage
@@ -301,9 +310,7 @@ class CaptainRelaySession:
                         del self._calls_registry[key]
                 self._calls_registry[self.call_id] = self.orchestrator
         self.caller_id = _caller_id(message)
-        self.orchestrator.caller_id = self.caller_id
-        if self._reconnect is not None and self._reconnect.forgotten:
-            self.orchestrator.forget_conversation()
+        self.orchestrator.identify(self.caller_id)
         called = message.get("to")
         call_type = message.get("callType")
         phone = call_type == "PSTN" or (call_type is None and is_e164(self.caller_id))
@@ -431,21 +438,22 @@ class CaptainRelaySession:
     async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
         """Delete what the app holds about the caller, then say whether it worked."""
 
-        if identifies_one_caller(self.caller_id):
-            # An earlier call may still be ringing the crew or closing its socket.
-            # Neither may write the caller's data back.
+        caller_key = self.orchestrator.caller_key
+        if caller_key is not None:
+            # Another call of the same person may be open, ringing the crew, or
+            # waiting to reconnect. None of them may write the data back.
             for transfer in (self._crew_transfers or {}).values():
                 if transfer.caller == self.caller_id:
                     transfer.forget_caller()
             for call in (self._calls_registry or {}).values():
-                if call.caller_id == self.caller_id:
+                if call.caller_key == caller_key:
                     call.forget_conversation()
+            for waiting in (self._reconnects or {}).values():
+                if waiting.caller_key == caller_key:
+                    waiting.forgotten = True
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
-        if not worked:
-            # Leave room to ask again before the film goes on.
-            self._resume_after_answer, resume_film = resume_film, False
         generation = self._generation
         self._stream_task = asyncio.create_task(
             self._confirm_forgotten(websocket, generation, worked, resume_film)
@@ -954,6 +962,7 @@ async def handle_captain_relay(
             session = CaptainRelaySession(
                 call,
                 reconnect=reconnect,
+                reconnects=reconnects,
                 crew_transfers=crew_transfers,
                 call_block_reason=call_block_reason,
                 call_usage=call_usage,
@@ -988,6 +997,7 @@ async def handle_captain_relay(
                 session.deadline_at,
                 expires_at,
                 session.started_at,
+                caller_key=call.caller_key,
                 forgotten=call.forgotten,
             )
     finally:
