@@ -65,7 +65,9 @@ from voice_ai.orchestrator.routing import (
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
 from voice_ai.persona.guard import (
+    _MEMBERSHIP_FEE,
     BROWSER_MONEY_REFUSALS,
+    _fold,
     guard_spoken_reply,
     is_membership_question,
     verified_expedition_facts,
@@ -476,52 +478,61 @@ class CaptainOrchestrator:
         browser_call = caller_id.startswith("client:")
         if browser_call:
             sms_to = None
-        asks_membership = browser_call and is_membership_question(text)
-        # "Adhésion" is a payment word for the fraud gate. Asking about it is not an
-        # attempt to pay, so that turn counts for the rate limit only.
-        decision = self.anti_fraud.inspect(caller_id, "" if asks_membership else text)
-        if asks_membership:
+        # A membership question on a browser call gets the membership link,
+        # even if "adhésion" is also a payment word. Money requests that are
+        # not membership questions are refused first.
+        if browser_call and is_membership_question(text):
+            # "Adhésion" is a payment word for the fraud gate. Asking about it
+            # is not an attempt to pay, so that turn counts for the rate limit
+            # only. Strip fee words before the fraud check so "adhésion" alone
+            # doesn't block the caller.
+            decision = self.anti_fraud.inspect(
+                caller_id, _MEMBERSHIP_FEE.sub(" ", _fold(text))
+            )
             draft = self._membership_line(MEMBERSHIP_OFFER)
         elif is_money_request(text):
+            decision = self.anti_fraud.inspect(caller_id, text)
             draft = self._refuse_money(
                 text, call_id=call_id, sms_to=sms_to, browser_call=browser_call
             )
-        elif not decision.allowed:
-            draft = self._blocked()
-        elif _language_only(text):
-            draft = self._language_ack(text)
-        elif (
-            duration := story_duration_preference(
-                text, full_film_seconds=FULL_NARRATION_SECONDS
-            )
-        ) is not None or wants_narration(text):
-            if duration is not None:
-                self.select_story_duration(duration)
-            draft = self._narration_ack()
-            draft.story_duration = duration
-        elif (tool := select_tool(text)) is not None:
-            draft = self._answer_with_tool(tool, text)
-        elif wants_handoff(text):
-            draft = self._crew_handoff(
-                text,
-                call_id=call_id,
-                sms_to=sms_to,
-                handoff_allowed=not browser_call,
-                crew_transfer_available=crew_transfer_available,
-            )
-        elif unavailable_topic(text):
-            draft = self._unavailable()
-        elif wants_public_link(text):
-            draft = (
-                self._membership_line(NO_SMS_LINK_ON_PAGE)
-                if browser_call
-                else self._public_link(call_id, sms_to)
-            )
         else:
-            history = self.history if history_override is None else history_override
-            draft = await self._answer_with_model(
-                text, history=history, token_sink=token_sink, browser_call=browser_call
-            )
+            decision = self.anti_fraud.inspect(caller_id, text)
+            if not decision.allowed:
+                draft = self._blocked()
+            elif _language_only(text):
+                draft = self._language_ack(text)
+            elif (
+                duration := story_duration_preference(
+                    text, full_film_seconds=FULL_NARRATION_SECONDS
+                )
+            ) is not None or wants_narration(text):
+                if duration is not None:
+                    self.select_story_duration(duration)
+                draft = self._narration_ack()
+                draft.story_duration = duration
+            elif (tool := select_tool(text)) is not None:
+                draft = self._answer_with_tool(tool, text)
+            elif wants_handoff(text):
+                draft = self._crew_handoff(
+                    text,
+                    call_id=call_id,
+                    sms_to=sms_to,
+                    handoff_allowed=not browser_call,
+                    crew_transfer_available=crew_transfer_available,
+                )
+            elif unavailable_topic(text):
+                draft = self._unavailable()
+            elif wants_public_link(text):
+                draft = (
+                    self._membership_line(NO_SMS_LINK_ON_PAGE)
+                    if browser_call
+                    else self._public_link(call_id, sms_to)
+                )
+            else:
+                history = self.history if history_override is None else history_override
+                draft = await self._answer_with_model(
+                    text, history=history, token_sink=token_sink, browser_call=browser_call
+                )
         detour = self._detour(self.stored_user_text(text), draft.text)
         if commit:
             self._remember(caller_id, text, draft.text)
