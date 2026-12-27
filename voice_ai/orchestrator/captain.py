@@ -193,7 +193,9 @@ _YES_WORD = (
     r"|oui|ouais|d accord|c est d accord|bien sur|absolument|volontiers|tout a fait"
     r"|avec plaisir|je veux bien|je suis d accord|allez y|vas y|vous pouvez|tu peux)"
 )
-# "That's okay, thanks" is often a polite no, so these count only after a yes.
+# "That's okay, thanks" and "OK, c'est bon" are often a polite no.
+_POLITE_NO = re.compile(r"\bthat (?:s|is) (?:fine|ok|okay|good)\b|\ball right\b|\balright\b|\bc est bon\b")
+_REAL_YES = re.compile(r"\b(?:yes|yeah|yep|yup|oui|ouais)\b")
 _YES_MORE = (
     r"(?:that (?:s|is) (?:fine|ok|okay|good)|all right|alright|i agree|c est bon|pas de souci"
     r"|sans probleme|monsieur|madame|(?:ils peuvent|il peut) me rappeler|please|captain|sir|thanks|thank you(?: very much| so much)?|no problem|call me(?: back)?"
@@ -208,7 +210,7 @@ _CLEAR_YES = re.compile(
 )
 _CLEAR_NO = re.compile(
     r"(?!no problem|n hesite)(?:no|nope|non|don t|dont|do not|never|ne|n|surtout pas|pas la peine"
-    r"|i (?:d|would) rather not|je prefere (?:pas|que non))\b.*"
+    r"|i (?:d|would) rather (?:not|you didn t)|je prefere (?:pas|que non))\b.*"
 )
 _SAY_AGAIN = re.compile(
     r"(?:sorry|pardon(?: me)?|excuse me|what|huh|which number|whose number|who gets it"
@@ -221,8 +223,8 @@ _HESITATES = re.compile(
 # Wider than the money gate: a request about paying must not end in a callback note.
 _PAYMENT_HINT = re.compile(
     r"\b(?:pay|pays? for|paying|payments?|donat\w*|contribu\w*|sponsor\w*|pledg\w*"
-    r"|invest(?!ig)\w*|fund\w*|money|euros?|dollars?|bucks|pounds|(?:a|by) check|checks"
-    r"|cheques?|(?:my|by|credit|debit|bank) cards?|card number|bank|paypal|membership"
+    r"|invest(?!ig)\w*|fund\w*|money|euros?|dollars?|bucks|quid|pounds|(?:a|by) check|checks"
+    r"|cheques?|(?:my|by|on a|credit|debit|bank) cards?|invoices?|card number|bank|paypal|membership"
     r"|support (?:the|this|you|your)|buy\w*|purchas\w*"
     r"|paye[rz]?|paie\w*|dons?(?! t\b)|parrain\w*|souten\w*|soutien|financ\w*|mecen\w*"
     r"|cotis\w*|adher\w*|adhes\w*|banque|bancaires?|carte (?:bleue|de credit)|ma carte|cb|rib"
@@ -365,7 +367,10 @@ def _redact_model_history(history: list[dict[str, str]]) -> list[dict[str, str]]
 def _is_clear_yes(text: str) -> bool:
     if "?" in text or re.search(r"[^\u0000-\u024F\u2010-\u2026]", text):
         return False
-    return _CLEAR_YES.fullmatch(fold(text)) is not None
+    said = fold(text)
+    if _POLITE_NO.search(said) and not _REAL_YES.search(said):
+        return False
+    return _CLEAR_YES.fullmatch(said) is not None
 
 
 def _same_speech(left: str, right: str) -> bool:
@@ -1063,7 +1068,9 @@ class CaptainOrchestrator:
             # The last sentence is an extra. Twice is enough for someone who talks on.
             sentences = re.split(r"(?<=\.) ", line)
             needed = " ".join(sentences[:-1] or sentences)
-            if fold(needed) not in fold(heard) and self._note_repeats < 2:
+            # Other words, such as the film, mean that this line was over.
+            missed = fold(needed) not in fold(heard) and fold(heard) in fold(line)
+            if missed and self._note_repeats < 2:
                 self._note_repeats += 1
                 self.notes.tell_again(self.caller_key, result)
             self._telling_note = None

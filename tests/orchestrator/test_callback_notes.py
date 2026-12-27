@@ -164,6 +164,10 @@ async def test_other_clear_yeses(orchestrator, brevo, answer, lang):
         ("All right, thank you.", "en", CALLBACK_UNCLEAR), ("Alright", "en", CALLBACK_UNCLEAR),
         ("C'est bon, merci beaucoup", "fr", CALLBACK_UNCLEAR),
         ("I'd rather not, thank you", "en", CALLBACK_NO),
+        ("I'd rather you didn't", "en", CALLBACK_NO),
+        ("OK, that's okay, thanks", "en", CALLBACK_UNCLEAR),
+        ("OK c'est bon merci", "fr", CALLBACK_UNCLEAR),
+        ("D'accord, c'est bon, merci", "fr", CALLBACK_UNCLEAR),
         ("No problem", "en", CALLBACK_UNCLEAR), ("N'hésitez pas", "fr", CALLBACK_UNCLEAR),
         ("I don't know about that", "en", CALLBACK_UNCLEAR), ("Yes НЕТ", "en", CALLBACK_UNCLEAR),
         ("Peut-être", "fr", CALLBACK_UNCLEAR), ("Oui mais pas maintenant", "fr", CALLBACK_UNCLEAR),
@@ -321,6 +325,15 @@ async def test_a_confirmation_that_was_talked_over_is_said_again(orchestrator, b
     assert await call.send({"en": "Where is the boat?", "fr": "Où est le bateau ?"}[lang]) != (
         CREW_HAS_NOTE[lang]
     ), "he heard who has it, so the call goes on"
+
+
+@pytest.mark.asyncio
+async def test_interrupting_the_film_later_does_not_bring_the_news_back(orchestrator, brevo):
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.send("Yes")
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": "We leave La Rochelle"})
+    assert await call.send("Where is the boat?") != CREW_HAS_NOTE["en"]
 
 
 @pytest.mark.asyncio
@@ -557,6 +570,9 @@ def test_every_setting_is_needed(monkeypatch, caplog, missing):
         ("Have the crew call me back, I want to give fifty bucks", "en"),
         ("Call me back, I want to send a check", "en"),
         ("Call me back, I want to buy a ticket", "en"),
+        ("Call me back, I want to give fifty quid", "en"),
+        ("Call me back, I want to put it on a card", "en"),
+        ("Call me back, I want to settle an invoice", "en"),
         ("Je veux adhérer, rappelez-moi", "fr"), ("Rappelez-moi pour ma CB", "fr"),
     ],
 )
