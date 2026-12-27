@@ -36,6 +36,11 @@ MARITIME_DEPARTURE = {
     "fr": "Le départ de La Rochelle est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
 }
 DATE_UNSET = {"en": "The date has not been set.", "fr": "La date n’est pas fixée."}
+# The Captain's prompts carry the same sentence.
+SIMULATION_UNTIL_DEPARTURE = {
+    "en": "Until confirmed departure we are in simulation mode.",
+    "fr": "Jusqu’au départ confirmé, nous sommes en simulation.",
+}
 
 OFFICIAL_ROUTE_NM = 38747
 OFFICIAL_CREW_COUNT = 6
@@ -58,9 +63,11 @@ _REFERENCE_DATE = re.compile(
     r"\b(?:(?:15|quinze|fifteen|fifteenth)(?: of)? (?:mai|may)|may (?:15|fifteenth)|"
     r"2027 0?5 15|(?:15 0?5|0?5 15) 2027)\b"
 )
+# "Until departure is confirmed" says that nothing has left, so it is not a claim.
 _DEPARTURE_CLAIM = re.compile(
-    r"\b(?:departure(?: date| day| from la rochelle)? (?:is|will|was|on|at|set|confirmed)|"
-    r"depart(?: officiel| de la rochelle)? (?:est|sera|le|au|a|prevu|fixe|confirme)|"
+    r"\b(?:(?<!until )(?<!until the )departure(?: date| day| from la rochelle)? "
+    r"(?:is|will|was|on|at|set|confirmed)|"
+    r"(?<!jusqu au )depart(?: officiel| de la rochelle)? (?:est|sera|le|au|a|prevu|fixe|confirme)|"
     r"(?:departure|depart|partons|partira|partirons|part le|quitte|leave|leaves|set sail|"
     r"sets sail|sail|departs|appareillons)\b.*(?:\d+|utc|financ\w*|funded|today|demain|tomorrow)|"
     r"(?:date is|date est) (?:set|fixed|confirmed|fixee|confirmee)|"
