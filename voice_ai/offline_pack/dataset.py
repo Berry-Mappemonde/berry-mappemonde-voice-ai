@@ -19,13 +19,16 @@ from typing import Any
 
 from voice_ai.naviguide.spoken_guard import filter_numbers
 from voice_ai.offline_pack.facts import (
+    DEPARTURE,
     FILM_FRAMING_EN,
     FILM_FRAMING_FR,
+    MARITIME_DEPARTURE,
     OFFICIAL_CREW_COUNT,
     OFFICIAL_DEPARTURE_DATE,
     OFFICIAL_ROUTE_NM,
     SIMULATED_APPROACH_NM,
     SIMULATION_YEAR,
+    unsafe_departure,
 )
 
 DATA_PATH = Path(__file__).resolve().parent / "knowledge.json"
@@ -59,9 +62,13 @@ _MONEY_BANS = (
     "envoyez un paiement",
 )
 _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
-    "official-departure": {
-        "en": ("15 May 2027", "2027-05-15", "real departure"),
-        "fr": ("15 mai 2027", "2027-05-15", "départ réel"),
+    "stop-la-rochelle": {
+        "en": (MARITIME_DEPARTURE["en"],),
+        "fr": (MARITIME_DEPARTURE["fr"],),
+    },
+    "hackathon-deadline": {
+        "en": ("25 January 2027", "not the departure", DEPARTURE["en"]),
+        "fr": ("25 janvier 2027", "pas le départ", DEPARTURE["fr"]),
     },
     "official-route": {
         "en": (
@@ -69,7 +76,8 @@ _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
             "official route",
             "39384",
             "not the official route",
-            FILM_FRAMING_EN,
+            DEPARTURE,
+    FILM_FRAMING_EN,
         ),
         "fr": (
             "38747",
@@ -84,8 +92,8 @@ _REQUIRED_SNIPPETS: dict[str, dict[str, tuple[str, ...]]] = {
         "fr": ("compte 6 personnes", "L'effectif est de 6"),
     },
     "film-simulation": {
-        "en": (FILM_FRAMING_EN, "not the real departure", "15 May 2027"),
-        "fr": (FILM_FRAMING_FR, "pas le vrai départ", "15 mai 2027"),
+        "en": (FILM_FRAMING_EN, "not the real departure", "not to a live position", DEPARTURE["en"]),
+        "fr": (FILM_FRAMING_FR, "pas le vrai départ", "non à une position en direct", DEPARTURE["fr"]),
     },
 }
 _ABSENT_SNIPPETS: dict[str, tuple[str, ...]] = {
@@ -269,6 +277,13 @@ def _check_passage(passage: KnowledgePassage) -> None:
                 )
         for sentence in _sentences(text):
             _check_sentence(passage.id, language, sentence)
+    if passage.id == "official-departure" and (
+        passage.title_en != "Planned departure"
+        or passage.title_fr != "Départ envisagé"
+        or passage.text_en != DEPARTURE["en"]
+        or passage.text_fr != DEPARTURE["fr"]
+    ):
+        raise ValueError("official-departure needs the complete conditional wording only")
     for language, snippets in _REQUIRED_SNIPPETS.get(passage.id, {}).items():
         text = passage.text_en if language == "en" else passage.text_fr
         for snippet in snippets:
@@ -281,6 +296,8 @@ def _check_passage(passage: KnowledgePassage) -> None:
 
 
 def _check_sentence(passage_id: str, language: str, sentence: str) -> None:
+    if unsafe_departure(sentence):
+        raise ValueError(f"{passage_id} {language} has an unconfirmed departure claim")
     folded = sentence.casefold()
     if "2026" in sentence and "virtual simulation" not in folded and (
         "simulation virtuelle" not in folded

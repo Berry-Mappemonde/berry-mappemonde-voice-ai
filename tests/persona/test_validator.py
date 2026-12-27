@@ -2,7 +2,8 @@
 
 import pytest
 
-from voice_ai.persona.guard import MONEY_REFUSALS
+from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
+from voice_ai.persona.guard import MONEY_REFUSALS, guard_spoken_reply
 from voice_ai.persona.validator import PersonaConsistencyValidator, spoken_numbers
 
 VALID = PersonaConsistencyValidator()
@@ -20,9 +21,8 @@ def test_grouped_and_plain_official_figures_pass():
         ("en", "The official route is 38 747 nautical miles."),
         ("fr", "La route officielle fait 38 747 milles nautiques."),
         ("fr", "La route officielle fait 38747 milles nautiques."),
-        ("en", "The official departure is 15 May 2027."),
-        ("en", "The official departure is 2027-05-15."),
-        ("fr", "Le départ officiel est le 15 mai 2027."),
+        *DEPARTURE.items(),
+        *MARITIME_DEPARTURE.items(),
         ("en", "The crew is 6."),
         ("fr", "L'équipage compte 6 personnes sur le pont."),
         (
@@ -144,3 +144,28 @@ def test_empty_and_non_text_and_unknown_category_are_rejected():
         VALID.validate(None, language="en")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="unsupported category"):
         VALID.validate("The sea is calm.", language="en", category="billing")
+
+
+@pytest.mark.parametrize(
+    "lang,line",
+    [
+        ("en", "The official departure is 15 May 2027."),
+        ("fr", "Le départ officiel est le 15 mai 2027."),
+        ("en", "2027-05-15."),
+        ("fr", "Le quinze mai."),
+        ("en", "Departure is envisaged from 15 May 2027."),
+        ("fr", "Le départ de La Rochelle est envisagé à partir du 15 mai 2027."),
+        ("en", "We leave on the day the boat is financed."),
+        ("fr", "Nous partirons le jour du financement."),
+        ("en", "Departure from La Rochelle is at 12:00 UTC."),
+        ("fr", "Le départ est à midi UTC."),
+        ("fr", "Le bateau est déjà parti."),
+        ("en", "The boat has left."),
+        ("fr", "Le bateau est financé."),
+        ("en", "The boat is fully financed."),
+    ],
+)
+def test_planning_date_never_confirms_departure_or_financing(lang, line):
+    assert "departure_date" in _codes(line, lang)
+    assert guard_spoken_reply(line, lang=lang).used_fallback
+    assert guard_spoken_reply(DEPARTURE[lang], lang=lang).text == DEPARTURE[lang]

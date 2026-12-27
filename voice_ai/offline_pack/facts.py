@@ -1,8 +1,8 @@
 """Canonical expedition figures for the offline pack.
 
-P0-3 is fixed here and checked again when the dataset loads:
+The dataset loader checks these figures. The date is a planning reference only.
 
-* official departure ``2027-05-15`` (15 May 2027)
+* departure envisaged from 15 May 2027, once the boat is financed
 * official route ``38747`` nautical miles
 * crew ``6``
 * simulated approach sum ``39384`` nautical miles, which is not the route
@@ -16,12 +16,27 @@ only when a retrieved passage already frames them.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+from voice_ai.offline_pack.bm25 import fold_text
 
 OFFICIAL_DEPARTURE_DATE = "2027-05-15"
 OFFICIAL_DEPARTURE_DAY = 15
 OFFICIAL_DEPARTURE_MONTH = 5
 OFFICIAL_DEPARTURE_YEAR = 2027
+
+# These complete sentences are the only spoken forms of the planning date.
+DEPARTURE = {
+    "en": "Departure is envisaged from 15 May 2027, once the boat is financed.",
+    "fr": "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+}
+MARITIME_DEPARTURE = {
+    "en": "Departure from La Rochelle is envisaged from 15 May 2027, once the boat is financed.",
+    "fr": "Le départ de La Rochelle est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+}
+DATE_UNSET = {"en": "The date has not been set.", "fr": "La date n’est pas fixée."}
+
 OFFICIAL_ROUTE_NM = 38747
 OFFICIAL_CREW_COUNT = 6
 SIMULATED_APPROACH_NM = 39384
@@ -32,6 +47,37 @@ BOAT = "Berry-Mappemonde"
 VESSEL = "catamaran"
 FILM_FRAMING_EN = "2026 virtual simulation"
 FILM_FRAMING_FR = "simulation virtuelle de 2026"
+
+
+# A number on the allow-list is not evidence of a departure. Match the
+# entire sentence so a fixed date cannot borrow a condition from another one.
+_DEPARTURE_LINES = {
+    fold_text(line) for lines in (DEPARTURE, MARITIME_DEPARTURE) for line in lines.values()
+}
+_REFERENCE_DATE = re.compile(
+    r"\b(?:(?:15|quinze|fifteen|fifteenth)(?: of)? (?:mai|may)|may (?:15|fifteenth)|"
+    r"2027 0?5 15|(?:15 0?5|0?5 15) 2027)\b"
+)
+_DEPARTURE_CLAIM = re.compile(
+    r"\b(?:departure(?: date| day| from la rochelle)? (?:is|will|was|on|at|set|confirmed)|"
+    r"depart(?: officiel| de la rochelle)? (?:est|sera|le|au|a|prevu|fixe|confirme)|"
+    r"(?:departure|depart|partons|partira|partirons|part le|quitte|leave|leaves|set sail|"
+    r"sets sail|sail|departs|appareillons)\b.*(?:\d+|utc|financ\w*|funded|today|demain|tomorrow)|"
+    r"(?:date is|date est) (?:set|fixed|confirmed|fixee|confirmee)|"
+    r"(?:we|the boat|the expedition) (?:have |has |already )*(?:left|departed|set sail)|"
+    r"(?:bateau|expedition|nous|on) (?:est |sommes |a |deja )*(?:parti\w*|quitte|appareille)|"
+    r"(?:boat|it|financing|funding) (?:is|has been|s) (?:already |fully )*"
+    r"(?:financed|funded|secured|confirmed)|"
+    r"(?:bateau|financement|c) est (?:deja |entierement )*(?:finance|acquis|confirme|assure))\b"
+)
+
+
+def unsafe_departure(sentence: str) -> bool:
+    """Reject an unqualified date or a claim that the plan has become reality."""
+    words = fold_text(sentence)
+    if words in _DEPARTURE_LINES:
+        return False
+    return bool(_REFERENCE_DATE.search(words) or _DEPARTURE_CLAIM.search(words))
 
 
 def official_facts() -> dict[str, Any]:

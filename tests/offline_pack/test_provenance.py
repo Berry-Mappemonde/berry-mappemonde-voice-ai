@@ -17,20 +17,15 @@ REPORT = ROOT / "docs/enterprise-ai/passage-sources.md"
 def test_public_catalog_matches_report(knowledge):
     assert knowledge.schema_version == 2
     assert len(knowledge.passages) == 53
-    assert {p.date for p in knowledge.passages} == {"2026-12-02"}
+    corrected = {"official-departure", "stop-la-rochelle", "film-simulation", "hackathon-deadline"}
     for p in knowledge.passages:
+        assert p.date == ("2026-12-27" if p.id in corrected else "2026-12-02")
+        assert p.status == ("validated" if p.id in corrected and p.source else "draft")
         assert date.fromisoformat(p.date).isoformat() == p.date
     unknown = {p.id for p in knowledge.passages if p.source == ""}
     assert len(unknown) == 20
     missing = REPORT.read_text(encoding="utf-8").split("## Missing evidence")[1]
     assert unknown == {p.id for p in knowledge.passages if f"`{p.id}`" in missing}
-    assert {p.id for p in knowledge.passages if p.status == "superseded"} == {
-        "official-departure",
-        "film-simulation",
-        "hackathon-deadline",
-        "stop-la-rochelle",
-    }
-    assert all(p.status in {"draft", "superseded"} for p in knowledge.passages)
 
 
 def test_sources_resolve_to_the_right_records(knowledge):
@@ -131,3 +126,17 @@ def test_unproven_source_never_validated_and_legacy_never_invents_metadata(tmp_p
     legacy = load_knowledge(str(path))
     assert legacy.schema_version == 1
     assert all(not p.source and not p.date and p.status == "draft" for p in legacy.passages)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["official-departure", "stop-la-rochelle", "film-simulation", "hackathon-deadline"],
+)
+def test_loader_rejects_unconditional_dates(tmp_path, key):
+    data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    card = next(item for item in data["passages"] if item["id"] == key)
+    card["text_en"] = card["text_en"].replace(", once the boat is financed", "")
+    path = tmp_path / "missing-condition.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_knowledge(str(path))

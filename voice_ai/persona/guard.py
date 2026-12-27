@@ -22,13 +22,18 @@ from voice_ai.money_patterns import FRENCH_DONATION_PATTERNS
 from voice_ai.naviguide.spoken_guard import NO_NUMBER_FILTER, spelled_numbers_to_digits
 from voice_ai.naviguide_ext.guard import SpokenGuardResult
 from voice_ai.naviguide_ext.guard import guard_spoken_reply as _filter_spoken_reply
+from voice_ai.offline_pack.bm25 import fold_text
 from voice_ai.offline_pack.dataset import load_knowledge
 from voice_ai.offline_pack.facts import (
+    DATE_UNSET,
+    DEPARTURE,
+    MARITIME_DEPARTURE,
     OFFICIAL_CREW_COUNT,
     OFFICIAL_DEPARTURE_DATE,
     OFFICIAL_ROUTE_NM,
     SIMULATED_APPROACH_NM,
     official_facts,
+    unsafe_departure,
 )
 from voice_ai.persona.prompts import normalize_language, system_prompt
 
@@ -172,6 +177,37 @@ def refuse_money(text: str, *, language: str | None = None) -> str | None:
     return MONEY_REFUSALS[lang]
 
 
+def departure_answer(text: str, language: str) -> str | None:
+    """Answer from the approved plan, independently of the simulation clock."""
+    words = fold_text(text)
+    lang = normalize_language(language)
+    if re.search(r"\b(?:financee?|financement|financed|funded|funding|financing)\b", words):
+        return {
+            "en": "I have no confirmation of boat financing.",
+            "fr": "Je n’ai pas de confirmation du financement du bateau.",
+        }[lang] + " " + DEPARTURE[lang]
+    if re.search(
+        r"\b(?:d ou (?:partez|part|partira)|port de depart|where (?:do|does|will|are) "
+        r".*(?:leave|leaving|sail|sailing|depart|departing)|departure port|port of departure)\b", words
+    ):
+        return MARITIME_DEPARTURE[lang]
+    if re.search(
+        r"\b(?:deja parti\w*|est (?:il )?parti|(?:has|have) .*(?:left|departed|set sail))\b",
+        words,
+    ):
+        return {
+            "en": "I have no confirmation of departure. We are in simulation mode.",
+            "fr": "Je n’ai pas de confirmation du départ. Nous sommes en simulation.",
+        }[lang]
+    if re.search(
+        r"\b(?:15 (?:mai|may)|may 15|quinze mai|fifteenth of may|date de depart|departure date|"
+        r"partez vous|vous partez|quand part\w*|(?:when|are you) .*(?:leav\w*|depart\w*|sail\w*))\b",
+        words,
+    ):
+        return f"{DATE_UNSET[lang]} {DEPARTURE[lang]}"
+    return None
+
+
 def answer_caller(caller_text: str, *, language: str, llm: LanguageModel) -> str:
     """Answer one caller turn. Money requests never reach ``llm``."""
     if not isinstance(caller_text, str):
@@ -179,7 +215,11 @@ def answer_caller(caller_text: str, *, language: str, llm: LanguageModel) -> str
     refusal = refuse_money(caller_text, language=language)
     if refusal is not None:
         return refusal
-    return llm.complete(system=system_prompt(language), user=caller_text)
+    planned = departure_answer(caller_text, language)
+    if planned is not None:
+        return planned
+    reply = llm.complete(system=system_prompt(language), user=caller_text)
+    return guard_spoken_reply(reply, lang=normalize_language(language)).text
 
 
 class Captain:
@@ -253,7 +293,7 @@ _FILM_NOTE_FR = (
 def verified_expedition_facts(extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Official P0-3 table for a free reply, plus retrieved offline-pack facts.
 
-    Departure is 15 May 2027, the route is 38747 nautical miles, the crew is
+    Departure is conditional on financing, the route is 38747 nautical miles, the crew is
     6, and the verified leg count is 20. Stopover names come from the local
     pack. ``39384`` stays the 2026 virtual-simulation approach sum and is not
     written over the official route. Keys in ``extra`` add retrieved figures
@@ -432,8 +472,13 @@ def _decimal_point(text: str, index: int) -> bool:
 
 
 def _misframed(sentence: str) -> bool:
+    if unsafe_departure(sentence):
+        return True
     figures = _figures(sentence)
     folded = _fold_frame(sentence)
+    if re.search(r"\b(?:today,? the boat is|aujourd'hui,? le bateau est)\b", folded):
+        if not any(frame in folded for frame in _SIMULATION_FRAMES):
+            return True
     if _presents_simulation_as_route(folded, figures):
         return True
     if "2026" in figures and not any(frame in folded for frame in _SIMULATION_FRAMES):

@@ -139,11 +139,15 @@ def test_every_spoken_sentence_frames_p0_3_numbers(knowledge):
 
 def test_departure_crew_and_film_use_the_official_wording(knowledge):
     departure = knowledge.passage("official-departure")
-    assert "15 May 2027" in departure.text_en
-    assert "2027-05-15" in departure.text_en
-    assert "real departure" in departure.text_en
-    assert "15 mai 2027" in departure.text_fr
-    assert "départ réel" in departure.text_fr
+    assert departure.title_en == "Planned departure"
+    assert departure.title_fr == "Départ envisagé"
+    assert departure.text_en == "Departure is envisaged from 15 May 2027, once the boat is financed."
+    assert departure.text_fr == (
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé."
+    )
+    port = knowledge.passage("stop-la-rochelle")
+    assert port.text_en == departure.text_en.replace("Departure", "Departure from La Rochelle")
+    assert port.text_fr == departure.text_fr.replace("départ", "départ de La Rochelle")
     assert "2026" not in departure.text_en
     assert "39384" not in departure.text_en
     crew = knowledge.passage("official-crew")
@@ -155,13 +159,15 @@ def test_departure_crew_and_film_use_the_official_wording(knowledge):
     assert "not the real departure" in film.text_en
     assert "simulation virtuelle de 2026" in film.text_fr
     assert "pas le vrai départ" in film.text_fr
-    assert "15 May 2027" in film.text_en
+    assert departure.text_en in film.text_en
+    assert departure.text_fr in film.text_fr
     assert "38747" not in film.text_en + film.text_fr
     assert "39384" not in film.text_en + film.text_fr
     deadline = knowledge.passage("hackathon-deadline")
     assert "25 January 2027" in deadline.text_en
     assert "not the departure" in deadline.text_en
-    assert "15 May 2027" in deadline.text_en
+    assert deadline.text_en.endswith(departure.text_en)
+    assert deadline.text_fr.endswith(departure.text_fr)
     assert "25 janvier 2027" in deadline.text_fr
     assert "n'est pas le départ" in deadline.text_fr
 
