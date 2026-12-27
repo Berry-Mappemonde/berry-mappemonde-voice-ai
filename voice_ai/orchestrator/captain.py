@@ -1,8 +1,8 @@
 """One Captain for a single call.
 
 Money requests are refused by the persona gate before any language model
-runs. A request for the crew opens a warm ticket the same way, with no model
-call. Other questions use a Track 1 tool when the utterance names one, and
+runs. A request for the crew is handled the same way, with no model call: a live
+transfer, or a question about passing on the caller's number for a callback. Other questions use a Track 1 tool when the utterance names one, and
 otherwise the fallback model. A free question is grounded on the local
 offline pack: BM25 picks the top passages, and the spoken guard keeps only
 verified expedition figures. Email addresses and phone numbers are removed
@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -25,22 +26,23 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from voice_ai.actions import (
     FillerLineProvider,
-    HandoffRejected,
-    HandoffTicket,
     MockHandoffManager,
     MockSmsSender,
     SmsDelivery,
     SmsLinkError,
     allowlisted_url,
 )
+from voice_ai.actions.callback_notes import CallbackNotes
 from voice_ai.actions.redact import redact_pii
 from voice_ai.app.language import language_intent
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.signatures import install_secret_redaction, mask_card_runs
+from voice_ai.compliance.opt_out import fold
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.llm import build_llm_from_env, outer_timeout_seconds
 from voice_ai.narration import DetourTurn, EventBus, LiveNarration, NarrationEvent, NarrationState
@@ -109,10 +111,91 @@ _NO_SMS = {
     "en": "I can send the public expedition page when I have a phone number for this call.",
     "fr": "Je peux envoyer la page publique de l'expédition quand j'ai un numéro pour cet appel.",
 }
-_HANDOFF_ACK = {
-    "en": "Captain speaking. I will leave a callback note for the crew.",
-    "fr": "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage.",
+# A callback note gives the crew the caller's number, so he asks first.
+CALLBACK_ASK = {
+    "en": "May I give the crew your phone number so they can call you back? Please say yes or no.",
+    "fr": (
+        "Puis-je donner votre numéro de téléphone à l'équipage pour qu'il vous rappelle ? "
+        "Répondez par oui ou par non."
+    ),
 }
+CALLBACK_SENT = {
+    "en": (
+        "Thank you. I've sent the crew a callback note with your number. "
+        "I can't promise when they will call."
+    ),
+    "fr": (
+        "Merci. J'ai envoyé à l'équipage une note de rappel avec votre numéro. "
+        "Je ne peux pas promettre quand il vous rappellera."
+    ),
+}
+CALLBACK_NO = {
+    "en": "All right. I won't give the crew your number.",
+    "fr": "Très bien. Je ne donne pas votre numéro à l'équipage.",
+}
+CALLBACK_UNCLEAR = {
+    "en": (
+        "I didn't hear a clear yes, so I won't give the crew your number. "
+        "If you want a callback, just ask me again."
+    ),
+    "fr": (
+        "Je n'ai pas entendu un oui clair, donc je ne donne pas votre numéro à l'équipage. "
+        "Si vous voulez être rappelé, demandez-le-moi encore."
+    ),
+}
+CALLBACK_UNSURE = {
+    "en": "I'm sorry, I couldn't confirm that your callback note was sent.",
+    "fr": "Je suis désolé, je n'ai pas pu confirmer l'envoi de votre note de rappel.",
+}
+CALLBACK_LIMIT = {
+    "en": "I can't take another callback note today.",
+    "fr": "Je ne peux plus prendre de note de rappel aujourd'hui.",
+}
+CALLBACK_UNAVAILABLE = {
+    "en": "I can't take a callback note on this call.",
+    "fr": "Je ne peux pas prendre de note de rappel pendant cet appel.",
+}
+# Added to the "forget me" reply. The app cannot delete an email it has sent.
+CREW_HAS_NOTE = {
+    "en": (
+        "The crew already has your callback note, with your phone number. "
+        "To have it deleted, please write to the association."
+    ),
+    "fr": (
+        "L'équipage a déjà votre note de rappel, avec votre numéro. "
+        "Pour la faire effacer, écrivez à l'association."
+    ),
+}
+CREW_MAY_HAVE_NOTE = {
+    "en": (
+        "The crew may already have your callback note, with your phone number. "
+        "To have it deleted, please write to the association."
+    ),
+    "fr": (
+        "L'équipage a peut-être déjà votre note de rappel, avec votre numéro. "
+        "Pour la faire effacer, écrivez à l'association."
+    ),
+}
+_ANSWER_SECONDS = 30.0
+_YES_WORD = (
+    r"(?:yes|yeah|yep|sure|of course|absolutely|certainly|definitely|ok|okay|oui|ouais|d accord"
+    r"|bien sur|absolument|volontiers|tout a fait|avec plaisir)"
+)
+_YES_MORE = (
+    r"(?:please|captain|thanks|thank you|go ahead|please do|that s fine|call me back"
+    r"|(?:they|the crew) can call me back|you (?:can|may)"
+    r"(?: give (?:them|the crew|it to them) ?(?:my (?:phone )?number)?)?"
+    r"|give (?:them|the crew) my (?:phone )?number"
+    r"|s il (?:vous|te) plait|capitaine|merci|allez y|vas y|rappelez moi"
+    r"|(?:vous pouvez|tu peux)(?: (?:leur )?donner mon numero(?: a l equipage)?)?"
+    r"|donnez (?:leur )?mon numero)"
+)
+# The whole answer has to be a yes: "yes but not now" is not one.
+_CLEAR_YES = re.compile(
+    rf"(?:{_YES_WORD}|go ahead|please do|you (?:can|may)|allez y|vas y|vous pouvez|tu peux)"
+    rf"(?: (?:{_YES_WORD}|{_YES_MORE}))*"
+)
+_CLEAR_NO = re.compile(r"(?:no|nope|non|don t|dont|do not|never|ne|n|surtout pas|pas la peine)\b.*")
 _CREW_TRANSFER_ACK = {
     "en": "I'll put you through to the crew.",
     "fr": "Je vous passe l'équipage.",
@@ -247,6 +330,10 @@ def _redact_model_history(history: list[dict[str, str]]) -> list[dict[str, str]]
     return redacted
 
 
+def _is_clear_yes(text: str) -> bool:
+    return "?" not in text and _CLEAR_YES.fullmatch(fold(text)) is not None
+
+
 def _same_speech(left: str, right: str) -> bool:
     return left.strip() == right.strip()
 
@@ -276,7 +363,6 @@ class CaptainTurn:
     transparency: dict[str, Any]
     model_transparency: dict[str, Any]
     sms: SmsDelivery | None
-    handoff: HandoffTicket | None
     filler: str | None
     fraud_allowed: bool
     fraud_reasons: tuple[str, ...]
@@ -297,7 +383,6 @@ class _Draft:
     transparency: dict[str, Any] | None = None
     model_transparency: dict[str, Any] | None = None
     sms: SmsDelivery | None = None
-    handoff: HandoffTicket | None = None
     filler: str | None = None
     start_narration: bool = False
     grounding: RetrievalResult | None = None
@@ -342,6 +427,7 @@ class CaptainOrchestrator:
         sessions: SessionReconnectManager | None = None,
         sms: MockSmsSender | None = None,
         handoff: MockHandoffManager | None = None,
+        notes: CallbackNotes | None = None,
         fillers: FillerLineProvider | None = None,
         anti_fraud: AntiFraudGuard | None = None,
         registry: ToolRegistry | None = None,
@@ -397,7 +483,13 @@ class CaptainOrchestrator:
         )
         self.registry = registry if registry is not None else captain_registry()
         self.sms = sms if sms is not None else MockSmsSender()
+        # In-memory tickets, used by the demo page only. Phone calls use ``notes``.
         self.handoff = handoff if handoff is not None else MockHandoffManager()
+        self.notes = notes if notes is not None else CallbackNotes()
+        # Set while "May I give the crew your number?" is open: the time until which a
+        # yes counts, or 0 when the caller may not have heard the question.
+        self.answer_by: float | None = None
+        self._crew_has_note: str | None = None
         self.fillers = fillers if fillers is not None else FillerLineProvider()
         self.anti_fraud = anti_fraud if anti_fraud is not None else AntiFraudGuard(
             salt=self._caller_salt
@@ -460,6 +552,7 @@ class CaptainOrchestrator:
             sessions=self.sessions,
             sms=self.sms,
             handoff=self.handoff,
+            notes=self.notes,
             fillers=self.fillers,
             anti_fraud=self.anti_fraud,
             registry=self.registry,
@@ -541,7 +634,7 @@ class CaptainOrchestrator:
         """Answer one barge-in. A payment request never reaches the model.
 
         A request for the crew announces a live transfer when the relay can
-        provide one, otherwise it opens a warm ticket. Email addresses and
+        provide one, otherwise he asks to pass on the number for a callback. Email addresses and
         phone numbers are redacted before model input and storage.
         ``commit`` False leaves history to the caller. ``history_override`` is
         the history the model sees, without the current user turn.
@@ -555,16 +648,16 @@ class CaptainOrchestrator:
         if not handoff_allowed:
             sms_to = None
         decision = self.anti_fraud.inspect(self._limit_key or caller_id, text)
-        if is_money_request(text):
-            draft = self._refuse_money(
-                text,
-                call_id=call_id,
-                sms_to=sms_to,
-                handoff_allowed=handoff_allowed,
-                browser=browser,
-            )
+        answer_by, self.answer_by = self.answer_by, None
+        if answer_by is not None and _is_clear_yes(text):
+            # First, because "vous pouvez donner mon numéro" also sounds like a gift.
+            draft = await self._send_callback_note(answer_by, sms_to)
+        elif is_money_request(text):
+            draft = self._refuse_money(text, call_id=call_id, sms_to=sms_to, browser=browser)
         elif not decision.allowed:
             draft = self._blocked()
+        elif answer_by is not None:
+            draft = self._no_callback(text, sms_to)
         elif language_only_request(text):
             draft = self._language_ack(text)
         elif (
@@ -583,13 +676,12 @@ class CaptainOrchestrator:
         ):
             draft = self._forgotten_no_contact()
         elif wants_handoff(text):
-            draft = self._crew_handoff(
-                text,
-                call_id=call_id,
-                sms_to=sms_to,
-                handoff_allowed=handoff_allowed,
-                crew_transfer_available=crew_transfer_available,
-            )
+            if handoff_allowed and crew_transfer_available and not wants_callback(text):
+                draft = self._crew_line(_CREW_TRANSFER_ACK, crew_transfer=True)
+            elif browser:
+                draft = self._crew_line(_NO_BROWSER_HANDOFF)
+            else:
+                draft = self._ask_for_callback(sms_to)
         elif unavailable_topic(text):
             draft = self._unavailable()
         elif wants_public_link(text):
@@ -620,6 +712,7 @@ class CaptainOrchestrator:
         """
 
         self.forgotten = True
+        self.answer_by = None
         # Hidden numbers share one limit, which says nothing about this caller.
         if self._limit_key is None and self.caller_key is not None:
             self._limit_key = f"forgotten-{secrets.token_hex(16)}"
@@ -643,7 +736,7 @@ class CaptainOrchestrator:
                 hash_caller_id(caller_id, salt=self._caller_salt)
             ),
             "reconnect copies": lambda: self.sessions.forget(call_id, caller_hash=self.caller_key),
-            "callback notes": lambda: self.handoff.forget(call_id=call_id, callback_number=number),
+            "crew tickets": lambda: self.handoff.forget(call_id=call_id, callback_number=number),
         }
         if number is not None:
             steps["abuse counters"] = lambda: self.anti_fraud.forget(
@@ -660,6 +753,10 @@ class CaptainOrchestrator:
             await asyncio.to_thread(self.sms.forget, call_id=call_id, to=number)
         except Exception:  # noqa: BLE001 - as above
             failed.append("texts")
+        if self.caller_key is not None:
+            # May wait for a note that is being sent, to say truly who has it.
+            note = await self.notes.forget(self.caller_key)
+            self._crew_has_note = note or self._crew_has_note
         if failed:
             # The error text could contain the number or a path. It is not logged.
             logger.error("forget-me request failed for: %s", ", ".join(failed))
@@ -670,10 +767,13 @@ class CaptainOrchestrator:
     def forget_reply(self, worked: bool) -> str:
         """What the Captain says once ``forget_caller`` has returned."""
 
-        if not worked:
-            return FORGET_FAILED[self.language]
         found_all = self.caller_key is not None
-        return (FORGOTTEN if found_all else FORGOTTEN_HIDDEN_NUMBER)[self.language]
+        reply = FORGOTTEN if found_all else FORGOTTEN_HIDDEN_NUMBER
+        spoken = (reply if worked else FORGET_FAILED)[self.language]
+        if self._crew_has_note is None:
+            return spoken
+        crew = CREW_HAS_NOTE if self._crew_has_note == "sent" else CREW_MAY_HAVE_NOTE
+        return f"{spoken} {crew[self.language]}"
 
     def record_turn(self, role: str, content: str) -> None:
         """Add one line to the call history, unless the caller asked to be forgotten."""
@@ -709,6 +809,7 @@ class CaptainOrchestrator:
         self.history = [
             {"role": turn.role, "content": turn.content} for turn in snapshot.history
         ]
+        self.reopen_callback_question()
         self.narration = self._open_narration(short)
         await self._align(snapshot.cursor)
         return True
@@ -800,12 +901,10 @@ class CaptainOrchestrator:
         *,
         call_id: str,
         sms_to: str | None,
-        handoff_allowed: bool,
         browser: bool,
     ) -> _Draft:
         spoken = self._persona.reply(text)
         delivery = None if refuses_text(text) else self._send_link(call_id, sms_to)
-        ticket = self._open_handoff(text, call_id, sms_to) if handoff_allowed else None
         if delivery is not None:
             spoken = f"{spoken} {_SMS_NOTE[self.language]}"
         if self.forgotten and not browser:
@@ -820,40 +919,73 @@ class CaptainOrchestrator:
             transparency=transparency,
             model_transparency=transparency,
             sms=delivery,
-            handoff=ticket,
         )
 
-    def _crew_handoff(
-        self,
-        text: str,
-        *,
-        call_id: str,
-        sms_to: str | None,
-        handoff_allowed: bool,
-        crew_transfer_available: bool,
-    ) -> _Draft:
-        """Handle a crew request before the model."""
+    def _crew_line(self, line: Mapping[str, str], *, crew_transfer: bool = False) -> _Draft:
+        """Say one fixed line about the crew, without the model."""
 
-        ticket = None
-        crew_transfer = handoff_allowed and crew_transfer_available and not wants_callback(text)
-        if crew_transfer:
-            spoken = _CREW_TRANSFER_ACK[self.language]
-        elif handoff_allowed:
-            ticket = self._open_handoff(text, call_id, sms_to)
-            spoken = _HANDOFF_ACK[self.language]
-            logger.info("crew handoff language=%s", self.language)
-        else:
-            spoken = _NO_BROWSER_HANDOFF[self.language]
-        guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
+        guard = guard_spoken_reply(
+            line[self.language], verified_expedition_facts(), lang=self.language
+        )
         transparency = _mark(guard.text, source="handoff", model=None, engine="handoff")
         return _Draft(
             text=guard.text,
             guard=guard,
             transparency=transparency,
             model_transparency=transparency,
-            handoff=ticket,
             crew_transfer=crew_transfer,
         )
+
+    def _ask_for_callback(self, number: str | None) -> _Draft:
+        """Ask before the caller's number goes to the crew."""
+
+        if not self.notes.ready or number is None or self.caller_key is None:
+            return self._crew_line(CALLBACK_UNAVAILABLE)
+        if not self.notes.open_to(self.caller_key):
+            return self._crew_line(CALLBACK_LIMIT)
+        self.answer_by = 0.0
+        return self._crew_line(CALLBACK_ASK)
+
+    async def _send_callback_note(self, answer_by: float, number: str | None) -> _Draft:
+        """After a clear yes: send the note, or ask again if the question was not heard."""
+
+        if monotonic() >= answer_by or number is None or self.caller_key is None:
+            return self._ask_for_callback(number)
+        result = await self.notes.send(self.caller_key, number, self.language)
+        if result in ("sent", "unsure"):
+            self._crew_has_note = result
+        line = {"sent": CALLBACK_SENT, "limit": CALLBACK_LIMIT}.get(result, CALLBACK_UNSURE)
+        return self._crew_line(line)
+
+    def _no_callback(self, text: str, number: str | None) -> _Draft:
+        """Any answer but a clear yes: nothing is sent and nothing is kept."""
+
+        if _CLEAR_NO.fullmatch(fold(text)):
+            return self._crew_line(CALLBACK_NO)
+        if wants_handoff(text):
+            return self._ask_for_callback(number)
+        return self._crew_line(CALLBACK_UNCLEAR)
+
+    def callback_question_said(self) -> None:
+        """The whole question went out: a yes counts from now on, for a short time."""
+
+        if self.answer_by is not None:
+            self.answer_by = monotonic() + _ANSWER_SECONDS
+
+    def callback_question_cut(self, heard: str) -> None:
+        """The caller spoke over him. A yes counts only if the question was heard."""
+
+        question = CALLBACK_ASK[self.language].split("?")[0]
+        if self.answer_by is not None and fold(question) not in fold(heard):
+            self.answer_by = 0.0
+
+    def reopen_callback_question(self) -> None:
+        """After a dropped line, a yes makes him ask again. It does not send."""
+
+        if self.history and self.history[-1]["role"] == "assistant":
+            last = fold(self.history[-1]["content"])
+            if last and fold(CALLBACK_ASK[self.language]).startswith(last):
+                self.answer_by = 0.0
 
     def _blocked(self) -> _Draft:
         spoken = _BLOCKED[self.language]
@@ -1196,32 +1328,6 @@ class CaptainOrchestrator:
             logger.info("sms link was not recorded")
             return None
 
-    def _open_handoff(self, text: str, call_id: str, sms_to: str | None) -> HandoffTicket | None:
-        if not wants_handoff(text):
-            return None
-        return self.open_crew_callback(
-            call_id=call_id,
-            language=self.language,
-            summary=redact_stored_text(text),
-            callback_number=sms_to,
-        )
-
-    def open_crew_callback(
-        self, *, call_id: str, language: str, summary: str, callback_number: str | None
-    ) -> HandoffTicket | None:
-        """Record a callback for an already recognized crew request."""
-        try:
-            return self.handoff.open_ticket(
-                call_id=call_id,
-                language=language,
-                reason="human_requested",
-                summary=summary,
-                callback_number=callback_number,
-            )
-        except (HandoffRejected, ValueError):
-            logger.info("handoff ticket was not recorded")
-            return None
-
     def _detour(self, question: str, answer: str) -> DetourTurn | None:
         narration = self.narration
         if self.forgotten or narration is None or not question.strip() or not answer.strip():
@@ -1283,7 +1389,6 @@ class CaptainOrchestrator:
             transparency=transparency,
             model_transparency=draft.model_transparency or transparency,
             sms=draft.sms,
-            handoff=draft.handoff,
             filler=draft.filler,
             fraud_allowed=decision.allowed,
             fraud_reasons=decision.reasons,

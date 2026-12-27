@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
+from voice_ai.actions.callback_notes import CallbackNotes
 from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.relay import CallTokenStore
@@ -119,6 +120,7 @@ def create_captain_app(
             snapshot_dir=snapshot_dir,
             llm=provider,
             sms=sms_sender_from_env(),
+            notes=CallbackNotes.from_env(),
             retriever=OfflineKnowledgeRetriever(),
             ground_prompts=True,
         )
@@ -301,18 +303,6 @@ def create_captain_app(
             return None
         return call_sid, transfer
 
-    def crew_callback(call_sid: str, transfer: CrewTransfer) -> Response:
-        if transfer.caller is None:
-            # The caller asked to be forgotten in a later call: leave no note.
-            return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
-        captain.open_crew_callback(
-            call_id=call_sid,
-            language=transfer.language,
-            summary=transfer.summary,
-            callback_number=transfer.callback_number,
-        )
-        return Response(content=build_crew_hangup_twiml(callback=True), media_type="text/xml")
-
     @application.post(CREW_TRANSFER_ACTION)
     async def crew_transfer_endpoint(request: Request) -> Response:
         form = await _require_twilio_signature(request)
@@ -343,7 +333,9 @@ def create_captain_app(
             xml = None
         if xml is None:
             finish_transfer(call_sid)
-            return crew_callback(call_sid, transfer)
+            return Response(
+                content=build_crew_hangup_twiml(unavailable=True), media_type="text/xml"
+            )
         transfer.dial_started = True
         return Response(content=xml, media_type="text/xml")
 
@@ -352,10 +344,11 @@ def create_captain_app(
         form = await _require_twilio_signature(request)
         match = find_crew_transfer(form)
         if match is not None and match[1].dial_started:
-            call_sid, transfer = match
-            finish_transfer(call_sid)
+            finish_transfer(match[0])
             if form.get("DialCallStatus") in ("no-answer", "busy", "failed", "canceled"):
-                return crew_callback(call_sid, transfer)
+                # The Captain is gone, so nobody can ask for a yes: leave no note.
+                xml = build_crew_hangup_twiml(unavailable=True)
+                return Response(content=xml, media_type="text/xml")
         return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
 
     @application.websocket("/ws")

@@ -160,8 +160,6 @@ class CrewTransfer:
     caller: str | None
     called_number: str
     language: str
-    summary: str
-    callback_number: str | None
     call_usage: CallUsage
     expiry_timer: asyncio.TimerHandle = field(init=False)
     dial_started: bool = False
@@ -170,14 +168,12 @@ class CrewTransfer:
 
     @property
     def expires_at(self) -> float:
-        # Keep the callback context through ringing and result webhook delivery.
+        # Keep the transfer through ringing and result webhook delivery.
         return self.deadline_at + 60
 
     def forget_caller(self) -> None:
         """Keep the transfer and its usage slot, without the caller's data."""
         self.caller = None
-        self.summary = ""
-        self.callback_number = None
 
 
 def finish_crew_transfer(crew_transfers: dict[str, CrewTransfer], call_sid: str) -> None:
@@ -405,7 +401,8 @@ class CaptainRelaySession:
             return
         if _may_be_forget_request(voice):
             # It may be a request to be forgotten, so nothing else happens here: no
-            # transfer, no ticket, no text, no model, and the words are not kept.
+            # transfer, no note, no text, no model, and the words are not kept.
+            self.orchestrator.answer_by = None
             self._say_fixed(websocket, FORGET_HELP[self.orchestrator.language], resume_film)
             return
         if self._welcome_menu and menu_selects_story(voice):
@@ -432,6 +429,7 @@ class CaptainRelaySession:
         if self.preferences is not None and detect_opt_out(dtmf=digit).opted_out:
             await self._forget_caller(websocket, await self._stop_speaking())
             return
+        self.orchestrator.answer_by = None
         if not self._welcome_menu or self.preferences is None:
             return
         if self._stream_task is not None and not self._stream_task.done():
@@ -558,6 +556,7 @@ class CaptainRelaySession:
             _log_speech_timing(message, heard, self.language, narrating=was_narrating)
         except Exception:
             logger.debug("speech timing was not logged", exc_info=True)
+        self.orchestrator.callback_question_cut(heard)
         self._trim_interrupted_reply(heard)
         if was_narrating:
             self._rewind_narration(heard)
@@ -613,6 +612,7 @@ class CaptainRelaySession:
             and turn.story_duration is None
             and not turn.start_narration
             and not turn.crew_transfer
+            and self.orchestrator.answer_by is None
         )
         if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
@@ -630,6 +630,7 @@ class CaptainRelaySession:
             # caller may talk over them, even after a money refusal.
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True, **extra)
+        self.orchestrator.callback_question_said()
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:
             self.orchestrator.record_turn("assistant", stored)
@@ -650,8 +651,6 @@ class CaptainRelaySession:
                 caller=self.caller_id,
                 called_number=self._crew_called_number,
                 language=turn.language,
-                summary=redact_stored_text(voice),
-                callback_number=callback_number,
                 call_usage=call_usage,
             )
             transfer.expiry_timer = asyncio.get_running_loop().call_at(
@@ -664,6 +663,10 @@ class CaptainRelaySession:
                 "type": "end",
                 "handoffData": json.dumps({"reasonCode": CREW_TRANSFER_REASON}),
             })
+            return
+        if self.orchestrator.answer_by is not None:
+            # The film waits for the answer.
+            self._resume_after_answer = resume_film
             return
         if self.orchestrator.narration is not None and (resume_film or turn.start_narration):
             self._reply_unsettled = False

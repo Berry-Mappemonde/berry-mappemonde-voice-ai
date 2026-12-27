@@ -9,6 +9,7 @@ import pytest
 from tests.orchestrator.conftest import CALL_ID, CALLER_ID
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.orchestrator.captain import (
+    CALLBACK_UNAVAILABLE,
     MONEY_HISTORY_PLACEHOLDER,
     CaptainOrchestrator,
     redact_stored_text,
@@ -19,8 +20,8 @@ from voice_ai.resilience import PAYMENT_COERCION
 EMAIL = "ada@example.com"
 PHONE = "+15555550123"
 PII_UTTERANCE = f"Please note {EMAIL} or call {PHONE} about the breeze."
-EN_ACK = "Captain speaking. I will leave a callback note for the crew."
-FR_ACK = "Le capitaine à l'appareil. Je laisse une note de rappel pour l'équipage."
+EN_ACK = CALLBACK_UNAVAILABLE["en"]
+FR_ACK = CALLBACK_UNAVAILABLE["fr"]
 
 
 @pytest.mark.asyncio
@@ -39,7 +40,6 @@ async def test_crew_facts_take_the_deterministic_tool_path(
     turn = await orchestrator.handle_utterance(text, caller_id=CALLER_ID, call_id=CALL_ID)
     assert fact in turn.text
     assert turn.tool_name == "get_expedition_facts"
-    assert turn.handoff is None
     assert not orchestrator.handoff.tickets
     assert not turn.llm_invoked
 
@@ -60,7 +60,7 @@ def _blob(value: object) -> str:
         ("Rappelez-moi, s'il vous plaît", "fr", FR_ACK),
     ],
 )
-async def test_crew_requests_open_a_ticket_without_the_model(
+async def test_crew_requests_do_not_reach_the_model_and_keep_nothing(
     orchestrator: CaptainOrchestrator,
     fake_llm: FakeLLMProvider,
     text: str,
@@ -81,18 +81,13 @@ async def test_crew_requests_open_a_ticket_without_the_model(
     assert len(fake_llm.calls) == before
     assert orchestrator.persona_completions == 0
     assert turn.text == ack
-    assert turn.handoff is not None
-    assert turn.handoff.reason == "human_requested"
-    assert turn.handoff.warm is True
-    assert turn.handoff.live_transfer is False
-    assert turn.handoff.language == language
-    assert len(orchestrator.handoff.tickets) == 1
+    assert orchestrator.handoff.tickets == []
     assert orchestrator.history[-2]["content"] == text
     assert orchestrator.history[-1]["content"] == ack
 
 
 @pytest.mark.asyncio
-async def test_handoff_summary_and_history_drop_email_and_phone(
+async def test_a_crew_request_drops_email_and_phone_from_history(
     orchestrator: CaptainOrchestrator,
     fake_llm: FakeLLMProvider,
 ) -> None:
@@ -104,21 +99,12 @@ async def test_handoff_summary_and_history_drop_email_and_phone(
     )
     assert turn.llm_invoked is False
     assert fake_llm.calls == []
-    assert turn.handoff is not None
-    summary = turn.handoff.summary
     stored = _blob(orchestrator.history)
-    assert EMAIL not in summary
-    assert PHONE not in summary
-    assert "@" not in summary
-    assert not any(character.isdigit() for character in summary)
     assert EMAIL not in stored
     assert PHONE not in stored
     assert "[redacted]" in stored
     assert EMAIL not in turn.text
     assert PHONE not in turn.text
-    assert turn.handoff.callback_number is None
-    assert EMAIL not in repr(turn.handoff)
-    assert PHONE not in repr(turn.handoff)
 
 
 @pytest.mark.asyncio
@@ -173,8 +159,7 @@ async def test_money_refusal_still_wins_over_a_crew_request(
     assert fake_llm.calls == []
     assert MONEY_REFUSALS["en"] in turn.text
     assert EN_ACK not in turn.text
-    assert turn.handoff is not None
-    assert EMAIL not in turn.handoff.summary
+    assert orchestrator.handoff.tickets == []
     assert orchestrator.history[0]["content"] == MONEY_HISTORY_PLACEHOLDER
     assert EMAIL not in _blob(orchestrator.history)
 
@@ -238,6 +223,5 @@ async def test_unrelated_words_still_reach_the_model(
         call_id=CALL_ID,
     )
     assert turn.llm_invoked is True
-    assert turn.handoff is None
     assert fake_llm.calls[-1]["user"] == "Use a screwdriver on the hatch."
     assert orchestrator.handoff.tickets == []

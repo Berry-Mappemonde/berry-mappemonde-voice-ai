@@ -1,0 +1,485 @@
+"""Callback notes: he asks first, sends only after a clear yes, and says what happened."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from starlette.testclient import TestClient
+
+from tests.orchestrator.conftest import CALLER_ID
+from tests.orchestrator.test_crew_transfer import INBOUND, crew_env  # noqa: F401
+from tests.orchestrator.test_forget_me import (
+    BROWSER_ID,
+    NINE,
+    OTHER_CALLER,
+    WITHHELD,
+    Call,
+    _receive,
+    _socket,
+    say,
+)
+from voice_ai.actions.callback_notes import BREVO_URL, DAILY_CAP, CallbackNotes
+from voice_ai.orchestrator import captain as captain_module
+from voice_ai.orchestrator import create_captain_app
+from voice_ai.orchestrator.captain import (
+    CALLBACK_LIMIT,
+    CALLBACK_NO,
+    CALLBACK_SENT,
+    CALLBACK_UNAVAILABLE,
+    CALLBACK_UNCLEAR,
+    CALLBACK_UNSURE,
+    CREW_HAS_NOTE,
+    CREW_MAY_HAVE_NOTE,
+    FORGOTTEN,
+    CaptainOrchestrator,
+)
+from voice_ai.orchestrator.speech import clean_speech
+
+# As spoken: French loses the space before "?".
+CALLBACK_ASK = {
+    lang: clean_speech(line, lang) for lang, line in captain_module.CALLBACK_ASK.items()
+}
+ASK = {"en": "Please ask the crew to call me back.", "fr": "Rappelez-moi, s'il vous plaît."}
+YES = {"en": "Yes, please.", "fr": "Oui, d'accord."}
+KEY, TO, SENDER = "test-key-123", "crew@example.org", "captain@example.org"
+
+
+class FakeBrevo:
+    """Answers in place of Brevo. Nothing leaves the process."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.answer: int | Exception = 201
+        self.hold: asyncio.Event | None = None
+        self.now = datetime(2026, 12, 28, 10, 0, tzinfo=UTC)
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.hold is not None:
+            await self.hold.wait()
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return httpx.Response(self.answer, json={"messageId": "<secret@brevo>"})
+
+    @property
+    def bodies(self) -> list[dict]:
+        return [json.loads(request.content) for request in self.requests]
+
+
+@pytest.fixture
+def brevo(orchestrator: CaptainOrchestrator) -> FakeBrevo:
+    fake = FakeBrevo()
+    orchestrator.notes = CallbackNotes(
+        api_key=KEY, to=TO, sender=SENDER,
+        transport=httpx.MockTransport(fake), now=lambda: fake.now,
+    )
+    return fake
+
+
+async def start(captain, lang="en", caller=CALLER_ID, sid="CA-now", **options) -> Call:
+    return await Call(captain, caller=caller, sid=sid, **options).start(lang=lang)
+
+
+# ─── Yes ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_clear_yes_sends_one_note_with_only_four_facts(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    assert await call.send(ASK[lang] + " My name is Ada.") == CALLBACK_ASK[lang]
+    assert brevo.requests == [], "asking is not a yes"
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+
+    request, = brevo.requests
+    assert (request.method, str(request.url)) == ("POST", BREVO_URL)
+    assert request.headers["api-key"] == KEY
+    body, = brevo.bodies
+    assert set(body) == {"sender", "to", "subject", "textContent"}
+    assert (body["sender"], body["to"]) == ({"email": SENDER}, [{"email": TO}])
+    assert CALLER_ID not in body["subject"]
+    lines = dict(line.split(": ", 1) for line in body["textContent"].splitlines())
+    reference = lines.pop("Référence / Reference")
+    assert len(reference) == 8 and reference in body["subject"]
+    assert lines == {
+        "Numéro / Number": CALLER_ID,
+        "Langue / Language": {"en": "English", "fr": "français"}[lang],
+        "Heure / Time": "2026-12-28 11:00 (Paris)",
+    }
+    assert orchestrator.handoff.tickets == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "lang"),
+    [
+        ("Yes", "en"), ("yeah sure", "en"), ("Of course.", "en"), ("Yes, you may.", "en"),
+        ("Yes, call me back please", "en"), ("Yes you can give them my number", "en"),
+        ("Go ahead", "en"), ("Okay", "en"),
+        ("Oui", "fr"), ("Oui oui", "fr"), ("Bien sûr", "fr"), ("Allez-y", "fr"),
+        ("Oui, vous pouvez", "fr"), ("Oui, rappelez-moi", "fr"),
+        ("Oui, vous pouvez donner mon numéro", "fr"), ("D'accord", "fr"),
+    ],
+)
+async def test_other_clear_yeses(orchestrator, brevo, answer, lang):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    assert await call.send(answer) == CALLBACK_SENT[lang]
+
+
+# ─── No, unclear, silent ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "lang", "reply"),
+    [
+        ("No", "en", CALLBACK_NO), ("No, thank you.", "en", CALLBACK_NO),
+        ("No, don't give them my number", "en", CALLBACK_NO),
+        ("Don't call me back", "en", CALLBACK_NO),
+        ("Non", "fr", CALLBACK_NO), ("Non merci", "fr", CALLBACK_NO),
+        ("Ne donnez pas mon numéro", "fr", CALLBACK_NO),
+        ("Maybe", "en", CALLBACK_UNCLEAR), ("Yes?", "en", CALLBACK_UNCLEAR),
+        ("Yes, no", "en", CALLBACK_UNCLEAR), ("Yes but not now", "en", CALLBACK_UNCLEAR),
+        ("Yes, I mean no", "en", CALLBACK_UNCLEAR), ("Yeah, right", "en", CALLBACK_UNCLEAR),
+        ("Why do you need it?", "en", CALLBACK_UNCLEAR),
+        ("How long is the route?", "en", CALLBACK_UNCLEAR),
+        ("Peut-être", "fr", CALLBACK_UNCLEAR), ("Oui mais pas maintenant", "fr", CALLBACK_UNCLEAR),
+        ("Oui ou non", "fr", CALLBACK_UNCLEAR), ("Euh", "fr", CALLBACK_UNCLEAR),
+    ],
+)
+async def test_anything_but_a_clear_yes_sends_nothing(orchestrator, brevo, answer, lang, reply):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    assert await call.send(answer) == reply[lang]
+    await call.send(YES[lang])
+    assert brevo.requests == [], "the question is closed after one answer"
+    assert orchestrator.notes._notes == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_silence_sends_nothing_and_a_late_yes_is_asked_again(
+    orchestrator, brevo, lang, monkeypatch
+):
+    clock = [100.0]
+    monkeypatch.setattr("voice_ai.orchestrator.captain.monotonic", lambda: clock[0])
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    clock[0] += 31
+    assert brevo.requests == []
+    assert await call.send(YES[lang]) == CALLBACK_ASK[lang]
+    assert brevo.requests == []
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_yes_that_was_not_asked_for_sends_nothing(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    await call.send(YES[lang])
+    assert brevo.requests == []
+
+
+# ─── Interrupted ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_yes_over_half_a_question_is_asked_again(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": CALLBACK_ASK[lang][:18]})
+    assert await call.send(YES[lang]) == CALLBACK_ASK[lang]
+    assert brevo.requests == []
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_yes_once_the_question_itself_was_heard_counts(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    heard = CALLBACK_ASK[lang].split("?")[0] + "?"
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": heard})
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [201, 400])
+async def test_talking_while_the_note_is_being_sent_does_not_send_two(
+    orchestrator, brevo, answer
+):
+    brevo.hold, brevo.answer = asyncio.Event(), answer
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.session.on_message(call.socket, json.dumps(say("Yes")))
+    while not brevo.requests:
+        await asyncio.sleep(0)
+    asking = asyncio.create_task(call.send(ASK["en"]))
+    assert await asking == CALLBACK_LIMIT["en"]
+    brevo.hold.set()
+    await orchestrator.notes.wait()
+    assert len(brevo.requests) == 1
+
+
+# ─── Dropped call ───
+
+
+@pytest.mark.usefixtures("crew_env")
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_a_call_dropped_at_the_question_sends_nothing(orchestrator, brevo, lang):
+    """The same call comes back on a new socket. An early yes makes him ask again."""
+    locale = {"en": "en-US", "fr": "fr-FR"}[lang]
+    setup = {
+        "type": "setup", "callSid": INBOUND["CallSid"], "from": CALLER_ID, "to": INBOUND["To"],
+        "customParameters": {"mode": "chat", "lang": lang},
+    }
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        connect = _socket(client, lang=lang)
+        with connect() as socket:
+            socket.send_json(setup)
+            socket.send_json(say(ASK[lang], locale))
+            assert _receive(socket) == CALLBACK_ASK[lang]
+            socket.close(code=1006)
+        assert brevo.requests == []
+        with connect() as socket:
+            socket.send_json({**setup, "connectionType": "reconnect"})
+            socket.send_json(say(YES[lang], locale))
+            assert _receive(socket) == CALLBACK_ASK[lang]
+            assert brevo.requests == []
+            socket.send_json(say(YES[lang], locale))
+            assert _receive(socket) == CALLBACK_SENT[lang]
+
+
+@pytest.mark.asyncio
+async def test_a_call_dropped_while_sending_still_counts_as_one_note(orchestrator, brevo):
+    brevo.hold = asyncio.Event()
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.session.on_message(call.socket, json.dumps(say("Yes")))
+    while not brevo.requests:
+        await asyncio.sleep(0)
+    await call.session.aclose()
+    brevo.hold.set()
+    await orchestrator.notes.wait()
+    again = await start(orchestrator, sid="CA-later")
+    assert await again.send(ASK["en"]) == CALLBACK_LIMIT["en"]
+    assert len(brevo.requests) == 1
+
+
+# ─── He confirms only what Brevo accepted ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+@pytest.mark.parametrize(
+    "answer",
+    [200, 202, 302, 400, 401, 429, 500, httpx.ConnectError("x"), httpx.ReadTimeout("x"),
+     ValueError("x")],
+)
+async def test_without_a_201_he_does_not_confirm(orchestrator, brevo, caplog, lang, answer):
+    brevo.answer = answer
+    call = await start(orchestrator, lang)
+    with caplog.at_level(logging.DEBUG):
+        await call.send(ASK[lang])
+        assert await call.send(YES[lang]) == CALLBACK_UNSURE[lang]
+    assert len(brevo.requests) == 1, "no automatic second try"
+    for private in (CALLER_ID, KEY, TO, SENDER):
+        assert private not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_slow_brevo_is_given_up_on(orchestrator, brevo, monkeypatch):
+    monkeypatch.setattr("voice_ai.actions.callback_notes.TIMEOUT_SECONDS", 0.01)
+    brevo.hold = asyncio.Event()
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    assert await call.send("Yes") == CALLBACK_UNSURE["en"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_note_may_be_tried_again_but_an_unsure_one_may_not(orchestrator, brevo):
+    call = await start(orchestrator)
+    brevo.answer = 401
+    await call.send(ASK["en"])
+    await call.send("Yes")
+    brevo.answer = 500
+    assert await call.send(ASK["en"]) == CALLBACK_ASK["en"]
+    await call.send("Yes")
+    assert await call.send(ASK["en"]) == CALLBACK_LIMIT["en"]
+
+
+# ─── Limits, and who can leave a note ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_one_note_per_number_per_day(orchestrator, brevo, lang):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    await call.send(YES[lang])
+    assert await call.send(ASK[lang]) == CALLBACK_LIMIT[lang]
+    later = await start(orchestrator, lang, sid="CA-later")
+    assert await later.send(ASK[lang]) == CALLBACK_LIMIT[lang]
+    other = await start(orchestrator, lang, caller=OTHER_CALLER, sid="CA-other")
+    assert await other.send(ASK[lang]) == CALLBACK_ASK[lang]
+    brevo.now += timedelta(days=1)
+    tomorrow = await start(orchestrator, lang, sid="CA-tomorrow")
+    assert await tomorrow.send(ASK[lang]) == CALLBACK_ASK[lang]
+
+
+@pytest.mark.asyncio
+async def test_two_open_calls_from_one_number_send_one_note(orchestrator, brevo):
+    first, second = await start(orchestrator), await start(orchestrator, sid="CA-second")
+    await first.send(ASK["en"])
+    await second.send(ASK["en"])
+    assert await first.send("Yes") == CALLBACK_SENT["en"]
+    assert await second.send("Yes") == CALLBACK_LIMIT["en"]
+    assert len(brevo.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_twenty_notes_a_day_in_total(brevo, orchestrator):
+    notes = orchestrator.notes
+    for index in range(DAILY_CAP):
+        assert await notes.send(f"key-{index}", CALLER_ID, "en") == "sent"
+    assert DAILY_CAP == 20
+    assert await notes.send("one-more", CALLER_ID, "en") == "limit"
+    assert len(brevo.requests) == 20
+    call = await start(orchestrator)
+    assert await call.send(ASK["en"]) == CALLBACK_LIMIT["en"]
+    brevo.now += timedelta(days=1)
+    assert notes.open_to("one-more")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller", [WITHHELD, "+266696687", "anonymous", BROWSER_ID])
+async def test_no_note_for_a_hidden_number_or_a_browser_call(orchestrator, brevo, caller):
+    call = await start(orchestrator, caller=caller)
+    said = await call.send(ASK["en"])
+    assert said != CALLBACK_ASK["en"]
+    if caller != BROWSER_ID:
+        assert said == CALLBACK_UNAVAILABLE["en"]
+    await call.send("Yes")
+    assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_until_the_email_is_set_up_he_cannot_take_a_note(orchestrator, lang):
+    call = await start(orchestrator, lang)
+    assert await call.send(ASK[lang]) == CALLBACK_UNAVAILABLE[lang]
+    assert orchestrator.handoff.tickets == []
+
+
+@pytest.mark.parametrize("missing", ["BREVO_API_KEY", "CALLBACK_NOTE_TO", "CALLBACK_NOTE_FROM"])
+def test_every_setting_is_needed(monkeypatch, caplog, missing):
+    values = {"BREVO_API_KEY": KEY, "CALLBACK_NOTE_TO": TO, "CALLBACK_NOTE_FROM": SENDER}
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    assert CallbackNotes.from_env().ready
+    monkeypatch.setenv(missing, "  ")
+    assert not CallbackNotes.from_env().ready
+    assert missing in caplog.text
+    assert not any(value in caplog.text for value in values.values())
+    monkeypatch.setenv(missing, "not an address\n")
+    assert not CallbackNotes.from_env().ready
+
+
+# ─── Payments and forget me ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "lang"),
+    [("Yes, and I want to donate", "en"), ("Oui, et je veux faire un don", "fr")],
+)
+async def test_a_payment_request_never_creates_a_note(orchestrator, brevo, answer, lang):
+    call = await start(orchestrator, lang)
+    await call.send({"en": "I want to donate, call me back",
+                     "fr": "Je veux faire un don, rappelez-moi"}[lang])
+    await call.send(YES[lang])
+    await call.send(ASK[lang])
+    await call.send(answer)
+    await call.send(YES[lang])
+    assert brevo.requests == []
+    assert orchestrator.handoff.tickets == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "request_message", [NINE, say("Forget me"), say("Yes, then forget my number")]
+)
+async def test_forget_me_closes_the_question(orchestrator, brevo, request_message):
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    assert CREW_HAS_NOTE["en"] not in await call.send(request_message)
+    await call.send("Yes")
+    assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+@pytest.mark.parametrize("later", [False, True])
+async def test_forget_me_after_a_note_says_the_crew_has_it(orchestrator, brevo, lang, later):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    await call.send(YES[lang])
+    if later:
+        call = await start(orchestrator, lang, sid="CA-later")
+    expected = f"{FORGOTTEN[lang]} {CREW_HAS_NOTE[lang]}"
+    assert await call.send(NINE) == expected
+    assert orchestrator.notes._notes == {}, "nothing about the caller is left"
+    assert await call.send(NINE) == expected, "it is still true the second time"
+    assert not any("secret@brevo" in str(value) for value in vars(orchestrator.notes).values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "extra"), [(201, CREW_HAS_NOTE), (500, CREW_MAY_HAVE_NOTE), (400, None)]
+)
+async def test_forget_me_while_sending_waits_for_the_answer(orchestrator, brevo, answer, extra):
+    brevo.hold, brevo.answer = asyncio.Event(), answer
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.session.on_message(call.socket, json.dumps(say("Yes")))
+    while not brevo.requests:
+        await asyncio.sleep(0)
+    call.socket.take()
+    asking = asyncio.create_task(call.send(NINE))
+    await asyncio.sleep(0.01)
+    assert not asking.done()
+    brevo.hold.set()
+    assert await asking == FORGOTTEN["en"] + (f" {extra['en']}" if extra else "")
+    assert orchestrator.notes._notes == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["1", "5"])
+async def test_a_key_press_is_not_a_yes(orchestrator, brevo, key):
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.session.on_message(call.socket, json.dumps({"type": "dtmf", "digit": key}))
+    assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+async def test_the_film_waits_for_the_answer(orchestrator, brevo, monkeypatch):
+    call = await start(orchestrator)
+    resumed: list[str] = []
+
+    async def narrate(*_args) -> None:
+        resumed.append("film")
+
+    monkeypatch.setattr(call.session, "_narrate_body", narrate)
+    call.session._resume_after_answer = True
+    assert await call.send(ASK["en"]) == CALLBACK_ASK["en"]
+    assert resumed == []
+    assert await call.send("Yes") == CALLBACK_SENT["en"]
+    assert resumed == ["film"]

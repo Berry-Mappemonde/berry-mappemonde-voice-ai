@@ -524,7 +524,6 @@ def _from_turn(turn: CaptainTurn) -> dict[str, Any]:
         guard=_guard_dict(turn.guard.dropped_count, turn.guard.used_fallback, turn.guard.text),
         transparency=dict(turn.transparency),
         sms=_sms(turn.sms),
-        handoff=_handoff(turn.handoff),
         fraud_allowed=turn.fraud_allowed,
         fraud_reasons=list(turn.fraud_reasons),
         resume=resume,
@@ -682,8 +681,3 @@ def _sms(delivery: SmsDelivery | None) -> dict[str, Any] | None:
         "allowlisted": delivery.url in ALLOWLISTED_URLS,
     }
 
-
-def _handoff(ticket: HandoffTicket | None) -> dict[str, Any] | None:
-    if ticket is None:
-        return None
-    return _from_ticket(ticket)["handoff"]

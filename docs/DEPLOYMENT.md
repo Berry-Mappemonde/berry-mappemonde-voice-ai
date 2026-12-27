@@ -1,6 +1,6 @@
 # Deployment runbook
 
-This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It names what week 6 (SMS and crew handoff) and week 7 (freeze) need. Crew handoff is an in-memory callback ticket by default; with `CREW_DIAL_NUMBER` set, phone callers are transferred live to that number. SMS is the code and the blueprint in [SMS](#sms).
+This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It names what week 6 (SMS and crew handoff) and week 7 (freeze) need. With `CREW_DIAL_NUMBER` set, phone callers are transferred live to the crew. With the [callback note](#callback-notes) settings, the Captain can email the crew a caller's number after a clear yes. With neither, he says he cannot take a note. SMS is the code and the blueprint in [SMS](#sms).
 
 No credential belongs in git. `.env.example` and `render.yaml` hold placeholders. Fill live values only in the Render dashboard or a local untracked `.env`.
 
@@ -28,7 +28,7 @@ Routes that do exist today:
 
 - `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML for admitted calls. A missing or bad signature is `403`. When calls are blocked, it returns a bilingual message and hangs up without issuing a token.
 - `/twiml` also accepts signed `GET` requests. Configure the TwiML App to use `POST`.
-- `POST /twiml/crew-transfer` checks the same Twilio signature before returning transfer TwiML. `POST /twiml/crew-transfer/result` handles signed dial outcomes and opens the callback note when the crew cannot be reached. Pending transfers use the same single-instance deployment as relay tokens.
+- `POST /twiml/crew-transfer` checks the same Twilio signature before returning transfer TwiML. `POST /twiml/crew-transfer/result` handles signed dial outcomes. When the crew cannot be reached, the caller is asked to call again later and no note is made. Pending transfers use the same single-instance deployment as relay tokens.
 - `/ws` accepts only a socket with a valid, unused token issued by that process in the last 120 seconds, and checks the call block again before accepting. The token store is in memory, so the web service must stay at one instance.
 - `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
@@ -79,7 +79,8 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
 | `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
-| `CREW_DIAL_NUMBER` | Optional fixed crew destination in E.164. Leave blank or unset to keep callback notes. An invalid value also keeps callback notes and logs a warning naming the setting only |
+| `CREW_DIAL_NUMBER` | Optional fixed crew destination in E.164. Leave blank or unset for no live transfer; a crew request then leads to a [callback note](#callback-notes). An invalid value does the same and logs a warning naming the setting only |
+| `BREVO_API_KEY`, `CALLBACK_NOTE_TO` and `CALLBACK_NOTE_FROM` | Optional. All three are needed for [callback notes](#callback-notes). Add them on the web service by hand |
 | `PSTN_WELCOME_MENU_NUMBER` | The Twilio number, in E.164, whose callers hear the welcome menu: 1 to chat, 2 for the story. Leave blank or unset for no menu, so every call starts directly. An invalid value also means no menu, and the startup error names the setting only |
 | `TWILIO_SMS_DAILY_CAP` | Daily cap for `TwilioSmsSender` only. The blueprint sets `50`. See [SMS](#sms) |
 | `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
@@ -99,6 +100,17 @@ Already set by the blueprint, not secrets:
 | `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
 
 Before setting `CREW_DIAL_NUMBER` in the web service environment, enable France under **Voice → Settings → Geo Permissions** in the Twilio Console. The Captain uses the Twilio number called as the outbound caller ID and limits the transfer to the time remaining on that call. [Twilio Voice Geo Permissions](https://www.twilio.com/docs/voice/api/dialing-permissions-resources)
+
+### Callback notes
+
+The Captain asks "May I give the crew your phone number so they can call you back?" Only a clear yes sends an email, through Brevo (`https://api.brevo.com/v3/smtp/email`). It holds the caller's number, the language, the Paris time and a random reference, and nothing the caller said.
+
+- He confirms only when Brevo answers `201`. There is no automatic second try.
+- One note per call, one per number per day, 20 a day in total. A restart resets these counts, because they are in memory only.
+- No notes for hidden numbers, browser calls or payment requests.
+- The app cannot delete an email it has sent. After "forget me" the Captain says that the crew has the note, and that the caller can write to the association.
+
+`CALLBACK_NOTE_FROM` has to be a sender that Brevo has verified. If a setting is missing or malformed, notes are off and the log names the setting only.
 
 `ELEVENLABS_VOICE_ID_EN`, `ELEVENLABS_VOICE_ID_FR` and `PSTN_WELCOME_MENU_NUMBER` are new `sync: false` keys. A service that already exists does not get a prompt for them: add them on the service by hand, then deploy.
 

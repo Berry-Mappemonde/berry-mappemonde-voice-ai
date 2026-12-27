@@ -130,6 +130,12 @@ async def _talk(call: Call) -> None:
     await call.send("Where is the boat?")
     await call.send("Text me the link please")
     await call.send("Please ask the crew to call me back")
+    if not call.caller.startswith("client:"):
+        # Calls open no ticket any more. The store still has to forget what it holds.
+        call.captain.handoff.open_ticket(
+            call_id=call.sid, language="en", reason="human_requested",
+            callback_number=call.caller,
+        )
 
 
 # ─── Deletion ───
@@ -264,7 +270,6 @@ def test_which_caller_ids_stand_for_one_person(caller, one_person):
 def _transfer(caller: str) -> CrewTransfer:
     return CrewTransfer(
         deadline_at=1000.0, caller=caller, called_number=MENU_NUMBER, language="en",
-        summary="wants to visit the boat", callback_number=caller,
         call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
     )
 
@@ -284,9 +289,7 @@ async def test_open_calls_and_transfers_of_other_callers_are_left_alone(orchestr
     await call.send(NINE)
     assert other.captain.history and not other.captain.forgotten
     mine, theirs = transfers["CA-mine"], transfers["CA-theirs"]
-    assert (mine.caller, mine.summary, mine.callback_number) == (None, "", None)
-    assert (theirs.caller, theirs.callback_number) == (OTHER_CALLER, OTHER_CALLER)
-    assert theirs.summary == "wants to visit the boat"
+    assert (mine.caller, theirs.caller) == (None, OTHER_CALLER)
     await other.session.aclose()
     await call.session.aclose()
 
@@ -611,7 +614,8 @@ def test_a_crew_transfer_from_an_earlier_call_leaves_no_note(
             dialled = _post(client, CREW_TRANSFER_ACTION, form)
             assert [verb.tag for verb in ElementTree.fromstring(dialled.text)] == ["Hangup"]
         result = _post(client, CREW_DIAL_RESULT_ACTION, {**INBOUND, "DialCallStatus": "busy"})
-        assert [verb.tag for verb in ElementTree.fromstring(result.text)] == ["Hangup"]
+        said = [verb.tag for verb in ElementTree.fromstring(result.text)]
+        assert said == (["Say", "Say", "Hangup"] if dial_started else ["Hangup"])
     assert held(orchestrator, memory_path) == EMPTY
 
 
@@ -642,7 +646,7 @@ async def test_a_late_request_clears_a_transfer_that_has_just_started(
     assert transfers["CA-now"].caller == caller
     await call.session.on_message(call.socket, json.dumps(late))
     transfer = transfers["CA-now"]
-    assert (transfer.caller, transfer.summary, transfer.callback_number) == (None, "", None)
+    assert transfer.caller is None
     done = FORGOTTEN if caller == CALLER_ID else FORGOTTEN_HIDDEN_NUMBER
     assert transfer.goodbye == (done if works else FORGET_FAILED)[lang]
     if works and caller == CALLER_ID:
