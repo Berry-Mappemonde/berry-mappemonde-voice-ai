@@ -35,8 +35,9 @@ from voice_ai.llm.router import _failure_outcome
 from voice_ai.persona.prompts import system_prompt
 
 DEFAULT_CHAIN = "azure:deepseek-v4-flash,nebius:nvidia/Nemotron-3-Ultra-550b-a55b"
-MAX_OUTPUT_TOKENS = 80
-REQUEST_TIMEOUT_S = 8.0
+# High enough for a normal spoken reply to finish. See ``Sample.cut_off``.
+MAX_OUTPUT_TOKENS = 500
+REQUEST_TIMEOUT_S = 12.0
 # Low on purpose, so the cost shown is not too small.
 CHARS_PER_TOKEN = 3
 
@@ -74,6 +75,8 @@ class Sample:
     outcome: str
     first_word_ms: float | None = None
     reasoning: bool = False
+    # The end was not seen, so plain-text reasoning cannot be ruled out.
+    cut_off: bool = False
 
 
 def highest_cost(entry: ChainEntry, runs: int) -> float | None:
@@ -95,7 +98,14 @@ async def measure(provider: OpenAICompatProvider, language: Language) -> Sample:
         nonlocal reasoning
         reasoning = True
 
+    cut_off = False
+
+    def was_cut_off() -> None:
+        nonlocal cut_off
+        cut_off = True
+
     provider.on_reasoning = saw_reasoning
+    provider.on_cut_off = was_cut_off
     first_ms: float | None = None
     outcome = "ok"
     started = time.perf_counter()
@@ -116,7 +126,7 @@ async def measure(provider: OpenAICompatProvider, language: Language) -> Sample:
         await provider.aclose()
     if outcome == "ok" and first_ms is None:
         outcome = "empty"
-    return Sample(outcome, first_ms, reasoning)
+    return Sample(outcome, first_ms, reasoning, cut_off)
 
 
 async def measure_entry(entry: ChainEntry, runs: int) -> dict[str, list[Sample]]:
@@ -159,7 +169,10 @@ def report_line(
     reasoning = any(s.reasoning for s in samples)
     if reasoning:
         line += ", REASONING IS ON: do not go live"
-    return line, not failures and not slow and not reasoning
+    cut_off = any(s.cut_off for s in samples)
+    if cut_off:
+        line += ", CUT OFF: cannot confirm that reasoning is off, do not go live"
+    return line, not (failures or slow or reasoning or cut_off)
 
 
 def _runs(value: str) -> int:

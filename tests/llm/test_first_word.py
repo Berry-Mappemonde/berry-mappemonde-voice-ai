@@ -24,6 +24,7 @@ class Upstream:
         self.requests: list[httpx.Request] = []
         self.deltas, self.status = deltas, status
         self.usage: dict | None = None
+        self.finish_reason = "stop"
         real_client = httpx.AsyncClient
         monkeypatch.setattr(
             "voice_ai.llm.openai_compat.httpx.AsyncClient",
@@ -33,6 +34,8 @@ class Upstream:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         lines = [f"data: {json.dumps({'choices': [{'delta': d}]})}\n\n" for d in self.deltas]
+        last = {"choices": [{"delta": {}, "finish_reason": self.finish_reason}]}
+        lines.append(f"data: {json.dumps(last)}\n\n")
         if self.usage is not None:
             lines.append(f"data: {json.dumps({'choices': [], 'usage': self.usage})}\n\n")
         return httpx.Response(self.status, text="".join(lines) + "data: [DONE]\n\n")
@@ -123,3 +126,12 @@ def test_a_first_word_slower_than_the_live_limit_is_a_problem(monkeypatch, capsy
     monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_S", "0.000001")
     assert first_word.main(["--runs", "1", "--yes"]) == 1
     assert "TOO SLOW" in capsys.readouterr().out
+
+
+def test_a_cut_off_reply_does_not_pass(monkeypatch, capsys):
+    upstream = Upstream(monkeypatch, {"content": "The user asks about boat life. I should"})
+    upstream.finish_reason = "length"
+    assert first_word.main(["--runs", "1", "--yes"]) == 1
+    out = capsys.readouterr().out
+    assert "CUT OFF" in out
+    assert "boat life" not in out

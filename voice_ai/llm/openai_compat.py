@@ -40,7 +40,8 @@ class OpenAICompatProvider:
 
     ``api_key_header`` other than ``authorization`` carries the bare key, as Azure's
     ``api-key`` does. ``base_url_env`` only names the setting in errors. ``on_reasoning``
-    is called, without the text, when a reply carries hidden reasoning.
+    is called, without the text, when a reply carries hidden reasoning,
+    and ``on_cut_off`` when a token limit ended the reply.
     """
 
     def __init__(
@@ -54,6 +55,7 @@ class OpenAICompatProvider:
         api_key_header: str = "authorization",
         base_url_env: str = NIM_BASE_URL_ENV,
         on_reasoning: Callable[[], None] | None = None,
+        on_cut_off: Callable[[], None] | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not isinstance(model, str) or not model.strip():
@@ -72,6 +74,7 @@ class OpenAICompatProvider:
         self._api_key_env = api_key_env
         self._api_key_header = api_key_header
         self.on_reasoning = on_reasoning
+        self.on_cut_off = on_cut_off
         self._http = http_client
         self._owned: httpx.AsyncClient | None = None
 
@@ -146,6 +149,8 @@ class OpenAICompatProvider:
                             yield spoken
                     if reasoning and self.on_reasoning is not None:
                         self.on_reasoning()
+                    if self.on_cut_off is not None and _cut_off(payload):
+                        self.on_cut_off()
                 tail = think.flush()
                 if tail:
                     yield tail
@@ -235,6 +240,14 @@ def _has_reasoning(payload: object) -> bool:
         if isinstance(delta, dict) and any(delta.get(field) for field in _REASONING_FIELDS):
             return True
     return False
+
+
+def _cut_off(payload: object) -> bool:
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    return any(
+        isinstance(choice, dict) and choice.get("finish_reason") == "length"
+        for choice in (choices if isinstance(choices, list) else ())
+    )
 
 
 class _ThinkFilter:
