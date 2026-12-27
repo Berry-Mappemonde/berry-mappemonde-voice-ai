@@ -160,7 +160,7 @@ def architecture_body() -> str:
             ),
             (
                 "An SMS link stays on the public allowlist. The French expedition "
-                f"page is {PUBLIC_SMS_FR}. A handoff is a crew ticket. The raw "
+                f"page is {PUBLIC_SMS_FR}. A handoff is a live transfer or a callback note. The raw "
                 "caller number is not the memory key. No secret is written into "
                 "this pack."
             ),
@@ -510,7 +510,7 @@ def _what_it_does() -> str:
         "stop details, expedition facts, and the current film chapter. Spoken "
         "figures have to already be in those facts. The call can switch from "
         "`en-US` to `fr-FR` in the middle. At the end he can text a public "
-        "Berry-Mappemonde page or open a crew ticket. He does not take a payment, "
+        "Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, "
         "a pledge, a card, a PayPal action, or a donation by voice or by keypad. "
         f"The English refusal is: {MONEY_REFUSAL_EN}"
     )

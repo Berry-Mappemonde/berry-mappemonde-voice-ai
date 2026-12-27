@@ -63,7 +63,14 @@ from voice_ai.orchestrator.routing import (
     wants_narration,
     wants_public_link,
 )
-from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
+from voice_ai.persona import (
+    MONEY_REFUSALS,
+    Captain,
+    NarrationCursor,
+    SpokenLine,
+    is_money_request,
+    system_prompt,
+)
 from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
 from voice_ai.persona.prompts import normalize_language
 from voice_ai.persona.stream_hold import releasable_prefix
@@ -176,26 +183,45 @@ CREW_MAY_HAVE_NOTE = {
         "Pour la faire effacer, écrivez à l'association."
     ),
 }
+# A yes counts from the time the question can have been heard, and not for ever.
+_HEARING_SECONDS = 3.0
 _ANSWER_SECONDS = 30.0
+_NOT_HEARD = (0.0, 0.0)
 _YES_WORD = (
-    r"(?:yes|yeah|yep|sure|of course|absolutely|certainly|definitely|ok|okay|oui|ouais|d accord"
-    r"|bien sur|absolument|volontiers|tout a fait|avec plaisir)"
+    r"(?:yes|yeah|yep|yup|sure|sure thing|of course|absolutely|certainly|definitely|ok|okay"
+    r"|all right|alright|that s (?:fine|ok|okay)|go ahead|please do|you (?:can|may)"
+    r"|oui|ouais|d accord|c est d accord|bien sur|absolument|volontiers|tout a fait"
+    r"|avec plaisir|je veux bien|je suis d accord|allez y|vas y|vous pouvez|tu peux)"
 )
 _YES_MORE = (
-    r"(?:please|captain|thanks|thank you|go ahead|please do|that s fine|call me back"
-    r"|(?:they|the crew) can call me back|you (?:can|may)"
-    r"(?: give (?:them|the crew|it to them) ?(?:my (?:phone )?number)?)?"
-    r"|give (?:them|the crew) my (?:phone )?number"
-    r"|s il (?:vous|te) plait|capitaine|merci|allez y|vas y|rappelez moi"
-    r"|(?:vous pouvez|tu peux)(?: (?:leur )?donner mon numero(?: a l equipage)?)?"
-    r"|donnez (?:leur )?mon numero)"
+    r"(?:please|captain|sir|thanks|thank you(?: very much| so much)?|no problem|call me(?: back)?"
+    r"|(?:they|the crew) can call me(?: back)?"
+    r"|give (?:it to )?(?:them|the crew)(?: my (?:phone )?number)?"
+    r"|s il (?:vous|te) plait|capitaine|merci(?: beaucoup)?|pas de probleme|rappelez moi"
+    r"|(?:leur )?donner mon numero(?: a l equipage)?|(?:le|leur) donner|donnez (?:leur )?mon numero)"
 )
 # The whole answer has to be a yes: "yes but not now" is not one.
 _CLEAR_YES = re.compile(
-    rf"(?:{_YES_WORD}|go ahead|please do|you (?:can|may)|allez y|vas y|vous pouvez|tu peux)"
-    rf"(?: (?:{_YES_WORD}|{_YES_MORE}))*"
+    rf"(?:(?:um|uh|oh|ah|well|euh|eh bien) )*{_YES_WORD}(?: (?:{_YES_WORD}|{_YES_MORE}))*"
 )
-_CLEAR_NO = re.compile(r"(?:no|nope|non|don t|dont|do not|never|ne|n|surtout pas|pas la peine)\b.*")
+_CLEAR_NO = re.compile(
+    r"(?!no problem|n hesite)(?:no|nope|non|don t|dont|do not|never|ne|n|surtout pas|pas la peine)\b.*"
+)
+_SAY_AGAIN = re.compile(
+    r"(?:sorry|pardon(?: me)?|excuse me|what|huh|which number|whose number|who gets it"
+    r"|comment|quoi|hein|quel numero|a qui|(?:.* )?(?:repeat|say (?:that|it) again|repet\w+)\b.*)"
+)
+_HESITATES = re.compile(
+    rf"(?:{_YES_WORD}|maybe|perhaps|i don t know|i m not sure|not sure"
+    r"|peut etre|je (?:ne )?sais pas|pas sur)\b.*"
+)
+# Wider than the money gate: a request about paying must not end in a callback note.
+_PAYMENT_HINT = re.compile(
+    r"\b(?:(?:pay|donat|contribut|contribu|sponsor|pledg|invest|fund|paie|versement|parrain"
+    r"|souten|soutien|financ|cotis|adhes|banc|banqu)\w*|money|euros?|dollars?|pounds|cards?"
+    r"|bank|cheques?|paypal|support|membership|argent|carte|dons?(?! t\b)|verser|verse|virement"
+    r"|donation)\b"
+)
 _CREW_TRANSFER_ACK = {
     "en": "I'll put you through to the crew.",
     "fr": "Je vous passe l'équipage.",
@@ -331,7 +357,9 @@ def _redact_model_history(history: list[dict[str, str]]) -> list[dict[str, str]]
 
 
 def _is_clear_yes(text: str) -> bool:
-    return "?" not in text and _CLEAR_YES.fullmatch(fold(text)) is not None
+    if "?" in text or re.search(r"[^\u0000-\u024F\u2010-\u2026]", text):
+        return False
+    return _CLEAR_YES.fullmatch(fold(text)) is not None
 
 
 def _same_speech(left: str, right: str) -> bool:
@@ -486,10 +514,11 @@ class CaptainOrchestrator:
         # In-memory tickets, used by the demo page only. Phone calls use ``notes``.
         self.handoff = handoff if handoff is not None else MockHandoffManager()
         self.notes = notes if notes is not None else CallbackNotes()
-        # Set while "May I give the crew your number?" is open: the time until which a
-        # yes counts, or 0 when the caller may not have heard the question.
-        self.answer_by: float | None = None
-        self._crew_has_note: str | None = None
+        # Set while "May I give the crew your number?" is open: when a yes counts.
+        self.answer_window: tuple[float, float] | None = None
+        # "sent" or "unsure" once the crew has, or may have, this caller's note.
+        self.crew_has_note: str | None = None
+        self._telling_note = False
         self.fillers = fillers if fillers is not None else FillerLineProvider()
         self.anti_fraud = anti_fraud if anti_fraud is not None else AntiFraudGuard(
             salt=self._caller_salt
@@ -630,6 +659,7 @@ class CaptainOrchestrator:
         token_sink: Callable[[str], Awaitable[None]] | None = None,
         commit: bool = True,
         crew_transfer_available: bool = False,
+        answer_window: tuple[float, float] | None = None,
     ) -> CaptainTurn:
         """Answer one barge-in. A payment request never reaches the model.
 
@@ -638,6 +668,7 @@ class CaptainOrchestrator:
         phone numbers are redacted before model input and storage.
         ``commit`` False leaves history to the caller. ``history_override`` is
         the history the model sees, without the current user turn.
+        ``answer_window`` is set when this utterance answers the callback question.
         ``token_sink`` receives guarded deltas while the model is streaming.
         """
 
@@ -648,16 +679,18 @@ class CaptainOrchestrator:
         if not handoff_allowed:
             sms_to = None
         decision = self.anti_fraud.inspect(self._limit_key or caller_id, text)
-        answer_by, self.answer_by = self.answer_by, None
-        if answer_by is not None and _is_clear_yes(text):
+        self._telling_note = False
+        if self.note_untold and not is_money_request(text):
+            draft = await self._note_news()
+        elif answer_window is not None and _is_clear_yes(text):
             # First, because "vous pouvez donner mon numéro" also sounds like a gift.
-            draft = await self._send_callback_note(answer_by, sms_to)
+            draft = await self._send_callback_note(answer_window, sms_to)
         elif is_money_request(text):
             draft = self._refuse_money(text, call_id=call_id, sms_to=sms_to, browser=browser)
         elif not decision.allowed:
             draft = self._blocked()
-        elif answer_by is not None:
-            draft = self._no_callback(text, sms_to)
+        elif answer_window is not None and (no := self._no_callback(text, sms_to)) is not None:
+            draft = no
         elif language_only_request(text):
             draft = self._language_ack(text)
         elif (
@@ -680,6 +713,8 @@ class CaptainOrchestrator:
                 draft = self._crew_line(_CREW_TRANSFER_ACK, crew_transfer=True)
             elif browser:
                 draft = self._crew_line(_NO_BROWSER_HANDOFF)
+            elif _PAYMENT_HINT.search(fold(text)):
+                draft = self._crew_line(MONEY_REFUSALS)
             else:
                 draft = self._ask_for_callback(sms_to)
         elif unavailable_topic(text):
@@ -712,7 +747,7 @@ class CaptainOrchestrator:
         """
 
         self.forgotten = True
-        self.answer_by = None
+        self.answer_window = None
         # Hidden numbers share one limit, which says nothing about this caller.
         if self._limit_key is None and self.caller_key is not None:
             self._limit_key = f"forgotten-{secrets.token_hex(16)}"
@@ -756,7 +791,7 @@ class CaptainOrchestrator:
         if self.caller_key is not None:
             # May wait for a note that is being sent, to say truly who has it.
             note = await self.notes.forget(self.caller_key)
-            self._crew_has_note = note or self._crew_has_note
+            self.crew_has_note = note or self.crew_has_note
         if failed:
             # The error text could contain the number or a path. It is not logged.
             logger.error("forget-me request failed for: %s", ", ".join(failed))
@@ -770,9 +805,9 @@ class CaptainOrchestrator:
         found_all = self.caller_key is not None
         reply = FORGOTTEN if found_all else FORGOTTEN_HIDDEN_NUMBER
         spoken = (reply if worked else FORGET_FAILED)[self.language]
-        if self._crew_has_note is None:
+        if self.crew_has_note is None:
             return spoken
-        crew = CREW_HAS_NOTE if self._crew_has_note == "sent" else CREW_MAY_HAVE_NOTE
+        crew = CREW_HAS_NOTE if self.crew_has_note == "sent" else CREW_MAY_HAVE_NOTE
         return f"{spoken} {crew[self.language]}"
 
     def record_turn(self, role: str, content: str) -> None:
@@ -941,43 +976,88 @@ class CaptainOrchestrator:
 
         if not self.notes.ready or number is None or self.caller_key is None:
             return self._crew_line(CALLBACK_UNAVAILABLE)
-        if not self.notes.open_to(self.caller_key):
+        if self.crew_has_note is not None or not self.notes.open_to(self.caller_key):
             return self._crew_line(CALLBACK_LIMIT)
-        self.answer_by = 0.0
+        self.answer_window = _NOT_HEARD
         return self._crew_line(CALLBACK_ASK)
 
-    async def _send_callback_note(self, answer_by: float, number: str | None) -> _Draft:
+    async def _send_callback_note(
+        self, answer_window: tuple[float, float], number: str | None
+    ) -> _Draft:
         """After a clear yes: send the note, or ask again if the question was not heard."""
 
-        if monotonic() >= answer_by or number is None or self.caller_key is None:
+        opens, closes = answer_window
+        if not opens <= monotonic() < closes or number is None or self.caller_key is None:
             return self._ask_for_callback(number)
         result = await self.notes.send(self.caller_key, number, self.language)
-        if result in ("sent", "unsure"):
-            self._crew_has_note = result
-        line = {"sent": CALLBACK_SENT, "limit": CALLBACK_LIMIT}.get(result, CALLBACK_UNSURE)
-        return self._crew_line(line)
+        if result == "limit":
+            return self._crew_line(CALLBACK_LIMIT)
+        self._note_result(result)
+        return self._crew_line(CALLBACK_SENT if result == "sent" else CALLBACK_UNSURE)
 
-    def _no_callback(self, text: str, number: str | None) -> _Draft:
-        """Any answer but a clear yes: nothing is sent and nothing is kept."""
+    @property
+    def note_untold(self) -> bool:
+        """True when a note was, or is being, sent and the caller has not heard so."""
 
-        if _CLEAR_NO.fullmatch(fold(text)):
-            return self._crew_line(CALLBACK_NO)
+        return self.caller_key in self.notes.untold
+
+    async def _note_news(self) -> _Draft:
+        """He was cut off while the note was being sent, so he first says who has it."""
+
+        assert self.caller_key is not None
+        result = await self.notes.outcome(self.caller_key)
+        self._note_result(result)
+        lines = {"sent": CREW_HAS_NOTE, "unsure": CREW_MAY_HAVE_NOTE}
+        return self._crew_line(lines.get(result, CALLBACK_UNSURE))
+
+    def _note_result(self, result: str) -> None:
+        self._telling_note = True
+        if result != "refused":
+            self.crew_has_note = result
+
+    def _no_callback(self, text: str, number: str | None) -> _Draft | None:
+        """Any answer but a clear yes: nothing is sent and nothing is kept.
+
+        ``None`` means that the caller asked for something else, to handle as usual.
+        """
+
+        said = fold(text)
         if wants_handoff(text):
+            return None
+        if _CLEAR_NO.fullmatch(said):
+            return self._crew_line(CALLBACK_NO)
+        if _SAY_AGAIN.fullmatch(said):
             return self._ask_for_callback(number)
-        return self._crew_line(CALLBACK_UNCLEAR)
+        if len(said.split()) < 4 or _HESITATES.fullmatch(said):
+            return self._crew_line(CALLBACK_UNCLEAR)
+        return None
 
-    def callback_question_said(self) -> None:
-        """The whole question went out: a yes counts from now on, for a short time."""
+    def take_question(self) -> tuple[float, float] | None:
+        """Close the open question. Only the very next thing the caller says answers it."""
 
-        if self.answer_by is not None:
-            self.answer_by = monotonic() + _ANSWER_SECONDS
+        window, self.answer_window = self.answer_window, None
+        return window
 
-    def callback_question_cut(self, heard: str) -> None:
+    def reply_said(self) -> None:
+        """The whole reply went out."""
+
+        if self.answer_window is not None:
+            now = monotonic()
+            self.answer_window = (now + _HEARING_SECONDS, now + _ANSWER_SECONDS)
+        if self._telling_note and self.caller_key is not None:
+            self.notes.untold.pop(self.caller_key, None)
+
+    def reply_cut(self, heard: str) -> None:
         """The caller spoke over him. A yes counts only if the question was heard."""
 
+        if self.answer_window is None:
+            return
         question = CALLBACK_ASK[self.language].split("?")[0]
-        if self.answer_by is not None and fold(question) not in fold(heard):
-            self.answer_by = 0.0
+        if fold(question) in fold(heard):
+            now = monotonic()
+            self.answer_window = (now, now + _ANSWER_SECONDS)
+        else:
+            self.answer_window = _NOT_HEARD
 
     def reopen_callback_question(self) -> None:
         """After a dropped line, a yes makes him ask again. It does not send."""
@@ -985,7 +1065,7 @@ class CaptainOrchestrator:
         if self.history and self.history[-1]["role"] == "assistant":
             last = fold(self.history[-1]["content"])
             if last and fold(CALLBACK_ASK[self.language]).startswith(last):
-                self.answer_by = 0.0
+                self.answer_window = _NOT_HEARD
 
     def _blocked(self) -> _Draft:
         spoken = _BLOCKED[self.language]

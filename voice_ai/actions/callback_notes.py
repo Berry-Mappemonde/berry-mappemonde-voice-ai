@@ -56,6 +56,8 @@ class CallbackNotes:
         # Hash of the number -> "sent" or "unsure".
         self._notes: dict[str, str] = {}
         self._sending: dict[str, asyncio.Task[NoteResult]] = {}
+        # Results that the caller has not been told yet, because he was cut off.
+        self.untold: dict[str, NoteResult] = {}
 
     @classmethod
     def from_env(cls) -> CallbackNotes:
@@ -83,6 +85,7 @@ class CallbackNotes:
         if today != self._day:
             self._day, self._count = today, 0
             self._notes = {key: "unsure" for key in self._sending}
+            self.untold = {key: "unsure" for key in self._sending}
         return self._count < DAILY_CAP and caller_key not in self._notes
 
     async def send(self, caller_key: str, number: str, language: str) -> NoteResult:
@@ -93,7 +96,7 @@ class CallbackNotes:
         if not self.open_to(caller_key):
             return "limit"
         self._count += 1
-        self._notes[caller_key] = "unsure"
+        self._notes[caller_key] = self.untold[caller_key] = "unsure"
         task = asyncio.create_task(self._send(caller_key, number, language))
         self._sending[caller_key] = task
         # If the caller talks or hangs up now, the result must still be known.
@@ -104,7 +107,15 @@ class CallbackNotes:
 
         if (sending := self._sending.get(caller_key)) is not None:
             await asyncio.shield(sending)
+        self.untold.pop(caller_key, None)
         return self._notes.pop(caller_key, None)
+
+    async def outcome(self, caller_key: str) -> NoteResult:
+        """What became of a note that the caller has not been told about."""
+
+        if (sending := self._sending.get(caller_key)) is not None:
+            await asyncio.shield(sending)
+        return self.untold.get(caller_key, "refused")
 
     async def wait(self) -> None:
         """Let the notes that are being sent finish."""
@@ -116,8 +127,10 @@ class CallbackNotes:
             result = await self._post(number, language)
         finally:
             del self._sending[caller_key]
+        self.untold[caller_key] = result
         if result == "refused":
             self._notes.pop(caller_key, None)
+            self._count = max(0, self._count - 1)
         else:
             self._notes[caller_key] = result
         logger.info("callback note result=%s", result)

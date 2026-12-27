@@ -67,7 +67,7 @@ Berry-Mappemonde leaves on 15 May 2027 (`2027-05-15`). The official route is 38,
 
 ### What it does
 
-Call the Captain. He answers "Captain speaking" and can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or open a crew ticket. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
+Call the Captain. He answers "Captain speaking" and can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
 
 ### How we built it
 
@@ -97,7 +97,7 @@ Each WebSocket `/ws` gets its own orchestrator: history, language, narration cur
 
 Spoken English distances say nautical miles. The official route stays 38,747 nautical miles (38747). 39,384 nautical miles is not the official route. The 2026 film is the 2026 virtual simulation.
 
-An SMS link stays on the public allowlist. The French expedition page is https://www.berrymappemonde.org/fr/expedition/. A handoff is a crew ticket. The raw caller number is not the memory key. No secret is written into this pack.
+An SMS link stays on the public allowlist. The French expedition page is https://www.berrymappemonde.org/fr/expedition/. A handoff is a live transfer or a callback note. The raw caller number is not the memory key. No secret is written into this pack.
 
 ## Video beats
 

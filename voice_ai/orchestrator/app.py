@@ -112,7 +112,7 @@ def create_captain_app(
     _log_twiml_problems()
     crew_dial_enabled = configured_crew_dial_number() is not None
     if not crew_dial_enabled and os.environ.get(CREW_DIAL_NUMBER_ENV):
-        logger.warning("%s must be E.164; crew calls will use callback notes", CREW_DIAL_NUMBER_ENV)
+        logger.warning("%s must be E.164; crew calls will not be transferred", CREW_DIAL_NUMBER_ENV)
 
     if orchestrator is None:
         provider = llm if llm is not None else build_llm_from_env()
@@ -136,6 +136,7 @@ def create_captain_app(
             finish_transfer(call_sid)
         for call in list(application.state.calls):
             await call.aclose()
+        await captain.notes.wait()
         demo = getattr(application.state, "demo_orchestrator", None)
         if demo is not None:
             await demo.aclose()

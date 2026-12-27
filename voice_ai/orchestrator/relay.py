@@ -392,6 +392,9 @@ class CaptainRelaySession:
         voice = message.get("voicePrompt")
         if not isinstance(voice, str) or not voice.strip():
             return
+        # Taken now, not in the turn: a turn that is cut off before it starts must not
+        # leave the question open for the next words.
+        answer_window = self.orchestrator.take_question()
         resume_film = await self._stop_speaking()
         requested = prompt_language(message, voice)
         if requested is not None:
@@ -402,7 +405,6 @@ class CaptainRelaySession:
         if _may_be_forget_request(voice):
             # It may be a request to be forgotten, so nothing else happens here: no
             # transfer, no note, no text, no model, and the words are not kept.
-            self.orchestrator.answer_by = None
             self._say_fixed(websocket, FORGET_HELP[self.orchestrator.language], resume_film)
             return
         if self._welcome_menu and menu_selects_story(voice):
@@ -420,7 +422,7 @@ class CaptainRelaySession:
         self._reply_unsettled = True
         generation = self._generation
         self._stream_task = asyncio.create_task(
-            self._run_turn(websocket, voice, prior, generation, resume_film)
+            self._run_turn(websocket, voice, prior, generation, resume_film, answer_window)
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
@@ -429,7 +431,7 @@ class CaptainRelaySession:
         if self.preferences is not None and detect_opt_out(dtmf=digit).opted_out:
             await self._forget_caller(websocket, await self._stop_speaking())
             return
-        self.orchestrator.answer_by = None
+        self.orchestrator.take_question()
         if not self._welcome_menu or self.preferences is None:
             return
         if self._stream_task is not None and not self._stream_task.done():
@@ -501,6 +503,10 @@ class CaptainRelaySession:
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
+        for call in (self._calls_registry or {}).values():
+            # The shared record is gone. Their own "forget me" must still say it.
+            if caller_key is not None and call.caller_key == caller_key:
+                call.crew_has_note = call.crew_has_note or self.orchestrator.crew_has_note
         return self.orchestrator.forget_reply(worked)
 
     def _say_fixed(
@@ -549,6 +555,9 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
+        if self.orchestrator.note_untold and self._stream_task and not self._stream_task.done():
+            # Nothing is playing while a note is being sent, and he has to say the result.
+            return
         was_narrating = self._narrating
         await self._cancel_stream()
         heard = _spoken_until_interrupt(message)
@@ -556,7 +565,7 @@ class CaptainRelaySession:
             _log_speech_timing(message, heard, self.language, narrating=was_narrating)
         except Exception:
             logger.debug("speech timing was not logged", exc_info=True)
-        self.orchestrator.callback_question_cut(heard)
+        self.orchestrator.reply_cut(heard)
         self._trim_interrupted_reply(heard)
         if was_narrating:
             self._rewind_narration(heard)
@@ -570,6 +579,7 @@ class CaptainRelaySession:
         prior: list[dict[str, str]],
         generation: int,
         resume_film: bool,
+        answer_window: tuple[float, float] | None,
     ) -> None:
         speech = SpeechBuffer(self.language)
         callback_number = self.caller_id if _E164.fullmatch(self.caller_id) else None
@@ -602,6 +612,7 @@ class CaptainRelaySession:
             token_sink=sink,
             commit=False,
             crew_transfer_available=crew_transfer_available,
+            answer_window=answer_window,
         )
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
@@ -612,7 +623,7 @@ class CaptainRelaySession:
             and turn.story_duration is None
             and not turn.start_narration
             and not turn.crew_transfer
-            and self.orchestrator.answer_by is None
+            and self.orchestrator.answer_window is None
         )
         if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
@@ -630,7 +641,7 @@ class CaptainRelaySession:
             # caller may talk over them, even after a money refusal.
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True, **extra)
-        self.orchestrator.callback_question_said()
+        self.orchestrator.reply_said()
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:
             self.orchestrator.record_turn("assistant", stored)
@@ -664,7 +675,7 @@ class CaptainRelaySession:
                 "handoffData": json.dumps({"reasonCode": CREW_TRANSFER_REASON}),
             })
             return
-        if self.orchestrator.answer_by is not None:
+        if self.orchestrator.answer_window is not None:
             # The film waits for the answer.
             self._resume_after_answer = resume_film
             return
