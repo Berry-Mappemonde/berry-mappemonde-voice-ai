@@ -113,11 +113,23 @@ Each rule is enforced in code, and a test fails if it is skipped. The full map i
 
 **No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones are discarded. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
 
-**No personal data kept.** A caller is remembered only by a salted one-way hash of their number. The raw number is never the key, never in a log line and never stored. Summaries are trimmed, and anything shaped like a phone number or email address is removed. Without the salt, memory lasts only for the call.
-
 **Signed webhooks, failing closed.** Twilio signs each request. A missing token, a missing signature or a wrong signature gets a refusal. Tokens and signatures are never logged.
 
 **Spending limits.** A Twilio usage alert can latch a kill switch. Daily call minutes, simultaneous calls and the length of each call are capped. A blocked caller hears a short apology and the call ends.
+
+### What is kept from a call, and for how long
+
+The greeting says that the call is transcribed, and it is. This is what the code does with that text.
+
+**What our app keeps.** The app receives the caller's words as text. It receives no audio, and it does not ask Twilio to record the call. Before it keeps text or sends it to the language model, it looks for email addresses and long numbers, and removes the ones it recognises. It can miss some, such as an email address spelled out in words or a phone number written with commas. It does not remove names or anything else the caller says. On the deployed service, our own log lines contain neither the caller's words nor the phone number.
+
+- **The conversation** is held in the server's memory during the call. Up to 40 messages stay there after the call ends, so that a dropped call can resume. After two minutes they can no longer be used, and they are deleted when the next call ends or reconnects, or when the server restarts.
+- **One record per phone number** is saved on the server's disk after each reply: the language, the place in the story, the Captain's last reply (up to 280 characters) and the time. That reply can repeat something the caller said, such as a name. The record is filed under a salted one-way hash of the number, not the number itself. Once it is 24 hours old, it is deleted the next time any caller's record is saved, so it stays longer if nobody calls. The Captain does not use it to recognise a returning caller yet, and the app has no way yet for a caller to delete it. Without the salt setting, no record is saved.
+- **The caller's phone number,** as Twilio sends it, is never written to that disk. If the caller asks for the crew, a callback ticket keeps the number and the request, in the caller's own words (up to 280 characters, without digits), in memory until the server restarts. Nobody receives the ticket yet. If the call is transferred to a crew phone line instead, the number and the request are held until the transfer ends, at most one minute past the call's time limit. If the crew does not answer, a ticket is kept.
+- **Text messages** pass the number to Twilio, and the last number texted stays in memory until the next text or a restart. When texting is not set up, a test sender keeps the numbers in memory until a restart.
+- **To limit abuse,** the hash of the number also stays in memory until a restart. A browser call gives us no phone number, so it leaves no record on disk and no ticket. It does give us an IP address, which is used to limit requests for one minute and is deleted at a later request.
+
+**What other companies may keep.** Our code does not control this, and we have not checked how long each of them keeps data. Twilio carries the call, so it handles the phone number, the audio and any text message. Through Twilio, Deepgram turns the speech into text and ElevenLabs speaks the replies. Google Gemini receives open questions with the conversation so far, after the removals described above. If the fallback is switched on, NVIDIA can receive the same text when Gemini is slow or fails. Cloudflare checks browser callers and receives their IP address. The browser page also loads files from other companies, such as jsDelivr, which then see the visitor's IP address. Render hosts the server and its disk in Oregon, USA. Their own terms, and the settings of our accounts with them, decide what they keep.
 
 ## Expedition facts
 
