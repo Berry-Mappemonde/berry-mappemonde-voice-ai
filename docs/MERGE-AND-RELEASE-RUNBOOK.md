@@ -162,7 +162,7 @@ Walk Q1, then Q2, then Q3, then Q4. Stop at the first failure. None of these ste
 2. Dashboard values for `TWILIO_AUTH_TOKEN`, `PUBLIC_BASE_URL`, and `VOICE_AI_CALLER_SALT` exist only there. `PUBLIC_BASE_URL` is scheme plus host, with no path.
 3. From a machine that is not Twilio, `GET /healthz` returns 200 and an unsigned `POST /twiml` returns 403. A 200 on the unsigned webhook means the HMAC check is open. Stop.
 4. The Twilio account is off trial. The Conversation Relay terms are accepted. No `<Pay>` verb is attached to the number or the TwiML App.
-5. One signed test call, then hang up. Logs show the greeting "Captain speaking" and do not show the auth token or the `token` query value.
+5. One signed test call, then hang up. Logs show the greeting "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." and do not show the auth token or the `token` query value.
 
 Until that call is recorded, the Devpost phone field stays empty. Q1 Twilio: `[PENDING LIVE DEMO]`.
 

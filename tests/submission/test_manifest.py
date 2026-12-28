@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
+from voice_ai.app.twiml import WELCOME_GREETING
+from voice_ai.submission import content
 from voice_ai.submission.content import (
     DEVPOST_ANSWER,
     FEATURE_FREEZE,
@@ -25,6 +28,8 @@ from voice_ai.submission.facts import (
 )
 from voice_ai.submission.policy import FORBIDDEN_HOSTS
 from voice_ai.submission.render import build_manifest, render_json, render_markdown
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_markdown_and_json_are_deterministic() -> None:
@@ -115,3 +120,12 @@ def test_markdown_is_the_copy_paste_and_names_no_forbidden_host() -> None:
     for host in FORBIDDEN_HOSTS:
         assert host not in text
         assert host not in render_json()
+
+
+def test_the_devpost_text_quotes_the_real_greeting() -> None:
+    """The greeting says that the Captain is an AI, so the submission must too."""
+
+    assert content.WELCOME_GREETING == WELCOME_GREETING
+    draft = ROOT / "docs" / "DEVPOST-SUBMISSION-DRAFT.md"
+    assert f'He answers "{WELCOME_GREETING}"' in render_markdown()
+    assert f'He answers "{WELCOME_GREETING}"' in draft.read_text(encoding="utf-8")

@@ -64,13 +64,20 @@ from voice_ai.orchestrator.relay import (
     finish_crew_transfer,
     handle_captain_relay,
 )
+from voice_ai.ui_assets import mount_ui_assets
 from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+# uvicorn logs the address of each /ws socket here, token included, and
+# --no-access-log does not stop it.
+install_secret_redaction(logging.getLogger("uvicorn.error"))
 
 _DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
+# A deletion waits up to 3 seconds for a text being sent, then up to 3 seconds
+# for a callback note. Twilio gives up on a webhook after 15 seconds.
+_FORGET_REPLY_WAIT_S = 8.0
 
 
 def create_captain_app(
@@ -155,6 +162,7 @@ def create_captain_app(
     application.include_router(
         create_webrtc_router(admission_block_reason, max_call_seconds=max_call_seconds)
     )
+    mount_ui_assets(application)
     if demo_ui_requested(enable_demo_ui):
         _mount_isolated_demo(application)
 
@@ -316,7 +324,10 @@ def create_captain_app(
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
         call_sid, transfer = match
         if transfer.caller is None:
-            # Forgotten before the crew was called.
+            # Forgotten before the crew was called. The deletion may still be running.
+            if transfer.deletion_ended is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(transfer.deletion_ended.wait(), _FORGET_REPLY_WAIT_S)
             finish_transfer(call_sid)
             xml = build_crew_hangup_twiml(goodbye=transfer.goodbye, language=transfer.language)
             return Response(content=xml, media_type="text/xml")

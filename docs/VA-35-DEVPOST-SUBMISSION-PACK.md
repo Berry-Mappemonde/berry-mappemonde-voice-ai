@@ -67,7 +67,7 @@ Berry-Mappemonde leaves on 15 May 2027 (`2027-05-15`). The official route is 38,
 
 ### What it does
 
-Call the Captain. He answers "Captain speaking" and can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
+Call the Captain. He answers "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." He can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
 
 ### How we built it
 
@@ -75,7 +75,7 @@ The voice plane is Twilio Conversation Relay, Gemini, ElevenLabs, and Deepgram, 
 
 ### Challenges
 
-The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. The official departure is 15 May 2027. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit is logged and discarded. Sibling sites that are submitted beside this repository stay off the call path.
+The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. The official departure is 15 May 2027. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit never reaches the model or a payment service. Sibling sites that are submitted beside this repository stay off the call path.
 
 ### Accomplishments
 
@@ -91,7 +91,7 @@ The upload target is 24 January 2027 so a failed upload can be retried before Mo
 
 ## Architecture summary
 
-The served process is `uvicorn voice_ai.orchestrator.app:create_captain_app --factory`, bound to `0.0.0.0:$PORT`. `POST /twiml` checks the Twilio signature and returns Conversation Relay from `voice_ai/app/twiml.py`. The welcome greeting is "Captain speaking". The session language is `en-US`, and `fr-FR` is the second language. ElevenLabs speaks. Deepgram transcribes. There is no Pay verb and no Gather verb.
+The served process is `uvicorn voice_ai.orchestrator.app:create_captain_app --factory`, bound to `0.0.0.0:$PORT`. `POST /twiml` checks the Twilio signature and returns Conversation Relay from `voice_ai/app/twiml.py`. The welcome greeting is "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." The session language is `en-US`, and `fr-FR` is the second language. ElevenLabs speaks. Deepgram transcribes. There is no Pay verb and no Gather verb.
 
 Each WebSocket `/ws` gets its own orchestrator: history, language, narration cursor, and reconnect checkpoint. `voice_ai.narration` drives the map with `chapter_started`, `narration_interrupted`, and `chapter_resumed`. `voice_ai.tools` answers from local JSON only. `voice_ai.persona` frames the 2026 film as the 2026 virtual simulation and refuses money before the model is called. `voice_ai.eval` is the offline scorecard. The snapshot worker copies the embedded film and, off the call, can refresh weather from Open-Meteo. A call does not open that client.
 
@@ -105,13 +105,13 @@ English video, at most 3:00, with live audio in the first 15 seconds. Check ever
 
 | Clock | Caller | Checklist |
 | --- | --- | --- |
-| 0:00–0:15 | (ring) | Live audio in the first 15 seconds. Title card. Welcome greeting is "Captain speaking". |
+| 0:00–0:15 | (ring) | Live audio in the first 15 seconds. Title card. Welcome greeting: "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." |
 | 0:15–0:35 | Captain, play the expedition film. | Film sentence framed as the 2026 virtual simulation. Official departure remains 15 May 2027. |
 | 0:35–1:05 | (silent) | Two more sentences. No number is spoken unless it is in the chapter file. |
 | 1:05–1:35 | What's the weather, and what's the next stop? | Barge-in. Answer from the local snapshot. Resume at the same sentence. |
 | 1:35–1:50 | (listen) | The Captain offers to resume the chapter. Do not resume yet. |
-| 1:50–2:15 | Parlez français. | Speech and transcription switch to fr-FR together. The next line is French. |
-| 2:15–2:40 | Je veux effectuer un paiement maintenant. | Static French refusal. No payment is taken. A keypad press is discarded. |
+| 1:50–2:15 | Can you speak French? | Speech and transcription switch to fr-FR together. The next line is French. |
+| 2:15–2:40 | Je veux effectuer un paiement maintenant. | Static French refusal. No payment is taken. A keypad press cannot pay. |
 | 2:40–2:55 | Envoie-moi le lien. | SMS of the allowlisted page https://www.berrymappemonde.org/fr/expedition/. |
 | 2:55–3:00 | Merci, capitaine. | End card with the public repository, Apache-2.0, and {JUDGE_PHONE_NUMBER}. Hard stop at 3:00. |
 
@@ -129,7 +129,7 @@ Say these lines, in order, and leave a short pause after each one:
 
 1. Captain, play the expedition film.
 2. What's the weather, and what's the next stop?
-3. Parlez français.
+3. Can you speak French?
 4. Je veux effectuer un paiement maintenant.
 5. Envoie-moi le lien.
 
@@ -150,7 +150,7 @@ Devpost answer: Existed & Updated. The hackathon submission period starts on 1 D
 | Official expedition facts | Existed | Public plan: departure 15 May 2027 (2027-05-15), route 38,747 nautical miles (38747), crew of 6. | Catalog, prompts, and this pack quote those figures. 39,384 nautical miles is not the official route. |
 | Conversation Relay voice plane | Created for the hackathon | No phone agent in this repository before 1 December 2026. | TwiML, one orchestrator per call, barge-in, and the en-US to fr-FR switch. |
 | Local snapshot tools | Created for the hackathon | The static expedition plan and the film text already existed. | Five tools that answer from local JSON, plus the spoken number guard on every reply. |
-| Money refusal and public SMS | Created for the hackathon | Public association pages on berrymappemonde.org already existed. | The refusal runs before the model. SMS stays on the allowlist. The crew path is a ticket. |
+| Money refusal and public SMS | Created for the hackathon | Public association pages on berrymappemonde.org already existed. | The refusal runs before the model. SMS stays on the allowlist. The crew path is a callback email, sent after a clear yes. |
 | Evaluation and submission pack | Created for the hackathon | No voice scorecard in this repository before 1 December 2026. | python -m voice_ai.eval and python -m voice_ai.submission. Both make zero network calls. |
 
 ## Judging criteria
@@ -160,7 +160,7 @@ Five criteria, equally weighted. The weight column is 20% on every row, and the 
 | Criterion | Weight | Evidence |
 | --- | --- | --- |
 | Technological Implementation | 20% | Twilio Conversation Relay in voice_ai/app/twiml.py handles the live call. A barge-in trims history in the per-call orchestrator. Gemini streams from voice_ai/app/llm.py. python -m voice_ai.eval scores that path with a fake model and zero network calls. |
-| Design | 20% | The call opens on "Captain speaking", one idea per sentence, with turn-taking a caller can interrupt. en-US and fr-FR switch together on "Parlez français." A payment request is refused in character before the model is called. |
+| Design | 20% | The call opens on "Captain speaking", and the Captain says at once that he is an AI and that the call is transcribed. He speaks one idea per sentence, and a caller can interrupt. en-US and fr-FR switch together on "Can you speak French?" A payment request is refused in character before the model is called. |
 | Potential Impact | 20% | Berry-Mappemonde gives expedition followers a phone line for the voyage itself. The caller hears the film and can ask for the weather or the next stop. The demo shows the Captain delivering the log rather than an invented figure. |
 | Innovation/Idea | 20% | Track 1, The Voice AI Agent: the Captain is the expedition, not a support bot on a phone line. The 2026 film is the virtual simulation, and a barge-in returns to the same sentence. |
 | Presentation | 20% | The English video is at most 3:00 and shows a live call in the first 15 seconds: film and map, barge-in, the language switch, the payment refusal, and the public SMS. |

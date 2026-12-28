@@ -16,6 +16,7 @@ from tests.orchestrator.test_crew_transfer import INBOUND, crew_env  # noqa: F40
 from tests.orchestrator.test_forget_me import (
     BROWSER_ID,
     NINE,
+    NOTICE,
     OTHER_CALLER,
     WITHHELD,
     Call,
@@ -24,6 +25,7 @@ from tests.orchestrator.test_forget_me import (
     say,
 )
 from voice_ai.actions.callback_notes import BREVO_URL, DAILY_CAP, CallbackNotes
+from voice_ai.app.twiml import welcome_greeting
 from voice_ai.orchestrator import captain as captain_module
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import (
@@ -388,6 +390,8 @@ def test_a_call_dropped_at_the_question_sends_nothing(orchestrator, brevo, lang)
         connect = _socket(client, lang=lang)
         with connect() as socket:
             socket.send_json(setup)
+            greeting = welcome_greeting(lang)
+            socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": greeting})
             socket.send_json(say(ASK[lang], locale))
             assert _receive(socket) == CALLBACK_ASK[lang]
             socket.close(code=1006)
@@ -702,3 +706,89 @@ async def test_the_film_waits_for_the_answer(orchestrator, brevo, monkeypatch):
     assert resumed == []
     assert await call.send("Yes") == CALLBACK_SENT["en"]
     assert resumed == ["film"]
+
+
+# ─── The AI notice in front of his words ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_a_yes_during_the_ai_notice_is_not_an_answer(orchestrator, brevo, monkeypatch, lang):
+    """The notice comes first, so the question is heard later than usual."""
+    monkeypatch.setattr(captain_module, "_HEARING_SECONDS", 3.0)
+    clock = [100.0]
+    monkeypatch.setattr(captain_module, "monotonic", lambda: clock[0])
+    call = await start(orchestrator, lang)
+    call.session.disclosure_due = True
+    assert await call.send(ASK[lang]) == f"{NOTICE[lang]} {CALLBACK_ASK[lang]}"
+    call.session._intro = ""  # this test is about the clock of the question
+    clock[0] += 4
+    assert await call.send(YES[lang]) == CALLBACK_ASK[lang]
+    assert brevo.requests == []
+    clock[0] += 4
+    assert await call.send(YES[lang]) == CALLBACK_SENT[lang]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+@pytest.mark.parametrize("part", ["", "notice", "all of the notice", "question"])
+async def test_a_question_cut_behind_the_notice(orchestrator, brevo, lang, part):
+    call = await start(orchestrator, lang)
+    call.session.disclosure_due = True
+    await call.send(ASK[lang])
+    question = CALLBACK_ASK[lang].split("?")[0] + "?"
+    heard = {
+        "": "", "notice": NOTICE[lang][:12], "all of the notice": NOTICE[lang],
+        "question": f"{NOTICE[lang]} {question}",
+    }[part]
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": heard})
+    answer = await call.send(YES[lang])
+    if part == "question":
+        assert answer == CALLBACK_SENT[lang]
+        return
+    assert answer.endswith(CALLBACK_ASK[lang])
+    assert answer.startswith(NOTICE[lang]) is (part != "all of the notice")
+    assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+@pytest.mark.parametrize("part", ["notice", "all of the notice", "result"])
+async def test_a_confirmation_cut_behind_the_notice_is_said_again(orchestrator, brevo, lang, part):
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    call.session.disclosure_due = True
+    assert await call.send(YES[lang]) == f"{NOTICE[lang]} {CALLBACK_SENT[lang]}"
+    heard = {
+        "notice": NOTICE[lang][:12], "all of the notice": NOTICE[lang],
+        "result": f"{NOTICE[lang]} {CALLBACK_SENT[lang]}",
+    }[part]
+    await call.send({"type": "interrupt", "utteranceUntilInterrupt": heard})
+    said = await call.send({"en": "Where is the boat?", "fr": "Où est le bateau ?"}[lang])
+    assert (CREW_HAS_NOTE[lang] in said) is (part != "result")
+    assert len(brevo.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["chat", "story"])
+async def test_a_key_over_the_notice_closes_the_question(orchestrator, brevo, mode):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=mode)
+    call.session.disclosure_due = True
+    await call.send(ASK["en"])
+    assert call.session.notice_unheard()
+    await call.session.on_message(call.socket, json.dumps({"type": "dtmf", "digit": "5"}))
+    await call.send("Yes")
+    assert brevo.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [201, httpx.ReadTimeout("slow")])
+async def test_forget_me_over_the_notice_says_who_has_the_note(orchestrator, brevo, answer):
+    brevo.answer = answer
+    call = await start(orchestrator)
+    await call.send(ASK["en"])
+    await call.send(YES["en"])
+    call.session.disclosure_due = True
+    line = (CREW_HAS_NOTE if answer == 201 else CREW_MAY_HAVE_NOTE)["en"]
+    assert await call.send(NINE) == f"{FORGOTTEN['en']} {line}"
+    assert (await call.send("Where is the boat?")).startswith(f"{NOTICE['en']} ")

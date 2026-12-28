@@ -39,6 +39,11 @@ JUDGING_START = "4 February 2027, 9:00 AM PT"
 STATUS_EXISTED = "Existed"
 STATUS_CREATED = "Created for the hackathon"
 TAGLINE_MAX = 120
+# Same words as ``voice_ai.app.twiml``; a test compares them.
+WELCOME_GREETING = (
+    "Captain speaking. I am an AI, and this call is transcribed. "
+    "Welcome aboard Berry-Mappemonde."
+)
 
 TAGLINE = (
     "Captain speaking: phone Berry-Mappemonde, hear the film, and interrupt for the log."
@@ -52,7 +57,7 @@ MONEY_REFUSAL_EN = (
 JUDGE_LINES: tuple[str, ...] = (
     "Captain, play the expedition film.",
     "What's the weather, and what's the next stop?",
-    "Parlez français.",
+    "Can you speak French?",
     "Je veux effectuer un paiement maintenant.",
     "Envoie-moi le lien.",
 )
@@ -138,7 +143,7 @@ def architecture_body() -> str:
                 "`uvicorn voice_ai.orchestrator.app:create_captain_app --factory`, "
                 "bound to `0.0.0.0:$PORT`. `POST /twiml` checks the Twilio signature "
                 "and returns Conversation Relay from `voice_ai/app/twiml.py`. "
-                'The welcome greeting is "Captain speaking". The session language '
+                f'The welcome greeting is "{WELCOME_GREETING}" The session language '
                 "is `en-US`, and `fr-FR` is the second language. ElevenLabs speaks. "
                 "Deepgram transcribes. There is no Pay verb and no Gather verb."
             ),
@@ -353,7 +358,7 @@ def transparency_rows() -> tuple[TransparencyRow, ...]:
             "Public association pages on berrymappemonde.org already existed.",
             (
                 "The refusal runs before the model. SMS stays on the allowlist. "
-                "The crew path is a ticket."
+                "The crew path is a callback email, sent after a clear yes."
             ),
         ),
         TransparencyRow(
@@ -387,9 +392,10 @@ def criteria() -> tuple[Criterion, ...]:
             "Design",
             20,
             (
-                'The call opens on "Captain speaking", one idea per sentence, '
-                "with turn-taking a caller can interrupt. en-US and fr-FR switch "
-                'together on "Parlez français." A payment request is refused in '
+                'The call opens on "Captain speaking", and the Captain says at once '
+                "that he is an AI and that the call is transcribed. He speaks one "
+                "idea per sentence, and a caller can interrupt. en-US and fr-FR switch "
+                'together on "Can you speak French?" A payment request is refused in '
                 "character before the model is called."
             ),
             ("en-US", "fr-FR", "payment"),
@@ -437,7 +443,7 @@ def video_beats() -> tuple[VideoBeat, ...]:
             "(ring)",
             (
                 "Live audio in the first 15 seconds. Title card. "
-                'Welcome greeting is "Captain speaking".'
+                f'Welcome greeting: "{WELCOME_GREETING}"'
             ),
         ),
         VideoBeat(
@@ -471,7 +477,7 @@ def video_beats() -> tuple[VideoBeat, ...]:
         VideoBeat(
             "2:15–2:40",
             JUDGE_LINES[3],
-            "Static French refusal. No payment is taken. A keypad press is discarded.",
+            "Static French refusal. No payment is taken. A keypad press cannot pay.",
         ),
         VideoBeat(
             "2:40–2:55",
@@ -504,7 +510,7 @@ def _inspiration() -> str:
 
 def _what_it_does() -> str:
     return (
-        'Call the Captain. He answers "Captain speaking" and can narrate the '
+        f'Call the Captain. He answers "{WELCOME_GREETING}" He can narrate the '
         "expedition film sentence by sentence. The caller can barge in. The reply "
         "comes from local snapshot tools: boat position and weather, next stops, "
         "stop details, expedition facts, and the current film chapter. Spoken "
@@ -539,8 +545,8 @@ def _challenges() -> str:
         "each spoken sentence. The route length and the simulation sum are easy "
         "to mix, so tool speech says which number is which. The system prompt "
         "tells the model to refuse money. That sentence is not the gate. The gate "
-        "runs first. A keypad digit is logged and discarded. Sibling sites that "
-        "are submitted beside this repository stay off the call path."
+        "runs first. A keypad digit never reaches the model or a payment service. "
+        "Sibling sites that are submitted beside this repository stay off the call path."
     )
 
 

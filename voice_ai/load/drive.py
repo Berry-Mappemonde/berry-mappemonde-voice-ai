@@ -154,6 +154,7 @@ async def drive_barge(app: Any, plan: CallerPlan) -> BargeOutcome:
 
     async with InProcessSocket(app, pace=False, port=53000 + plan.index) as socket:
         socket.send_json(plan.setup())
+        socket.hear_greeting()
         socket.send_json(plan.prompt(plan.model_voice))
         first = await _spoken_token(socket)
         if first.get("token") != plan.model_expect:
@@ -247,6 +248,7 @@ async def drive_payment(app: Any, plan: CallerPlan) -> PaymentOutcome:
     voice = _PAYMENT_FR if plan.language == "fr" else _PAYMENT_EN
     async with InProcessSocket(app, pace=False, port=54000 + plan.index) as socket:
         socket.send_json(plan.setup())
+        socket.hear_greeting()
         await socket.ask(plan.prompt(plan.model_voice))
         start = len(socket.frames)
         socket.send_json(plan.prompt(voice))
@@ -274,6 +276,7 @@ async def drive_latency(app: Any, plan: CallerPlan) -> float:
 
     async with InProcessSocket(app, pace=False, port=55000 + plan.index) as socket:
         socket.send_json(plan.setup())
+        socket.hear_greeting()
         started = time.perf_counter()
         socket.send_json(plan.prompt(plan.model_voice))
         while True:

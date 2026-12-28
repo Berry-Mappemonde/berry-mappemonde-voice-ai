@@ -248,3 +248,28 @@ def test_checkout_packages_and_data_match() -> None:
     assert "voice_ai.integrator" in packages
     assert "voice_ai.submission" in packages
     assert audit.exit_code == 0
+
+
+def test_page_art_and_fonts_left_out_of_package_data_are_reported(tmp_path: Path) -> None:
+    root = _clean_tree(tmp_path)
+    _write(root, "voice_ai/ui_assets/__init__.py", '"""assets"""\n')
+    _write(root, "voice_ai/ui_assets/static/art/yacht.avif", "avif")
+    _write(root, "voice_ai/ui_assets/static/art/yacht.webp", "webp")
+    _write(root, "voice_ai/ui_assets/static/fonts/serif.woff2", "woff2")
+    text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    text = text.replace('"voice_ai.tools",\n', '"voice_ai.tools",\n    "voice_ai.ui_assets",\n')
+    declared = '"voice_ai.ui_assets" = ["static/art/*.webp"]\n'
+    (root / "pyproject.toml").write_text(text + declared, encoding="utf-8")
+
+    audit = SubpackageAudit(root)
+    assert audit.clean is False
+    gaps = {(item.package, item.glob) for item in audit.undeclared_data}
+    assert gaps == {
+        ("voice_ai.ui_assets", "static/art/*.avif"),
+        ("voice_ai.ui_assets", "static/fonts/*.woff2"),
+    }
+
+    complete = '"voice_ai.ui_assets" = ["static/art/*.avif", "static/art/*.webp", '
+    complete += '"static/fonts/*.woff2"]\n'
+    (root / "pyproject.toml").write_text(text + complete, encoding="utf-8")
+    assert SubpackageAudit(root).clean is True

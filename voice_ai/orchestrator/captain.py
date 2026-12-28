@@ -61,6 +61,7 @@ from voice_ai.orchestrator.routing import (
     wants_callback,
     wants_handoff,
     wants_narration,
+    wants_pressure,
     wants_public_link,
 )
 from voice_ai.persona import (
@@ -1051,11 +1052,11 @@ class CaptainOrchestrator:
         window, self.answer_window = self.answer_window, None
         return window
 
-    def reply_said(self) -> None:
-        """The whole reply went out."""
+    def reply_said(self, *, after_seconds: float = 0.0) -> None:
+        """The whole reply went out. ``after_seconds``: what is played before it."""
 
         if self.answer_window is not None:
-            now = monotonic()
+            now = monotonic() + after_seconds
             self.answer_window = (now + _HEARING_SECONDS, now + _ANSWER_SECONDS)
         if self._telling_note and self.caller_key is not None:
             self.notes.told(self.caller_key)
@@ -1380,9 +1381,10 @@ class CaptainOrchestrator:
 
     def _tool_arguments(self, name: str, text: str) -> dict[str, Any]:
         if name == "get_boat_position_and_weather":
-            if self.snapshot_dir is None:
-                return {}
-            return {"snapshot_dir": self.snapshot_dir}
+            weather: dict[str, Any] = {"include_pressure": wants_pressure(text)}
+            if self.snapshot_dir is not None:
+                weather["snapshot_dir"] = self.snapshot_dir
+            return weather
         if name == "get_film_chapter_info":
             arguments: dict[str, Any] = {"language": self.language}
             if self.snapshot_dir is not None:

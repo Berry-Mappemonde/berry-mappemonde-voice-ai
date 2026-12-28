@@ -9,41 +9,51 @@ from __future__ import annotations
 from voice_ai.tools.snapshots import SnapshotRecord
 
 _STATUS: dict[str, dict[str, tuple[str, str]]] = {
+    # A fresh report needs no comment. "weather" is the sea and the wind together.
     "sea": {
         "missing": (
-            "I have no local sea snapshot.",
-            "Je n'ai pas de relevé de mer en local.",
+            "I have no sea report right now.",
+            "Je n'ai pas de relevé de mer pour le moment.",
         ),
         "unreadable": (
-            "The sea snapshot could not be read.",
-            "Le relevé de mer est illisible.",
+            "I can't read my sea report.",
+            "Je n'arrive pas à lire mon relevé de mer.",
         ),
         "stale": (
-            "The sea snapshot is stale.",
-            "Le relevé de mer est périmé.",
+            "My sea report is old, so things may have changed.",
+            "Mon relevé de mer est ancien, la situation a pu changer.",
         ),
-        "fresh": (
-            "The sea snapshot is fresh.",
-            "Le relevé de mer est à jour.",
-        ),
+        "fresh": ("", ""),
     },
     "wind": {
         "missing": (
-            "I have no local wind snapshot.",
-            "Je n'ai pas de relevé de vent en local.",
+            "I have no wind report right now.",
+            "Je n'ai pas de relevé de vent pour le moment.",
         ),
         "unreadable": (
-            "The wind snapshot could not be read.",
-            "Le relevé de vent est illisible.",
+            "I can't read my wind report.",
+            "Je n'arrive pas à lire mon relevé de vent.",
         ),
         "stale": (
-            "The wind snapshot is stale.",
-            "Le relevé de vent est périmé.",
+            "My wind report is old, so things may have changed.",
+            "Mon relevé de vent est ancien, la situation a pu changer.",
         ),
-        "fresh": (
-            "The wind snapshot is fresh.",
-            "Le relevé de vent est à jour.",
+        "fresh": ("", ""),
+    },
+    "weather": {
+        "missing": (
+            "I have no weather report right now.",
+            "Je n'ai pas de relevé météo pour le moment.",
         ),
+        "unreadable": (
+            "I can't read my weather report.",
+            "Je n'arrive pas à lire mon relevé météo.",
+        ),
+        "stale": (
+            "My weather report is old, so things may have changed.",
+            "Mon relevé météo est ancien, la situation a pu changer.",
+        ),
+        "fresh": ("", ""),
     },
     "film": {
         "missing": (
@@ -78,7 +88,10 @@ STATUS_LINES: tuple[str, ...] = _lines()
 
 
 def snapshot_status(record: SnapshotRecord, subject: str) -> tuple[str, str]:
-    """Return ``(english, french)`` for one snapshot's freshness."""
+    """Return ``(english, french)`` for one snapshot's freshness.
+
+    Both are empty for a fresh sea or wind report.
+    """
 
     templates = _STATUS[subject]
     if not record.present:

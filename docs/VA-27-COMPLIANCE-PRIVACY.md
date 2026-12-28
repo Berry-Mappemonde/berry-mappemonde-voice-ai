@@ -4,7 +4,9 @@ Offline compliance pack for hackathon judges. `voice_ai/compliance/` tells a cal
 
 This file is an engineering map. It is not a legal opinion, a GDPR record of processing, or an FCC filing.
 
-The live Conversation Relay path is unchanged in this change. The orchestrator can call `ConsentPolicyManager` when a later change wires the opening line into the call. This pack is the policy, the detector, the erasure hook, and the gate that proves them.
+The live call uses part of this pack. `voice_ai/orchestrator/relay.py` calls `detect_opt_out` on each finished sentence and each key press, before the menu, the crew transfer, the payment check, the texts and the model. On a match, `CaptainOrchestrator.forget_caller` deletes what the app holds about the caller, and the Captain says whether that worked. `tests/orchestrator/test_forget_me.py` checks it.
+
+The live call does not use `ConsentPolicyManager`, `opening_disclosure` or `handle_opt_out`. Its greeting is in `voice_ai/app/twiml.py`: it says that the Captain is an AI and that the call is transcribed. It does not mention "forget me" or 9.
 
 ## Official expedition facts (P0-3)
 
@@ -72,6 +74,8 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 ### Callback notes
 
 The caller's number goes to the crew only after a clear yes to a direct question. The email holds the number, the language, the time and a random reference. The app keeps a salted hash of the number in memory for the daily limit, until someone next talks to the Captain on a later day, or a restart, and deletes it on "forget me". It cannot delete the email: the Captain says so, and that the caller can write to the association.
+
+One named person deletes each callback email after the call back, within 30 days at most, or sooner if the caller asks. This person has not been chosen yet. Choose them before the callback settings are added to the service. It is a rule for people: nothing in the app does this or checks it.
 
 ### Data retention
 

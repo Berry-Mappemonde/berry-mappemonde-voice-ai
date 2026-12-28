@@ -43,7 +43,14 @@ def build_captain_registry() -> ToolRegistry:
                     "Read the local sea-state and wind snapshots. "
                     "Report boat position, weather, and whether each snapshot is stale."
                 ),
-                parameters=(snapshot_dir,),
+                parameters=(
+                    snapshot_dir,
+                    ToolParameter(
+                        name="include_pressure",
+                        json_type="boolean",
+                        description="True when the caller asks for the air pressure.",
+                    ),
+                ),
                 handler=get_boat_position_and_weather,
             ),
             Tool(

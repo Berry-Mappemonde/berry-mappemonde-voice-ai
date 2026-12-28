@@ -55,6 +55,39 @@ _WEATHER = (
     "météo",
     "le vent",
     "la houle",
+    "air pressure",
+    "atmospheric pressure",
+    "barometric pressure",
+    "barometer",
+    "pression atmosphérique",
+    "pression atmospherique",
+    "pression barométrique",
+    "pression barometrique",
+    "pression de l air",
+    "baromètre",
+    "barometre",
+)
+# Asked for inside a weather question. Alone, these words may be figurative.
+_PRESSURE = ("pressure", "barometer", "pression", "baromètre", "barometre")
+# The question must end there: "what is the pressure on the crew" is not about the air.
+_PRESSURE_QUESTIONS = (
+    re.compile(
+        r"(?:(?:and|so|um|uh|ok|okay|yes|thanks|thank you|captain|please) )*"
+        r"(?:(?:(?:can|could) you )?(?:tell|give) me )?"
+        r"(?:(?:what|how)(?: high| low)?(?: is| s| about)? )?"
+        r"(?:the )?(?:current )?pressure(?: is)?"
+        r"(?: (?:like|now|right now|at the moment|today|outside|out there|in hectopascals"
+        r"|captain|please))*"
+    ),
+    re.compile(
+        r"(?:(?:et|alors|euh|ok|oui|merci|capitaine) )*"
+        r"(?:(?:tu peux|vous pouvez|peux-tu|pouvez-vous) me (?:dire|donner) "
+        r"|(?:donne|donnez|dis|dites)[- ]moi )?"
+        r"(?:quel(?:le)? est |c est quoi )?"
+        r"(?:la )?pression(?: actuelle)?"
+        r"(?: (?:maintenant|actuellement|en ce moment|aujourd hui|dehors"
+        r"|capitaine|s il (?:te|vous) pla[iî]t))*"
+    ),
 )
 # Longer phrases first so "la rochelle" does not steal a return call.
 _STOPS = (
@@ -213,9 +246,17 @@ def select_tool(text: str) -> str | None:
         return "get_film_chapter_info"
     if _contains(folded, _EXPEDITION):
         return "get_expedition_facts"
-    if _contains(folded, _WEATHER):
+    if _contains(folded, _WEATHER) or any(
+        question.fullmatch(folded) for question in _PRESSURE_QUESTIONS
+    ):
         return "get_boat_position_and_weather"
     return None
+
+
+def wants_pressure(text: str) -> bool:
+    """True when a weather question also names the air pressure."""
+
+    return _contains(normalize_utterance(text), _PRESSURE)
 
 
 def wants_narration(text: str) -> bool:
