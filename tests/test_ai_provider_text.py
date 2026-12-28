@@ -51,7 +51,14 @@ def test_each_text_says_reserve_retention_and_no_promise_about_europe(name: str)
     text = _read(name)
     assert "Nebius is only a reserve" in text
     assert "Zero Data Retention is on" in text
-    assert re.search(r"Europe[^.]*not guaranteed|not guarantee[^.]*Europe", text)
+    about_europe = [part for part in re.split(r"(?<=[.!?])\s", text) if "Europe" in part]
+    assert about_europe
+    assert all("not guarantee" in part for part in about_europe)
+
+
+def test_the_go_live_checklist_asks_for_the_live_chain_and_its_keys() -> None:
+    (item,) = re.findall(r"- \[ \] .*`TWILIO_AUTH_TOKEN`.* set on the web service.*", _read("docs/DEPLOYMENT.md"))
+    assert all(name in item for name in ("`LLM_CHAIN`", "`AZURE_API_KEY`", "`NEBIUS_API_KEY`"))
 
 
 def test_the_draft_cites_its_source_for_what_each_provider_keeps() -> None:

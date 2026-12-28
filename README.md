@@ -76,9 +76,9 @@ notice is kept in `vendor/naviguide/LICENSE-NAVIGUIDE-MIT`). NAVIGUIDE itself wa
 ### Conversation Relay reference
 
 `voice_ai/app/` implements the Twilio Conversation Relay voice plane (`POST /twiml`, WebSocket `/ws`,
-and a Gemini client that is used only in development). On live calls, open questions go to
-Microsoft Azure first, and to Nebius only when Azure does not answer. The shape follows the
-public starter
+and a Gemini client that is used only in development). On live calls, whatever
+the fixed rules and local tools do not answer goes to Microsoft Azure first, and to Nebius only when
+Azure does not answer. The shape follows the public starter
 [`rishabkumar7/twilio-cr-gemini-python`](https://github.com/rishabkumar7/twilio-cr-gemini-python)
 at commit `30ae39be59f00ded0cd6c05ccbd9a4640b180e64` (reviewed 2026-12-02).
 

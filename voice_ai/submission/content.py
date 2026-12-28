@@ -525,10 +525,11 @@ def _what_it_does() -> str:
 def _how_we_built_it() -> str:
     return (
         "The voice plane is Twilio Conversation Relay, ElevenLabs, and Deepgram, "
-        "with local snapshots and vendored NAVIGUIDE helpers. Open questions go "
-        "to a language model on Microsoft Azure. Nebius is only a reserve, for "
-        "when Azure does not answer. Zero Data Retention is on at Nebius. "
-        "Processing in Europe is not guaranteed. "
+        "with local snapshots and vendored NAVIGUIDE helpers. Whatever the "
+        "fixed rules and the tools do not answer goes to a language model on "
+        "Microsoft Azure. Nebius is only a reserve, for when Azure does not "
+        "answer. Zero Data Retention is on at Nebius. Processing in Europe is "
+        "not guaranteed. "
         "`POST /twiml` returns Conversation Relay. One Captain orchestrator "
         "serves each call. The judge path reads JSON on disk. The snapshot "
         "worker, off the call, writes the film from the embedded chapters and "

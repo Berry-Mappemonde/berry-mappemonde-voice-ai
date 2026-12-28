@@ -114,7 +114,7 @@ The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only p
 
 The live service sets `LLM_CHAIN` to `azure:deepseek-v4-flash,nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`, with `AZURE_API_KEY` and `NEBIUS_API_KEY`: real callers go to Azure, and to Nebius only when Azure does not answer. If both fail, the Captain speaks the safe reply. `gemini` and `nim` are for development.
 
-If `LLM_CHAIN` is empty, the service runs Gemini only. The public privacy text names Azure and Nebius ([Devpost draft](DEVPOST-SUBMISSION-DRAFT.md#what-is-kept-from-a-call-and-for-how-long)), so emptying or changing the chain makes that text false: change both together. Do not send real callers to a new model before the speed test below passes.
+If `LLM_CHAIN` is empty, the service runs Gemini only. The public privacy text names Azure and Nebius ([Devpost draft](DEVPOST-SUBMISSION-DRAFT.md#what-is-kept-from-a-call-and-for-how-long)), so emptying or changing the chain makes that text false: change both together. It also relies on what Microsoft says about DeepSeek V4 Flash. Microsoft says that previews may follow different privacy practices, so check the text again before the Azure deployment moves to another model version. Do not send real callers to a new model before the speed test below passes.
 
 - `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `azure`, `nebius`, `nim` (model required) and `gemini` (model optional; `GEMINI_MODEL` when omitted). For `azure`, the model is the deployment name. The chain is set in the dashboard only.
 - A chain that names `azure` or `nebius` never uses Gemini or NIM. Those entries are skipped with a warning. If the chain is invalid, or no live provider has a key, every answer is the safe reply, so check the startup log for `llm chain config:` after each change.
@@ -223,7 +223,7 @@ Answer these before any Voice URL is saved.
 - [ ] Deepgram is the transcription provider you expect. The TwiML asks for Deepgram and for languages `en-US` (session default) and `fr-FR`.
 - [ ] No `<Pay>` verb, no card capture, and no PCI voice product is attached to this number or this TwiML App.
 - [ ] A Twilio usage trigger on voice minutes emails a human at a low threshold. To enable the app's spend guard, configure a Twilio `totalprice` trigger with the `VOICE_AI_COST_CAP_USD` threshold and a callback to `POST /twilio/usage-trigger`.
-- [ ] `GEMINI_API_KEY` and `TWILIO_AUTH_TOKEN` are set on the web service.
+- [ ] `TWILIO_AUTH_TOKEN`, `AZURE_API_KEY`, `NEBIUS_API_KEY` and `LLM_CHAIN` are set on the web service. If `LLM_CHAIN` is empty, callers' words go to Google Gemini and the public privacy text is false. See [LLM failover chain](#llm-failover-chain).
 
 ### Q2 — Webhook and Conversation Relay gate
 
