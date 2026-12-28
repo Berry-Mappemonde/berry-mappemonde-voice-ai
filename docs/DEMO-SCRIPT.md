@@ -45,7 +45,7 @@ barge-in and the language switch are obvious on the recording.
 
 | Clock | Picture | Caller (spoken) | Captain and map |
 |---|---|---|---|
-| 0:00–0:15 | Dial the number. Title card: "Captain speaking — Berry-Mappemonde". | (ring) | `POST /twiml` returns Conversation Relay. The first audio is `welcomeGreeting` from `voice_ai/app/twiml.py`: "Captain speaking". The session language attribute is `en-US` (`PRIMARY_LANGUAGE`). `fr-FR` is declared as the second `<Language>`. |
+| 0:00–0:15 | Dial the number. Title card: "Captain speaking — Berry-Mappemonde". | (ring) | `POST /twiml` returns Conversation Relay. The first audio is `welcomeGreeting` from `voice_ai/app/twiml.py`: "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." The session language attribute is `en-US` (`PRIMARY_LANGUAGE`). `fr-FR` is declared as the second `<Language>`. |
 | 0:15–0:35 | Map centered on the chapter. Film chapter title on screen. | "Captain, play the expedition film." | `LiveNarration.play` speaks the framed sentence 0 of the current chapter from `film_chapters.en.json`. The film is the 2026 virtual simulation. The official departure remains 15 May 2027. A 2026 date in the line is labeled as the simulation, and "Today, the boat is in La Rochelle" is not spoken as the live position. English distances say "nautical miles". The bus emits `chapter_started` with `chapter_id`, `sentence_index` 0, and `lang` `en`. The map marker moves to that chapter. `ai_generated` stays false: this is frozen film, not a live model call. |
 | 0:35–1:05 | Let two more sentences play. Keep the cursor visible: `(chapter_id, sentence_index)`. | (silent) | Each played sentence advances the cursor. Text frames use `split_short_sentences` output. No number is spoken unless it is in the chapter file. |
 | 1:05–1:35 | Talk over the Captain. Show the interrupt in the log: `utteranceUntilInterrupt`, ghost tokens dropped. | "What's the weather, and what's the next stop?" | Barge-in. `CaptainRelaySession` cancels the in-flight generation and keeps only the audio already played. `LiveNarration.pause` emits `narration_interrupted`. The answer comes from the local tools and `guard_spoken_reply`. Playback resumes at the same `(chapter_id, sentence_index)`. A stale snapshot is called stale. |
@@ -61,15 +61,15 @@ play. Do not talk over the French refusal.
 
 ## French lines for a second take
 
-The TwiML session always starts in `en-US` and the welcome greeting is the
-English line "Captain speaking" (`WELCOME_GREETING`). A French-first take
-still begins with that greeting, then switches. The submission cut above is
+Without `?lang=fr`, the TwiML session starts in `en-US` and the welcome
+greeting is the English line (`WELCOME_GREETING`). A French-first take still
+begins with that greeting, then switches. The submission cut above is
 the one that shows the switch in the middle of the call. Use these caller
 lines if you record the question beats in French after an early switch.
 
 | Clock | Caller | Captain |
 |---|---|---|
-| 0:00–0:15 | (ring) | "Captain speaking". Language is `en-US`. |
+| 0:00–0:15 | (ring) | "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." Language is `en-US`. |
 | 0:15–0:25 | "Can you speak French?" | `language_message("fr-FR")`. Further speech uses `film_chapters.fr.json`. |
 | 0:25–0:45 | "Capitaine, raconte le film de l'expédition." | `LiveNarration.play`. `chapter_started` has `lang` `fr`. |
 | 1:05–1:35 | "Quel temps fait-il, et quelle est la prochaine escale ?" | Same tools, French summaries, same number guard. |

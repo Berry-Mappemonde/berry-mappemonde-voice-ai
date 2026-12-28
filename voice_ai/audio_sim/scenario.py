@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from voice_ai.app.twiml import WELCOME_GREETING_EN, WELCOME_GREETING_FR
+
 DURATION_BUDGET_MS = 180_000
 
 WELCOME = "welcome"
@@ -32,8 +34,8 @@ END = "end"
 # caption can show the other language. The relay remains the source of the audio.
 EN_SMS_NOTE = "I am sending the public page by SMS."
 FR_SMS_NOTE = "J'envoie la page publique par SMS."
-EN_WELCOME_CAPTION = "Captain speaking"
-FR_WELCOME_CAPTION = "Le capitaine à l'appareil."
+EN_WELCOME_CAPTION = WELCOME_GREETING_EN
+FR_WELCOME_CAPTION = WELCOME_GREETING_FR
 EN_LANGUAGE_CAPTION = "Captain speaking. I will continue in French."
 FR_LANGUAGE_CAPTION = "Le capitaine à l'appareil. Je continue en français."
 EN_THANKS_CAPTION = "Fair winds."
@@ -68,7 +70,7 @@ SPEECH: tuple[SpeechBeat, ...] = (
     SpeechBeat(
         WELCOME,
         0,
-        2_500,
+        12_000,
         "en",
         "(ring)",
         "Title card: Captain speaking. Phone on the left, map on the right.",

@@ -124,7 +124,7 @@ The voice line is the SMS note, not the URL.
 The model label in the trace is `fake` / not `ai_generated`. A turn that
 actually called the local stand-in has `llm_invoked: true`. Tool turns,
 the film, the refusal, and the TwiML welcome stay `ai_generated: false`.
-The welcome line is `welcomeGreeting` from TwiML (`Captain speaking`).
+The welcome line is `welcomeGreeting` from TwiML: "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde."
 It is not a websocket token. The French line under it is a caption.
 
 Virtual clocks follow the recording plan: welcome at 0:00, film at 0:15,
@@ -150,10 +150,18 @@ after it starts. The next cue starts at or after the previous end.
 
 ```text
 1
-00:00:00,000 --> 00:00:01,142
-Captain speaking
+00:00:00,000 --> 00:00:01,214
+Captain speaking.
 
 2
+00:00:01,214 --> 00:00:04,142
+I am an AI, and this call is transcribed.
+
+3
+00:00:04,142 --> 00:00:06,427
+Welcome aboard Berry-Mappemonde.
+
+4
 00:00:15,000 --> 00:00:18,857
 The boat is on passage from Ajaccio to Fort-de-France.
 ```
@@ -166,8 +174,8 @@ Cue text is the spoken sentence, or the caption in the other language.
 ```text
 WEBVTT
 
-00:00:00.000 --> 00:00:01.142
-Captain speaking
+00:00:00.000 --> 00:00:01.214
+Captain speaking.
 ```
 
 The stamp uses `.` for milliseconds. `&`, `<`, and `>` in a cue are

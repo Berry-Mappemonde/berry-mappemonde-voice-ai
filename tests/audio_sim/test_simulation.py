@@ -250,8 +250,11 @@ def test_subtitles_are_monotonic_and_share_a_clock(demo: Path) -> None:
         (start, end) for start, end, _text in fr_vtt
     ]
     assert en_srt[0][0] == 0
-    assert en_srt[0][2] == "Captain speaking"
+    assert en_srt[0][2] == "Captain speaking."
     assert fr_srt[0][2] == "Le capitaine à l'appareil."
+    # The opening cues say that the Captain is an AI and that the call is transcribed.
+    assert "I am an AI, and this call is transcribed." in [text for _s, _e, text in en_srt[:3]]
+    assert "Je suis une IA, et cet appel est transcrit." in [text for _s, _e, text in fr_srt[:3]]
     assert en_srt[-1][1] <= 180_000
     starts = {text: start for start, _end, text in en_srt}
     assert starts["The boat is on passage from Ajaccio to Fort-de-France."] == 15_000

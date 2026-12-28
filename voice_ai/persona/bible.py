@@ -103,6 +103,7 @@ LEXICON_FR: tuple[str, ...] = (
 )
 
 # Folded spellings. The validator compares them to accent-folded speech.
+# "I am an AI" is allowed: the greeting says it at the start of every call.
 PROHIBITED_EN: tuple[str, ...] = (
     "how can i help",
     "how may i help",
@@ -115,8 +116,6 @@ PROHIBITED_EN: tuple[str, ...] = (
     "please stay on the line",
     "as an ai",
     "as a language model",
-    "i am an ai",
-    "i'm an ai",
     "i am a chatbot",
     "i am a virtual assistant",
     "great question",
@@ -150,7 +149,6 @@ PROHIBITED_FR: tuple[str, ...] = (
     "veuillez patienter",
     "restez en ligne",
     "en tant qu'ia",
-    "je suis une ia",
     "modele de langage",
     "excellente question",
     "je reste a votre disposition",
