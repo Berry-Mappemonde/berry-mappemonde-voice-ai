@@ -91,7 +91,8 @@ The stopover overview lists the calls by name and has no digits. Each of
 the 19 calls has its own card. Sea approaches are introduced with "In the
 2026 virtual simulation" / "Dans la simulation virtuelle de 2026", then a
 sentence that the approach is a simulation leg and not the official route.
-Flight calls say the simulation lists no sea approach.
+Flight calls say the simulation lists no sea approach. No card gives an
+arrival date, because the plan's dates assume a confirmed departure.
 
 Transparency cards state that the Captain is software, that a figure is
 spoken only when it is already in the facts, and that the Captain never

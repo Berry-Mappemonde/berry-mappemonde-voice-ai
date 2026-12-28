@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -20,9 +20,12 @@ def test_public_catalog_matches_report(knowledge):
     sheets = {p.id for p in knowledge.passages if p.topic == "association"}
     assert len(sheets) == 7
     corrected = {"official-departure", "stop-la-rochelle", "film-simulation", "hackathon-deadline"}
+    calls = {p.id for p in knowledge.passages if p.id.startswith("stop-")} - corrected
+    assert len(calls) == 18
     for p in knowledge.passages:
         revised = p.id in corrected | sheets
-        assert p.date == ("2026-12-27" if revised else "2026-12-02")
+        day = "2026-12-28" if p.id in calls else "2026-12-27" if revised else "2026-12-02"
+        assert p.date == day
         assert p.status == ("validated" if revised and p.source else "draft")
         assert date.fromisoformat(p.date).isoformat() == p.date
     unknown = {p.id for p in knowledge.passages if p.source == ""}
@@ -48,10 +51,7 @@ def test_sources_resolve_to_the_right_records(knowledge):
         for field in ("role", "transport", "approach_nm", "stay_days"):
             assert card.facts.get(field) == stop[field]
         if stop["arrival_utc"]:
-            arrival = datetime.fromisoformat(stop["arrival_utc"])
             assert card.facts["order"] == stop["order"]
-            assert card.facts["arrival_day"] == arrival.day
-            assert card.facts["arrival_year"] == arrival.year
         projects = [p for p in plan["projects"] if p["stop_id"] == key]
         if projects:
             group = knowledge.passage(f"conservation-{key}")
