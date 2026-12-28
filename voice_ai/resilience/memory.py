@@ -25,6 +25,7 @@ from voice_ai.resilience.normalize import concise_summary, require_film, require
 logger = logging.getLogger(__name__)
 
 _VERSION = 1
+_CLOSE_SECONDS = 5.0
 _FIELDS = ("language", "chapter_id", "sentence_index", "summary", "updated_at")
 
 
@@ -101,9 +102,12 @@ class _DurableMemory:
             summary=text,
             updated_at=updated_at,
         )
+        self._persist(digest, record)
+
+    def _persist(self, caller_hash: str, record: MemoryRecord) -> None:
         with self._lock:
-            self._purge(updated_at)
-            self._upsert(digest, record)
+            self._purge(record.updated_at)
+            self._upsert(caller_hash, record)
         logger.info("conversation memory saved")
 
     def load(self, caller_hash: str) -> MemoryRecord | None:
@@ -215,6 +219,95 @@ class JsonMemoryStore(_DurableMemory):
             return
         records.pop(caller_hash, None)
         self._write(records)
+
+
+class BackgroundJsonMemoryStore(JsonMemoryStore):
+    """``JsonMemoryStore`` for live calls: ``save`` never waits for the disk.
+
+    All calls share one event loop, so a disk pause inside ``save`` would hold
+    every call. Here ``save`` hands the record to a writer thread and returns.
+    While the disk is slow, only the newest record of each caller waits, and
+    one write then catches up. A failed write is logged and the call goes on.
+
+    ``load`` and ``forget`` still use the disk in the calling thread. ``load``
+    sees a record that is waiting. ``forget`` drops it, then deletes on disk
+    after any write in progress, so a late write cannot bring a caller back.
+    """
+
+    def __init__(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        ttl_seconds: float,
+        now: Callable[[], float] | None = None,
+    ) -> None:
+        super().__init__(path, ttl_seconds=ttl_seconds, now=now)
+        # ``_lock`` is held during disk access, so ``save`` must never take it.
+        # It takes this one, which only guards the two fields below.
+        self._waiting_lock = threading.Lock()
+        self._waiting: dict[str, MemoryRecord] = {}
+        self._writer: threading.Thread | None = None
+
+    def load(self, caller_hash: str) -> MemoryRecord | None:
+        digest = require_caller_hash(caller_hash)
+        with self._waiting_lock:
+            record = self._waiting.get(digest)
+        if record is None:
+            return super().load(digest)
+        return None if self._expired(record.updated_at, float(self._now())) else record
+
+    def forget(self, caller_hash: str) -> None:
+        digest = require_caller_hash(caller_hash)
+        with self._waiting_lock:
+            self._waiting.pop(digest, None)
+        super().forget(digest)
+
+    def close(self) -> None:
+        """Write the waiting records, for at most ``_CLOSE_SECONDS``."""
+        with self._waiting_lock:
+            writer = self._writer
+        if writer is None:
+            return
+        writer.join(timeout=_CLOSE_SECONDS)
+        if writer.is_alive():
+            with self._waiting_lock:
+                self._waiting.clear()
+            logger.error("conversation memory not saved before the stop: the disk is too slow")
+
+    def _persist(self, caller_hash: str, record: MemoryRecord) -> None:
+        with self._waiting_lock:
+            self._waiting[caller_hash] = record
+            if self._writer is None:
+                writer = threading.Thread(
+                    target=self._write_waiting, name="caller-memory", daemon=True
+                )
+                writer.start()
+                self._writer = writer
+
+    def _write_waiting(self) -> None:
+        while True:
+            with self._lock:
+                # Taken under ``_lock``, so that ``forget`` finds a record either
+                # still waiting or already on disk, never in between.
+                with self._waiting_lock:
+                    batch, self._waiting = self._waiting, {}
+                    if not batch:
+                        self._writer = None
+                        return
+                try:
+                    now = float(self._now())
+                    records = self._read() | batch
+                    self._write(
+                        {
+                            key: record
+                            for key, record in records.items()
+                            if not self._expired(record.updated_at, now)
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001 - the error text can contain the path
+                    logger.error("conversation memory not saved (%s)", type(exc).__name__)
+                else:
+                    logger.info("conversation memory saved")
 
 
 class SqliteMemoryStore(_DurableMemory):
