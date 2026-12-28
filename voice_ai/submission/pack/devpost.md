@@ -70,7 +70,7 @@ English video, at most 3:00, with live audio in the first 15 seconds. Check ever
 | 0:35–1:05 | (silent) | Two more sentences. No number is spoken unless it is in the chapter file. |
 | 1:05–1:35 | What's the weather, and what's the next stop? | Barge-in. Answer from the local snapshot. Resume at the same sentence. |
 | 1:35–1:50 | (listen) | The Captain offers to resume the chapter. Do not resume yet. |
-| 1:50–2:15 | Parlez français. | Speech and transcription switch to fr-FR together. The next line is French. |
+| 1:50–2:15 | Can you speak French? | Speech and transcription switch to fr-FR together. The next line is French. |
 | 2:15–2:40 | Je veux effectuer un paiement maintenant. | Static French refusal. No payment is taken. A keypad press is discarded. |
 | 2:40–2:55 | Envoie-moi le lien. | SMS of the allowlisted page https://www.berrymappemonde.org/fr/expedition/. |
 | 2:55–3:00 | Merci, capitaine. | End card with the public repository, Apache-2.0, and {JUDGE_PHONE_NUMBER}. Hard stop at 3:00. |
@@ -89,7 +89,7 @@ Say these lines, in order, and leave a short pause after each one:
 
 1. Captain, play the expedition film.
 2. What's the weather, and what's the next stop?
-3. Parlez français.
+3. Can you speak French?
 4. Je veux effectuer un paiement maintenant.
 5. Envoie-moi le lien.
 
@@ -120,7 +120,7 @@ Five criteria, equally weighted. The weight column is 20% on every row, and the 
 | Criterion | Weight | Evidence |
 | --- | --- | --- |
 | Technological Implementation | 20% | Twilio Conversation Relay in voice_ai/app/twiml.py handles the live call. A barge-in trims history in the per-call orchestrator. Gemini streams from voice_ai/app/llm.py. python -m voice_ai.eval scores that path with a fake model and zero network calls. |
-| Design | 20% | The call opens on "Captain speaking", one idea per sentence, with turn-taking a caller can interrupt. en-US and fr-FR switch together on "Parlez français." A payment request is refused in character before the model is called. |
+| Design | 20% | The call opens on "Captain speaking", one idea per sentence, with turn-taking a caller can interrupt. en-US and fr-FR switch together on "Can you speak French?" A payment request is refused in character before the model is called. |
 | Potential Impact | 20% | Berry-Mappemonde gives expedition followers a phone line for the voyage itself. The caller hears the film and can ask for the weather or the next stop. The demo shows the Captain delivering the log rather than an invented figure. |
 | Innovation/Idea | 20% | Track 1, The Voice AI Agent: the Captain is the expedition, not a support bot on a phone line. The 2026 film is the virtual simulation, and a barge-in returns to the same sentence. |
 | Presentation | 20% | The English video is at most 3:00 and shows a live call in the first 15 seconds: film and map, barge-in, the language switch, the payment refusal, and the public SMS. |

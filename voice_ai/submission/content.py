@@ -52,7 +52,7 @@ MONEY_REFUSAL_EN = (
 JUDGE_LINES: tuple[str, ...] = (
     "Captain, play the expedition film.",
     "What's the weather, and what's the next stop?",
-    "Parlez français.",
+    "Can you speak French?",
     "Je veux effectuer un paiement maintenant.",
     "Envoie-moi le lien.",
 )
@@ -389,7 +389,7 @@ def criteria() -> tuple[Criterion, ...]:
             (
                 'The call opens on "Captain speaking", one idea per sentence, '
                 "with turn-taking a caller can interrupt. en-US and fr-FR switch "
-                'together on "Parlez français." A payment request is refused in '
+                'together on "Can you speak French?" A payment request is refused in '
                 "character before the model is called."
             ),
             ("en-US", "fr-FR", "payment"),

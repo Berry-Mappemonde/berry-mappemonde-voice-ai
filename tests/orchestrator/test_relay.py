@@ -138,6 +138,38 @@ def test_websocket_answers_with_a_tool_then_refuses_payment(
         assert orchestrator.history == []
 
 
+@pytest.mark.parametrize(
+    ("lang", "phrase", "target", "acknowledged"),
+    [
+        ("en", "Can you speak French?", "fr-FR", "français"),
+        ("fr", "Pouvez-vous parler anglais ?", "en-US", "English"),
+    ],
+)
+def test_the_call_page_suggestions_switch_the_language(
+    client: TestClient, lang: str, phrase: str, target: str, acknowledged: str
+) -> None:
+    """The two phrases /call suggests, each said in a call in its own language."""
+
+    with client.websocket_connect(_ws_url(client)) as websocket:
+        websocket.send_json(
+            {
+                "type": "setup",
+                "callSid": "CA999",
+                "from": "client:browser",
+                "customParameters": {"lang": lang, "mode": "chat"},
+            }
+        )
+        spoken_in = {"en": "en-US", "fr": "fr-FR"}[lang]
+        websocket.send_json(
+            {"type": "prompt", "voicePrompt": phrase, "lang": spoken_in, "last": True}
+        )
+        reply = _read_until_last(websocket)
+    assert [item for item in reply if item["type"] == "language"] == [
+        {"type": "language", "ttsLanguage": target, "transcriptionLanguage": target}
+    ]
+    assert acknowledged in _spoken(reply)
+
+
 def test_missing_websocket_token_is_rejected(client: TestClient) -> None:
     with (
         pytest.raises(WebSocketDisconnect) as caught,
