@@ -21,7 +21,10 @@
       "stay_days": null,
       "approach_nm": null,
       "berth_en": null,
-      "berth_fr": null
+      "berth_fr": null,
+      "latitude": 46.163,
+      "longitude": -1.152,
+      "position_source": "GeoNames 3006787"
     },
     {
       "id": "ajaccio",
@@ -34,7 +37,10 @@
       "stay_days": 3,
       "approach_nm": 1819,
       "berth_en": "Ajaccio port",
-      "berth_fr": "port d'Ajaccio"
+      "berth_fr": "port d'Ajaccio",
+      "latitude": 41.919,
+      "longitude": 8.738,
+      "position_source": "GeoNames 3038334"
     },
     {
       "id": "fort-de-france",
@@ -47,7 +53,10 @@
       "stay_days": 3,
       "approach_nm": 5153,
       "berth_en": "Étang Z'Abricots marina",
-      "berth_fr": "marina de l'Étang Z'Abricots"
+      "berth_fr": "marina de l'Étang Z'Abricots",
+      "latitude": 14.604,
+      "longitude": -61.074,
+      "position_source": "GeoNames 3570675"
     },
     {
       "id": "pointe-a-pitre",
@@ -60,7 +69,10 @@
       "stay_days": 3,
       "approach_nm": 192,
       "berth_en": "Baie-Mahault marina",
-      "berth_fr": "marina de Baie-Mahault"
+      "berth_fr": "marina de Baie-Mahault",
+      "latitude": 16.236,
+      "longitude": -61.535,
+      "position_source": "GeoNames 3578599"
     },
     {
       "id": "gustavia",
@@ -73,7 +85,10 @@
       "stay_days": null,
       "approach_nm": 173,
       "berth_en": "Gustavia port",
-      "berth_fr": "port de Gustavia"
+      "berth_fr": "port de Gustavia",
+      "latitude": 17.896,
+      "longitude": -62.85,
+      "position_source": "GeoNames 3579132"
     },
     {
       "id": "marigot",
@@ -86,7 +101,10 @@
       "stay_days": null,
       "approach_nm": 41,
       "berth_en": "Marigot port",
-      "berth_fr": "port de Marigot"
+      "berth_fr": "port de Marigot",
+      "latitude": 18.068,
+      "longitude": -63.083,
+      "position_source": "GeoNames 3578851"
     },
     {
       "id": "cayenne",
@@ -99,7 +117,10 @@
       "stay_days": 3,
       "approach_nm": 1200,
       "berth_en": "Dégrad des Cannes marina",
-      "berth_fr": "marina de Dégrad des Cannes"
+      "berth_fr": "marina de Dégrad des Cannes",
+      "latitude": 4.938,
+      "longitude": -52.335,
+      "position_source": "GeoNames 3382160"
     },
     {
       "id": "halifax",
@@ -112,7 +133,10 @@
       "stay_days": null,
       "approach_nm": null,
       "berth_en": "Halifax port",
-      "berth_fr": "port d'Halifax"
+      "berth_fr": "port d'Halifax",
+      "latitude": 44.643,
+      "longitude": -63.577,
+      "position_source": "GeoNames 6324729"
     },
     {
       "id": "saint-pierre",
@@ -125,7 +149,10 @@
       "stay_days": null,
       "approach_nm": 497,
       "berth_en": "Saint-Pierre port",
-      "berth_fr": "port de Saint-Pierre"
+      "berth_fr": "port de Saint-Pierre",
+      "latitude": 46.779,
+      "longitude": -56.177,
+      "position_source": "GeoNames 3424934"
     },
     {
       "id": "halifax-return",
@@ -138,7 +165,10 @@
       "stay_days": null,
       "approach_nm": 417,
       "berth_en": "Halifax port",
-      "berth_fr": "port d'Halifax"
+      "berth_fr": "port d'Halifax",
+      "latitude": 44.643,
+      "longitude": -63.577,
+      "position_source": "GeoNames 6324729"
     },
     {
       "id": "cayenne-return",
@@ -151,7 +181,10 @@
       "stay_days": null,
       "approach_nm": null,
       "berth_en": "Dégrad des Cannes marina",
-      "berth_fr": "marina de Dégrad des Cannes"
+      "berth_fr": "marina de Dégrad des Cannes",
+      "latitude": 4.938,
+      "longitude": -52.335,
+      "position_source": "GeoNames 3382160"
     },
     {
       "id": "papeete",
@@ -164,7 +197,10 @@
       "stay_days": 3,
       "approach_nm": 6671,
       "berth_en": "Papeete port",
-      "berth_fr": "port de Papeete"
+      "berth_fr": "port de Papeete",
+      "latitude": -17.535,
+      "longitude": -149.568,
+      "position_source": "GeoNames 4033936"
     },
     {
       "id": "mata-utu",
@@ -177,7 +213,10 @@
       "stay_days": null,
       "approach_nm": 1642,
       "berth_en": "Mata-Utu port",
-      "berth_fr": "port de Mata-Utu"
+      "berth_fr": "port de Mata-Utu",
+      "latitude": -13.282,
+      "longitude": -176.175,
+      "position_source": "GeoNames 4034821"
     },
     {
       "id": "noumea",
@@ -190,7 +229,10 @@
       "stay_days": 3,
       "approach_nm": 1330,
       "berth_en": "Port Brunelet",
-      "berth_fr": "Port Brunelet"
+      "berth_fr": "Port Brunelet",
+      "latitude": -22.274,
+      "longitude": 166.449,
+      "position_source": "GeoNames 2139521"
     },
     {
       "id": "dzaoudzi",
@@ -203,7 +245,10 @@
       "stay_days": null,
       "approach_nm": 9152,
       "berth_en": "Dzaoudzi port",
-      "berth_fr": "port de Dzaoudzi"
+      "berth_fr": "port de Dzaoudzi",
+      "latitude": -12.783,
+      "longitude": 45.257,
+      "position_source": "GeoNames 921900"
     },
     {
       "id": "tromelin",
@@ -216,7 +261,10 @@
       "stay_days": null,
       "approach_nm": 925,
       "berth_en": "Tromelin port",
-      "berth_fr": "port de Tromelin"
+      "berth_fr": "port de Tromelin",
+      "latitude": -15.892,
+      "longitude": 54.523,
+      "position_source": "GeoNames 933907"
     },
     {
       "id": "saint-gilles",
@@ -229,7 +277,10 @@
       "stay_days": null,
       "approach_nm": 322,
       "berth_en": "Saint-Gilles port",
-      "berth_fr": "port de Saint-Gilles"
+      "berth_fr": "port de Saint-Gilles",
+      "latitude": -21.055,
+      "longitude": 55.223,
+      "position_source": "Wikidata Q3398547"
     },
     {
       "id": "europa",
@@ -242,7 +293,10 @@
       "stay_days": null,
       "approach_nm": 1457,
       "berth_en": "Europa port",
-      "berth_fr": "port d'Europa"
+      "berth_fr": "port d'Europa",
+      "latitude": -22.35,
+      "longitude": 40.36,
+      "position_source": "GeoNames 933909"
     },
     {
       "id": "la-rochelle-return",
@@ -255,7 +309,10 @@
       "stay_days": null,
       "approach_nm": 8393,
       "berth_en": "Port de Saint-Martin-de-Ré",
-      "berth_fr": "Port de Saint-Martin-de-Ré"
+      "berth_fr": "Port de Saint-Martin-de-Ré",
+      "latitude": 46.163,
+      "longitude": -1.152,
+      "position_source": "GeoNames 3006787"
     }
   ],
   "projects": [

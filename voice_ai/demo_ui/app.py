@@ -10,6 +10,8 @@ from __future__ import annotations
 import shutil
 import tempfile
 import weakref
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -19,15 +21,35 @@ from voice_ai.demo_ui.router import create_demo_router
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import CaptainOrchestrator
 from voice_ai.resilience import AntiFraudGuard, JsonMemoryStore
+from voice_ai.tools import ToolRegistry, captain_registry, get_boat_position_and_weather
 
 # Not a credential. It only separates demo caller hashes inside this process.
 _DEMO_SALT = "judge-demo-local"
+# One hour after the packaged sea and wind were fetched.
+_PACKAGED_NOW = "2026-12-02T07:00:00Z"
 
 
 def packaged_snapshot_dir() -> Path:
     """Local film, sea, and wind snapshots shipped with the demo."""
 
     return Path(__file__).resolve().parent / "packaged"
+
+
+def _packaged_registry() -> ToolRegistry:
+    """The Captain's tools, reading the packaged weather as of its own date.
+
+    The packaged files never change, so against today's clock the Captain would
+    call them old. Only the demo has this: the live tools always use the time now.
+    """
+
+    tools = captain_registry()
+    weather = partial(get_boat_position_and_weather, now=_PACKAGED_NOW)
+    return ToolRegistry(
+        replace(tools.get(name), handler=weather)
+        if name == "get_boat_position_and_weather"
+        else tools.get(name)
+        for name in tools.names()
+    )
 
 
 def isolated_demo_captain(
@@ -48,6 +70,7 @@ def isolated_demo_captain(
     memory_dir = tempfile.mkdtemp(prefix="captain-demo-memory-")
     captain = CaptainOrchestrator(
         snapshot_dir=directory,
+        registry=None if snapshot_dir else _packaged_registry(),
         llm=provider,
         caller_salt=_DEMO_SALT,
         memory=JsonMemoryStore(Path(memory_dir) / "callers.json", ttl_seconds=86_400),

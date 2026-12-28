@@ -1,7 +1,8 @@
 """Compare on-disk ``voice_ai`` packages with ``[tool.setuptools]``.
 
 A package is a directory that contains ``__init__.py``. Data assets are JSON
-files, Markdown, static web files, and license-style names with no suffix.
+files, Markdown, static web files (pages, images, fonts), and license-style
+names with no suffix.
 The scan reads the checkout only.
 """
 
@@ -17,6 +18,7 @@ from typing import Any
 
 DATA_SUFFIXES = frozenset(
     {
+        ".avif",
         ".css",
         ".gif",
         ".html",
@@ -31,6 +33,7 @@ DATA_SUFFIXES = frozenset(
         ".txt",
         ".webmanifest",
         ".webp",
+        ".woff2",
         ".xml",
     }
 )

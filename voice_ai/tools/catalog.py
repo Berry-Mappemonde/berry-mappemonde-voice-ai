@@ -46,8 +46,12 @@ class Stop:
     approach_nm: int | None
     berth_en: str | None
     berth_fr: str | None
+    latitude: float
+    longitude: float
 
     def to_dict(self) -> dict[str, Any]:
+        """Facts a tool may quote. The position stays out, so no tool can speak it."""
+
         return {
             "id": self.id,
             "order": self.order,
@@ -223,6 +227,8 @@ def _stop(item: dict[str, Any], index: int) -> Stop:
         approach_nm=_optional_positive(item.get("approach_nm"), f"{stop_id} approach_nm"),
         berth_en=_optional_label(item.get("berth_en"), f"{stop_id} berth_en"),
         berth_fr=_optional_label(item.get("berth_fr"), f"{stop_id} berth_fr"),
+        latitude=_degrees(item.get("latitude"), 90, f"{stop_id} latitude"),
+        longitude=_degrees(item.get("longitude"), 180, f"{stop_id} longitude"),
     )
 
 
@@ -285,6 +291,12 @@ def _whole(value: Any, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(label)
     return value
+
+
+def _degrees(value: Any, limit: int, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not -limit <= value <= limit:
+        raise ValueError(label)
+    return float(value)
 
 
 def _positive(value: Any, label: str) -> int:

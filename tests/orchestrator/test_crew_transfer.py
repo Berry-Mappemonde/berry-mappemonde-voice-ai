@@ -66,6 +66,7 @@ def _request_crew(
     language: str = "en-US",
     transfer: bool = True,
     offer_action: bool | None = None,
+    heard: str | None = None,
 ) -> tuple[str, dict[str, str]]:
     phone = not caller.startswith("client:")
     inbound = {**INBOUND, "From": caller, "mode": "chat", "lang": language}
@@ -92,6 +93,10 @@ def _request_crew(
             "callType": "PSTN" if phone else "Client",
             "customParameters": {"mode": "chat", "lang": language},
         })
+        # By default the caller speaks as the greeting ends.
+        if heard is None:
+            heard = relay.attrib["welcomeGreeting"]
+        socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": heard})
         socket.send_json({"type": "prompt", "voicePrompt": request, "lang": language, "last": True})
         spoken = []
         while True:
@@ -108,6 +113,27 @@ def _request_crew(
                 **INBOUND, "SessionStatus": "ended", "HandoffData": end["handoffData"]
             }
         return "".join(spoken), {}
+
+
+def test_a_repeated_ai_notice_does_not_cut_the_announcement_short(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller who talks over the greeting to reach the crew hears both in full."""
+
+    waits: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 4.0)
+    monkeypatch.setattr("voice_ai.orchestrator.relay.asyncio.sleep", sleep)
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        spoken, _ = _request_crew(client, heard="Captain speaking.")
+    assert spoken.startswith("I am an AI, and this call is transcribed. ")
+    assert any(wait == pytest.approx(7.6) for wait in waits)
+    assert 4.0 not in waits
 
 
 @pytest.mark.parametrize("number", [None, "", "invalid +447700900000", "+44770090000３"])

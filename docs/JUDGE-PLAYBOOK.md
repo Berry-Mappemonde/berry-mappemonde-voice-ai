@@ -107,13 +107,13 @@ Expected result: exit code 0, a short local report, no Twilio session, no Eleven
 
 ### `/demo` from `voice_ai.demo_ui`
 
-After pull request #20, `create_demo_app` wraps the Captain with a fake language model and the JSON under `voice_ai/demo_ui/packaged/`. The constructor does not build a provider that opens a socket. The page is inline HTML, CSS, and JavaScript.
+After pull request #20, `create_demo_app` wraps the Captain with a fake language model and the JSON under `voice_ai/demo_ui/packaged/`. The constructor does not build a provider that opens a socket. The page is inline HTML, CSS, and JavaScript. Its art and fonts come from `/assets` on the same server.
 
 Expected page at `/demo`:
 
 - Title `Captain speaking — judge demo`.
-- A `zero_payment` badge. The footer repeats that no payment, pledge, card, or donation is taken.
-- Five beat buttons: `captain-speaking`, `barge-in-weather`, `language-switch`, `payment-refusal`, `crew-handoff`.
+- Plain checks beside the button: `Figures checked`, `AI replies labelled`, `No payment taken`. The footer repeats that no payment, pledge, card, or donation is taken.
+- One `Play demo` button that runs the five beats in order: `captain-speaking`, `barge-in-weather`, `language-switch`, `payment-refusal`, `crew-handoff`.
 - A transcript that updates from `POST /demo/run/{scenario_id}` and from `POST /demo/turn`.
 - No request to a CDN, a font host, or a map-tile host. The browser's network panel, filtered to this origin, stays on the local server.
 
@@ -138,4 +138,4 @@ A green eval plus a green pytest, with credentials unset, is the independence pr
 
 ## What this quickstart will not show
 
-There is no judge phone number to dial. Q1 Twilio, Q2 film, and Q3 ElevenLabs are `[PENDING LIVE DEMO]`. The Captain's payment behavior in this quickstart is the refusal and the `zero_payment` badge. The quickstart does not complete a payment, and it does not ask the judge to read a card number aloud.
+There is no judge phone number to dial. Q1 Twilio, Q2 film, and Q3 ElevenLabs are `[PENDING LIVE DEMO]`. The Captain's payment behavior in this quickstart is the refusal and the page's `No payment taken` check. The quickstart does not complete a payment, and it does not ask the judge to read a card number aloud.

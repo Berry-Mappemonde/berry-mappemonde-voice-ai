@@ -116,7 +116,7 @@ sequenceDiagram
   end
 ```
 
-`dtmf` frames stop in `CaptainRelaySession`: the handler logs the event and returns. Digits are not appended to history and are not passed to a model or a payment API. Handoff is a ticket from `MockHandoffManager`. The TwiML has no `<Dial>`.
+`dtmf` frames stop in `CaptainRelaySession`: the handler logs the event without the digit. On the `PSTN_WELCOME_MENU_NUMBER` line, 1 chooses chat and 2 starts the story. A key pressed over the AI notice makes the Captain repeat it. Every other digit is ignored. Digits are not appended to history and are not passed to a model or a payment API. Handoff is a ticket from `MockHandoffManager`. When `CREW_DIAL_NUMBER` is set, `POST /twiml/crew-transfer` can instead return one `<Dial>` to that number.
 
 ## Module map
 
@@ -138,9 +138,9 @@ sequenceDiagram
 
 ## What each plane owns
 
-**Voice plane (a live call).** `POST /twiml` checks `X-Twilio-Signature` in `voice_ai/app/signatures.py` and returns `<Connect><ConversationRelay applicationReconnect="true">` from `voice_ai/app/twiml.py`. There is no `<Dial>`. `/ws` accepts the socket only with the per-call token from `CallTokenStore`, then `fork_call()` so two calls do not share history or language. Spoken text that reaches the caller has passed `guard_spoken_reply`. Money turns are answered by `refuse_money` before `LLMProvider` is called, and those text frames include `interruptible: false`. A reconnect `setup` (`connectionType` `reconnect`) restores that call's checkpoint. DTMF is logged and discarded. Caller memory uses `VOICE_AI_CALLER_SALT`. When that variable is unset, the call keeps its history in memory and does not write the caller store. A money turn is stored as `[redacted money request]`, and card-like digit runs are masked in logs.
+**Voice plane (a live call).** `POST /twiml` checks `X-Twilio-Signature` in `voice_ai/app/signatures.py` and returns `<Connect><ConversationRelay applicationReconnect="true">` from `voice_ai/app/twiml.py`. That document has no `<Dial>`; only `POST /twiml/crew-transfer` can return one, when `CREW_DIAL_NUMBER` is set. `/ws` accepts the socket only with the per-call token from `CallTokenStore`, then `fork_call()` so two calls do not share history or language. Spoken text that reaches the caller has passed `guard_spoken_reply`. Money turns are answered by `refuse_money` before `LLMProvider` is called, and those text frames include `interruptible: false`. A reconnect `setup` (`connectionType` `reconnect`) restores that call's checkpoint. DTMF only drives the welcome menu and the repeat of the AI notice; it never reaches a model or a payment. Caller memory uses `VOICE_AI_CALLER_SALT`. When that variable is unset, the call keeps its history in memory and does not write the caller store. A money turn is stored as `[redacted money request]`, and card-like digit runs are masked in logs.
 
-**Snapshot plane (off the call).** `python -m voice_ai.worker` runs `run_snapshot` once per 6-hour GFS cycle. Missing boat position still writes the film files and writes an error envelope for sea and wind, with no HTTP (`tests/worker/test_snapshot.py::test_missing_position_writes_films_without_http`). A failed fetch keeps the previous payload and marks it stale.
+**Snapshot plane (off the call).** `python -m voice_ai.worker` runs `run_snapshot` once per 6-hour GFS cycle. Missing boat position still writes the film files and writes an error envelope for sea and wind, with no HTTP (`tests/worker/test_snapshot.py::test_missing_position_writes_films_without_http`). A failed fetch keeps the previous payload and marks it stale. On the call, `get_boat_position_and_weather` also treats a report as old when `fetched_at` is missing, invalid, or more than 6 hours 15 minutes ago (`MAX_REPORT_AGE`: one update cycle plus a margin for the run), so a stopped worker is noticed.
 
 **Submitted sites.** They stay outside this process. The VA-7 note's "heavy plane" (Copernicus, GRIB writing, film writing) is not a runtime dependency of this repository. Film text that the Captain speaks is the embedded copy. Weather the Captain speaks is the Open-Meteo snapshot on disk.
 

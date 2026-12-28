@@ -32,6 +32,8 @@ TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"
 SPEECH_MODEL = "nova-3-general"
 WELCOME_GREETING = "Captain speaking"
+# Our own sanity limit; Twilio documents none. The French phone menu needs 242.
+MAX_GREETING_CHARS = 300
 _VOICE_ID = re.compile(r"[A-Za-z0-9]{8,40}\Z")
 _XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
 _LOCALES = {"en": "en-US", "fr": "fr-FR"}
@@ -229,8 +231,8 @@ def _require_greeting(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("welcome_greeting must be a string")
     greeting = value.strip()
-    if not greeting or len(greeting) > 200:
-        raise ValueError("welcome_greeting must be 1 to 200 characters")
+    if not greeting or len(greeting) > MAX_GREETING_CHARS:
+        raise ValueError(f"welcome_greeting must be 1 to {MAX_GREETING_CHARS} characters")
     if any(ord(character) < 32 for character in greeting):
         raise ValueError("welcome_greeting contains a control character")
     return greeting
