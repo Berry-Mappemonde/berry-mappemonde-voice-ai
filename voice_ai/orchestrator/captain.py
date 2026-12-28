@@ -59,6 +59,7 @@ from voice_ai.orchestrator.routing import (
     wants_callback,
     wants_handoff,
     wants_narration,
+    wants_pressure,
     wants_public_link,
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
@@ -1144,9 +1145,10 @@ class CaptainOrchestrator:
 
     def _tool_arguments(self, name: str, text: str) -> dict[str, Any]:
         if name == "get_boat_position_and_weather":
-            if self.snapshot_dir is None:
-                return {}
-            return {"snapshot_dir": self.snapshot_dir}
+            weather: dict[str, Any] = {"include_pressure": wants_pressure(text)}
+            if self.snapshot_dir is not None:
+                weather["snapshot_dir"] = self.snapshot_dir
+            return weather
         if name == "get_film_chapter_info":
             arguments: dict[str, Any] = {"language": self.language}
             if self.snapshot_dir is not None:

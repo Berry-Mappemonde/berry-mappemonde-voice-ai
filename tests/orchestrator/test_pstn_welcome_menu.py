@@ -13,6 +13,7 @@ from voice_ai.app.signatures import compute_signature
 from voice_ai.app.twiml import (
     MENU_OPTIONS_EN,
     MENU_OPTIONS_FR,
+    WELCOME_GREETING,
     WELCOME_MENU_EN,
     WELCOME_MENU_FR,
     captain_twiml_problems,
@@ -106,7 +107,7 @@ def test_pstn_twiml_with_mode_chat_shows_direct_greeting(client):
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
     # Should be the direct greeting, not the menu
-    assert relay == "Captain speaking"
+    assert relay == WELCOME_GREETING
 
 
 def test_pstn_twiml_with_mode_story_shows_direct_greeting(client):
@@ -116,7 +117,7 @@ def test_pstn_twiml_with_mode_story_shows_direct_greeting(client):
     response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
-    assert relay == "Captain speaking"
+    assert relay == WELCOME_GREETING
 
 
 def test_webrtc_twiml_with_mode_chat_shows_direct_greeting(client):
@@ -126,7 +127,7 @@ def test_webrtc_twiml_with_mode_chat_shows_direct_greeting(client):
     response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
-    assert relay == "Captain speaking"
+    assert relay == WELCOME_GREETING
 
 
 def test_webrtc_twiml_with_mode_story_shows_direct_greeting(client):
@@ -136,7 +137,7 @@ def test_webrtc_twiml_with_mode_story_shows_direct_greeting(client):
     response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
-    assert relay == "Captain speaking"
+    assert relay == WELCOME_GREETING
 
 
 # ─── Relay session tests ───
@@ -332,7 +333,7 @@ def test_other_pstn_number_without_mode_keeps_the_direct_greeting(client):
     response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
-    assert relay == "Captain speaking"
+    assert relay == WELCOME_GREETING
     assert "press 1" not in relay.lower()
 
 
@@ -407,7 +408,7 @@ async def test_without_a_menu_number_the_call_starts_directly(
 ):
     monkeypatch.delenv("PSTN_WELCOME_MENU_NUMBER")
     response = client.post("/twiml", data=FORM_PSTN, headers={"X-Twilio-Signature": SIGNATURE_PSTN})
-    assert 'welcomeGreeting="Captain speaking"' in response.text
+    assert f'welcomeGreeting="{WELCOME_GREETING}"' in response.text
     session = CaptainRelaySession(orchestrator)
     try:
         await session.on_message(_ListSocket(), _pstn_setup())

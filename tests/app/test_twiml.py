@@ -30,7 +30,8 @@ def test_conversation_relay_twiml_snapshot(client: TestClient):
         "<Response><Connect>"
         "<ConversationRelay "
         f'url="wss://voice.example.com/ws?token={token}" '
-        'welcomeGreeting="Captain speaking" '
+        'welcomeGreeting="Captain speaking. I am an AI, and this call is transcribed. '
+        'Welcome aboard Berry-Mappemonde." '
         'language="en-US" '
         'ttsProvider="ElevenLabs" '
         'transcriptionProvider="Deepgram" '
@@ -39,7 +40,7 @@ def test_conversation_relay_twiml_snapshot(client: TestClient):
         "</ConversationRelay></Connect></Response>"
     )
     assert body == expected
-    assert 'welcomeGreeting="Captain speaking"' in body
+    assert 'welcomeGreeting="Captain speaking. I am an AI' in body
     assert "en-US" in body
     assert 'code="fr-FR"' in body
     assert body.startswith("<?xml")

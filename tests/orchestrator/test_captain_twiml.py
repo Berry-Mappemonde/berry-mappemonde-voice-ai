@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import compute_signature
+from voice_ai.app.twiml import WELCOME_GREETING
 from voice_ai.cost_guard import unavailable_twiml
 from voice_ai.orchestrator import CaptainOrchestrator
 from voice_ai.orchestrator.app import create_captain_app
@@ -78,7 +79,7 @@ def test_twiml_uses_v4_bilingual_voices_nova3_and_hints(
     assert relay.attrib["speechModel"] == "nova-3-general"
     assert relay.attrib["hints"] == stt_hints()
     assert relay.attrib["hints"]
-    assert relay.attrib["welcomeGreeting"] == "Captain speaking"
+    assert relay.attrib["welcomeGreeting"] == WELCOME_GREETING
     assert relay.attrib["applicationReconnect"] == "true"
     assert relay.attrib["url"].startswith("wss://voice.example.com/ws?token=")
 

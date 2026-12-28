@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -13,7 +15,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from tests.orchestrator.conftest import AUTH_TOKEN, CALLER_ID, CALLER_SALT
-from tests.orchestrator.test_crew_transfer import INBOUND, _post, _request_crew
+from tests.orchestrator.test_crew_transfer import FR_REQUEST, INBOUND, _post, _request_crew
 from tests.orchestrator.test_crew_transfer import crew_env as crew_env  # noqa: PLC0414
 from voice_ai.app.signatures import compute_signature
 from voice_ai.app.twiml import (
@@ -32,9 +34,16 @@ from voice_ai.orchestrator.captain import (
     FORGOTTEN_HIDDEN_NUMBER,
     identifies_one_caller,
 )
-from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer, RelayReconnect
+from voice_ai.orchestrator.relay import (
+    AI_DISCLOSURE_EN,
+    AI_DISCLOSURE_FR,
+    CaptainRelaySession,
+    CrewTransfer,
+    RelayReconnect,
+)
 from voice_ai.resilience import hash_caller_id
 
+NOTICE = {"en": AI_DISCLOSURE_EN, "fr": AI_DISCLOSURE_FR}
 BROWSER_ID = "client:web_0123456789abcdef"
 OTHER_CALLER = "+15551212010"
 MENU_NUMBER = "+15550003333"
@@ -74,7 +83,10 @@ class Call:
         self.caller, self.sid = caller, sid
         self.socket = Socket()
 
-    async def start(self, mode: str | None = "chat", lang: str = "en", **extra) -> Call:
+    async def start(
+        self, mode: str | None = "chat", lang: str = "en", *, greeted: bool = True, **extra
+    ) -> Call:
+        """Open the call. ``greeted``: the caller heard the greeting to its end."""
         parameters = {"lang": lang, **({"mode": mode} if mode else {})}
         browser = self.caller.startswith("client:")
         await self.session.on_message(self.socket, json.dumps({
@@ -82,6 +94,8 @@ class Call:
             "direction": "inbound", "callType": "Client" if browser else "PSTN",
             "customParameters": parameters, **extra,
         }))
+        if greeted:
+            self.session._intro = ""
         return self
 
     async def send(self, message: dict | str) -> str:
@@ -970,4 +984,209 @@ async def test_nine_before_the_call_is_set_up_is_ignored(orchestrator):
     call = Call(orchestrator, caller=CALLER_ID, sid="CA-now")
     assert await call.send(NINE) == ""
     assert call.captain.forgotten is False
+    await call.session.aclose()
+
+
+# ─── The AI notice ───
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize(
+    ("request_message", "lang"),
+    [(NINE, "en"), (NINE, "fr"), (say("Forget me"), "en"), (say("Oubliez-moi", "fr-FR"), "fr")],
+)
+@pytest.mark.parametrize("mode", ["chat", None])
+async def test_a_request_over_the_ai_notice_deletes_and_the_notice_waits(
+    orchestrator, memory_path, monkeypatch, request_message, lang, works, mode
+):
+    """The answer comes first and alone. The notice opens the reply after it."""
+    earlier = await Call(orchestrator, caller=CALLER_ID, sid="CA-earlier").start()
+    await _talk(earlier)
+    await earlier.session.aclose()
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(
+        mode=mode, lang=lang, greeted=False
+    )
+    assert call.session.notice_unheard()
+    if not works:
+        monkeypatch.setattr(orchestrator.memory, "forget", lambda *_a: 1 / 0)
+
+    spoken = await call.send(request_message)
+    menu = {"en": MENU_OPTIONS_EN, "fr": MENU_OPTIONS_FR}[lang]
+    answer = (FORGOTTEN if works else FORGET_FAILED)[lang]
+    assert spoken == (f"{answer} {menu}" if mode is None else answer)
+    assert call.captain.forgotten is True
+    left = held(orchestrator, memory_path)
+    assert left["disk"] == ([] if works else [caller_hash(CALLER_ID)])
+    assert left["tickets"] == left["texts"] == left["snapshots"] == []
+
+    question = "Where is the boat?" if lang == "en" else "Où est le bateau ?"
+    assert (await call.send(question)).startswith(f"{NOTICE[lang]} ")
+    call.session._intro = ""  # heard this time
+    assert NOTICE[lang] not in await call.send(question)
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_help_for_an_unclear_request_carries_the_notice(orchestrator):
+    """Nothing was deleted, so this is an ordinary reply."""
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(greeted=False)
+    assert await call.send("Can you forget me?") == f"{NOTICE['en']} {FORGET_HELP['en']}"
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_nine_over_the_notice_restarts_the_film_after_the_answer(orchestrator):
+    """The film queued behind the greeting was never heard."""
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(
+        mode="story", greeted=False
+    )
+    while not call.socket.sent:
+        await asyncio.sleep(0)
+    first = call.socket.take()
+    await call.session.on_message(call.socket, json.dumps(NINE))
+    await asyncio.wait_for(call.session._stream_task, 5)
+    assert call.socket.take().startswith(f"{FORGOTTEN['en']}{NOTICE['en']} {first}")
+    await call.session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("greeted", [True, False])
+@pytest.mark.parametrize("request_message", [NINE, say("Forget me")])
+async def test_an_interrupt_right_after_the_request_does_not_drop_the_answer(
+    orchestrator, request_message, greeted
+):
+    """Twilio may report the audio that the key stopped after it reports the key."""
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(
+        mode="story", greeted=greeted
+    )
+    while not call.socket.sent:
+        await asyncio.sleep(0)
+    call.socket.take()
+    await call.session.on_message(call.socket, json.dumps(request_message))
+    await call.session.on_message(
+        call.socket, json.dumps({"type": "interrupt", "utteranceUntilInterrupt": ""})
+    )
+    assert call.socket.take() == FORGOTTEN["en"]
+    # The film was interrupted, not ended: it goes on after the next answer.
+    assert "The leg toward Marigot is short." in await call.send("Where is the boat?")
+    await call.session.aclose()
+
+
+@pytest.mark.parametrize("cut", ["nine", "words"])
+def test_a_reconnect_keeps_the_unheard_notice_and_the_forgotten_mark(
+    orchestrator, memory_path, crew_env, cut
+):
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        connect = _socket(client)
+        with connect() as socket:
+            socket.send_json(_setup("CA123", CALLER_ID))
+            if cut == "words":
+                socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": "Captain"})
+            socket.send_json(NINE if cut == "nine" else say("Forget me"))
+            assert _receive(socket) == FORGOTTEN["en"]
+            socket.close(code=1006)
+        for heard in (False, True):
+            with connect() as socket:
+                socket.send_json(
+                    {**_setup("CA123", CALLER_ID), "connectionType": "reconnect"}
+                )
+                socket.send_json(say("Where is the boat?"))
+                assert _receive(socket).startswith(NOTICE["en"]) is not heard
+                assert client.app.state._calls_by_session["CA123"].forgotten is True
+                assert client.app.state._calls_by_session["CA123"].history == []
+                socket.send_json(
+                    {"type": "interrupt", "utteranceUntilInterrupt": f"{NOTICE['en']} The boat"}
+                )
+                socket.close(code=1006)
+        assert held(orchestrator, memory_path) == EMPTY
+
+
+# ─── A late request, while Twilio already asks what to do next ───
+
+
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize(
+    ("late", "lang"), [(NINE, "en"), (say("Forget me"), "en"), (say("Oubliez-moi", "fr-FR"), "fr")]
+)
+def test_the_transfer_webhook_waits_for_the_deletion(
+    orchestrator, crew_env, monkeypatch, late, lang, works
+):
+    """Twilio can ask for the next step before the deletion has ended."""
+    started, release = threading.Event(), threading.Event()
+    forget = orchestrator.sms.forget
+
+    def slow(**kwargs):
+        started.set()
+        assert release.wait(10)
+        if not works:
+            raise TimeoutError("a text to this caller is still being sent")
+        forget(**kwargs)
+
+    monkeypatch.setattr(orchestrator.sms, "forget", slow)
+    usage = CallUsage(daily_minutes=60, max_concurrent_calls=1)
+    app = create_captain_app(orchestrator=orchestrator, call_usage=usage)
+    with TestClient(app) as client, ThreadPoolExecutor(1) as pool:
+        # The call stays open until the webhook has been answered.
+        def ask_twilio(form):
+            assert started.wait(5)
+            answer = pool.submit(_post, client, CREW_TRANSFER_ACTION, form)
+            with pytest.raises(FutureTimeout):
+                answer.result(0.3)
+            release.set()
+            return answer.result(5)
+
+        answers = []
+        _request_crew(client, late=late, before_close=lambda form: answers.append(ask_twilio(form)),
+                      **({"request": FR_REQUEST, "language": "fr-FR"} if lang == "fr" else {}))
+        assert usage.admission_block_reason() is None, "the line is free for the next call"
+    xml = ElementTree.fromstring(answers[0].text)
+    assert [verb.tag for verb in xml] == ["Say", "Hangup"]
+    assert xml[0].text == (FORGOTTEN if works else FORGET_FAILED)[lang]
+    assert orchestrator.handoff.tickets == []
+
+
+def test_a_deletion_that_takes_too_long_is_not_confirmed(orchestrator, crew_env, monkeypatch):
+    """Twilio gives up after 15 seconds, so the caller must hear something before that."""
+    monkeypatch.setattr("voice_ai.orchestrator.app._FORGET_REPLY_WAIT_S", 0.05)
+    started, release = threading.Event(), threading.Event()
+
+    def slow(**_kwargs):
+        started.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(orchestrator.sms, "forget", slow)
+    answers = []
+
+    def ask_twilio(form):
+        assert started.wait(5)
+        answers.append(_post(client, CREW_TRANSFER_ACTION, form))
+        release.set()
+
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        _request_crew(client, late=NINE, before_close=ask_twilio)
+    xml = ElementTree.fromstring(answers[0].text)
+    assert [verb.tag for verb in xml] == ["Say", "Hangup"]
+    assert xml[0].text == FORGET_FAILED["en"]
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_cut_by_the_end_of_the_call_is_admitted(orchestrator, monkeypatch):
+    """The call limit can cancel the wait. The webhook must not wait for nothing."""
+    monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.0)
+    transfers: dict[str, CrewTransfer] = {}
+    call = await Call(
+        orchestrator, caller=CALLER_ID, sid="CA-now", crew_transfers=transfers,
+        call_usage=CallUsage(daily_minutes=60, max_concurrent_calls=2),
+    ).start()
+    call.session.deadline_at = asyncio.get_running_loop().time() + 600
+    await call.send("I want to talk to the crew")
+    release = threading.Event()
+    monkeypatch.setattr(orchestrator.sms, "forget", lambda **_kwargs: release.wait(10))
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(call.session.on_message(call.socket, json.dumps(NINE)), 0.05)
+    release.set()
+    transfer = transfers["CA-now"]
+    await asyncio.wait_for(transfer.deletion_ended.wait(), 1)
+    assert transfer.goodbye == FORGET_FAILED["en"]
     await call.session.aclose()

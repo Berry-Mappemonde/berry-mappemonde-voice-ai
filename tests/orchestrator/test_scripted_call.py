@@ -80,7 +80,7 @@ async def test_scripted_call_covers_the_voice_plane(
     assert fake_llm.calls == []
     assert tool_turn.guard.dropped_count == 0
     assert tool_turn.guard.used_fallback is False
-    assert "14.6" in tool_turn.text
+    assert "The boat is near Fort-de-France." in tool_turn.text
     assert tool_turn.filler == FILLER_LINES["en"][0]
     assert tool_turn.filler in tool_turn.text
     assert tool_turn.transparency["ai_generated"] is False

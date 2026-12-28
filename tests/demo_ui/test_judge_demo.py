@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import socket
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,8 @@ from starlette.testclient import TestClient
 
 from voice_ai.actions import ALLOWLISTED_URLS
 from voice_ai.demo_ui import create_demo_app, create_demo_router
+from voice_ai.demo_ui import router as demo_router
+from voice_ai.demo_ui.scenarios import SCENARIOS
 from voice_ai.persona import MONEY_REFUSALS
 from voice_ai.resilience import PROMPT_INJECTION
 
@@ -110,9 +114,11 @@ def test_demo_page_is_local_html(demo_app) -> None:
     assert "6 crew" in html
     assert "2026 virtual simulation" in html
     assert "not live boat telemetry" in html
-    assert "spoken_guard" in html
-    assert "ai_transparency" in html
-    assert "zero_payment" in html
+    assert "Figures checked" in html
+    assert "AI replies labelled" in html
+    assert "No payment taken" in html
+    for label in ("spoken_guard", "ai_transparency", "zero_payment"):
+        assert label not in html
     assert "EventSource(\"/events?session_id=demo\")" in html
     assert "/demo/turn" in html
     assert "/demo/run/" in html
@@ -128,6 +134,67 @@ def test_demo_page_is_local_html(demo_app) -> None:
     assert health.status_code == 200
     assert health.json()["secrets"] == []
     _assert_local_document(health.text)
+
+
+def _film_chapters() -> list[dict]:
+    path = DEMO_ROOT / "packaged" / "film_chapters.en.json"
+    return json.loads(path.read_text(encoding="utf-8"))["payload"]["chapters"]
+
+
+@pytest.fixture
+def page_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Render the page as if the packaged film held the given chapters."""
+
+    def render(chapters: list[dict]) -> str:
+        film = tmp_path / "film_chapters.en.json"
+        film.write_text(json.dumps({"payload": {"chapters": chapters}}), encoding="utf-8")
+        monkeypatch.setattr(demo_router, "_FILM_PATH", film)
+        return demo_router.render_demo_page()
+
+    return render
+
+
+def test_demo_page_uses_the_official_route_and_leg_labels(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        html = client.get("/demo").text
+    assert "<span>Official route</span>" in html
+    assert '<title id="route-title">Official route: Saint-Maur, La Rochelle, ' in html
+    assert '"Official leg: leaving " + route.stops[index]' in html
+    assert "Route from the film" not in html
+    assert "Film chapter:" not in html
+
+
+def test_route_runs_from_the_first_departure_to_the_last_arrival(demo_app) -> None:
+    chapters = _film_chapters()
+    last = chapters[-1]
+    stops = demo_router.route_stops()
+    assert [stop["name"] for stop in stops] == [
+        *(chapter["fromName"] for chapter in chapters),
+        last["toName"],
+    ]
+    assert (stops[-1]["latitude"], stops[-1]["raw_longitude"]) == (
+        last["toLatitude"],
+        last["toLongitude"],
+    )
+    assert stops[-1]["chapters"] == []
+    with TestClient(demo_app) as client:
+        html = client.get("/demo").text
+    assert '<span id="route-place">Starts at Saint-Maur</span>' in html
+    assert html.count('class="leg"') == len(chapters) == 20
+    assert '<p class="route-note"></p>' in html
+
+
+def test_route_caption_takes_the_first_stop_from_the_film(page_for) -> None:
+    html = page_for(_film_chapters()[2:])
+    assert '<span id="route-place">Starts at Ajaccio (Corsica)</span>' in html
+
+
+def test_a_last_leg_without_an_arrival_position_is_named_as_not_drawn(page_for) -> None:
+    chapters = _film_chapters()
+    del chapters[-1]["toLatitude"], chapters[-1]["toLongitude"]
+    html = page_for(chapters)
+    assert html.count('class="leg"') == len(chapters) - 1
+    assert "The leg to Saint-Maur isn&#x27;t drawn" in html
 
 
 def test_scenarios_list_the_five_beats(demo_app) -> None:
@@ -192,7 +259,11 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert weather["llm_invoked"] is False
     assert weather["guard"]["used_fallback"] is False
     assert weather["guard"]["dropped_count"] == 0
-    assert "1.8" in weather["text"]
+    # The packaged weather keeps its own date, so it is not called old.
+    assert weather["text"] == (
+        "The boat is near Fort-de-France. "
+        "The waves are about 1.8 metres high, and the wind is about 12 knots."
+    )
     assert stop["llm_invoked"] is False
     resume = weather["resume"]
     assert resume["chapter_id"]
@@ -203,32 +274,59 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert any(event["type"] == "narration_interrupted" for event in body["events"])
 
 
+@pytest.mark.parametrize(("hours", "old"), [(1, False), (7, True)])
+def test_a_custom_snapshot_folder_uses_the_real_clock(tmp_path: Path, hours, old) -> None:
+    """Only the packaged weather is read as of its own date."""
+
+    fetched_at = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for source in (DEMO_ROOT / "packaged").glob("*.json"):
+        document = json.loads(source.read_text(encoding="utf-8"))
+        if "fetched_at" in document:
+            document["fetched_at"] = fetched_at
+        (tmp_path / source.name).write_text(json.dumps(document), encoding="utf-8")
+    with TestClient(create_demo_app(snapshot_dir=tmp_path)) as client:
+        text = client.post("/demo/run/barge-in-weather").text
+    assert "1.8 metres high" in text
+    assert ("My weather report is old" in text) is old
+
+
 def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
     with TestClient(demo_app) as client:
         response = client.post("/demo/run/language-switch")
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is True
-    switch = body["switch"]
-    assert switch["before"] == "en"
-    assert switch["after_first"] == "fr"
-    assert switch["after_second"] == "fr"
-    assert switch["idempotent"] is True
-    assert switch["answered_in"] == "fr"
+    assert body["switch"] == {"before": "en", "after": "fr", "answered_in": "fr"}
     assert body["language"] == "fr"
+    # Asked in English while the call is in English: speech to text would not understand French yet.
+    asked = [turn["text"] for turn in body["turns"] if turn["kind"] == "caller"]
+    assert asked == ["Can you speak French?", "Quelle est la météo ?"]
     answer = next(
         turn for turn in body["turns"] if turn["tool_name"] == "get_boat_position_and_weather"
     )
     assert answer["language"] == "fr"
     assert answer["llm_invoked"] is False
-    assert "relevé" in answer["text"] or "latitude" in answer["text"]
+    assert answer["text"].startswith("Le bateau est près de Fort-de-France.")
     french_ack = [
         turn["text"]
         for turn in body["turns"]
         if turn["kind"] == "captain" and "français" in turn["text"]
     ]
-    assert french_ack
+    assert len(french_ack) == 1
     assert body["llm_calls"] == 0
+
+
+def test_asking_for_french_again_changes_nothing(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        beat = client.post("/demo/run/language-switch").json()
+        again = client.post("/demo/turn", json={"text": "Parlez français."}).json()
+        question = client.post("/demo/turn", json={"text": "Quelle est la météo ?"}).json()
+    acknowledged = next(turn for turn in beat["turns"] if turn["kind"] == "captain")
+    assert beat["language"] == again["language"] == question["language"] == "fr"
+    assert again["text"] == acknowledged["text"]
+    assert again["llm_invoked"] is False
+    assert again["events"] == []
+    assert question["text"] == beat["turns"][-1]["text"]
 
 
 def test_payment_beat_refuses_before_the_model(demo_app) -> None:
@@ -288,7 +386,7 @@ def test_all_five_beats_run_in_order(demo_app) -> None:
         events = client.get("/events", params={"once": "true"})
     assert len(bodies) == 5
     assert bodies[2]["switch"]["before"] == "en"
-    assert bodies[2]["switch"]["after_second"] == "fr"
+    assert bodies[2]["switch"]["after"] == "fr"
     assert bodies[3]["language"] == "fr"
     refusal = next(turn for turn in bodies[3]["turns"] if turn["money_refused"])
     assert MONEY_REFUSALS["fr"] in refusal["text"]
@@ -296,6 +394,20 @@ def test_all_five_beats_run_in_order(demo_app) -> None:
     assert refusal["sms"]["url"] in ALLOWLISTED_URLS
     assert bodies[3]["persona_completions"] == 0
     assert "event: chapter_started" in events.text
+
+
+def test_play_again_starts_in_english(demo_app) -> None:
+    ids = [scenario.id for scenario in SCENARIOS]
+    with TestClient(demo_app) as client:
+        first = [client.post(f"/demo/run/{scenario_id}").json() for scenario_id in ids]
+        again = client.post(f"/demo/run/{ids[0]}").json()
+        payment = client.post("/demo/run/payment-refusal").json()
+    assert first[-1]["language"] == "fr"
+    assert again["ok"] is True
+    assert again["language"] == "en"
+    refusal = next(turn for turn in payment["turns"] if turn["money_refused"])
+    assert refusal["language"] == "en"
+    assert MONEY_REFUSALS["en"] in refusal["text"]
 
 
 def test_free_text_turn_and_payment_refusal(demo_app) -> None:

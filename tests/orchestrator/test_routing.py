@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from voice_ai.orchestrator.routing import (
     select_tool,
     unavailable_topic,
     wants_handoff,
     wants_narration,
+    wants_pressure,
     wants_public_link,
 )
 
@@ -43,3 +46,67 @@ def test_eta_marina_and_zone_are_unavailable_topics() -> None:
     assert wants_public_link("Envoie-moi le lien.")
     assert wants_public_link("Send me the link.")
     assert wants_public_link("Where is the boat?") is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What's the air pressure?",
+        "What is the pressure?",
+        "What does the barometer say?",
+        "Quelle est la pression ?",
+        "Quelle est la pression atmosphérique ?",
+        "Que dit le baromètre ?",
+        "What's the weather, and the pressure?",
+        "Donne-moi la météo et la pression.",
+        "And the pressure?",
+        "What's the current pressure?",
+        "How high is the pressure?",
+        "Tell me the pressure, please.",
+        "What's the pressure like today, Captain?",
+        "Et la pression ?",
+        "C'est quoi la pression ?",
+        "Donne-moi la pression.",
+        "Quel est la pression ?",
+        "Quelle est la pression en ce moment, capitaine ?",
+        "Quelle est la pression de l'air ?",
+        "Quelle est la pression barométrique ?",
+        "Quelle est la pression, s'il vous plait ?",
+        "Dis-moi quelle est la pression.",
+        "Tu peux me dire la pression ?",
+        "Merci. Et la pression ?",
+        "What is the pressure at the moment?",
+        "What's the pressure out there?",
+        "What's the pressure in hectopascals?",
+        "Um, what's the pressure?",
+        "Could you tell me the pressure?",
+        "Can you tell me what the pressure is?",
+        "Thanks. And the pressure?",
+    ],
+)
+def test_a_pressure_question_reaches_the_weather_tool(text: str) -> None:
+    assert select_tool(text) == "get_boat_position_and_weather"
+    assert wants_pressure(text)
+
+
+@pytest.mark.parametrize("text", ["Where is the boat?", "Quel temps ? La météo ?", "How is the wind?"])
+def test_an_ordinary_weather_question_does_not_ask_for_pressure(text: str) -> None:
+    assert not wants_pressure(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Are you under pressure?",
+        "How does the crew handle pressure?",
+        "What is the pressure like on the crew?",
+        "What's the pressure on you as captain?",
+        "What is the pressure like on board?",
+        "Et la pression à bord ?",
+        "Tu as la pression ?",
+        "Quelle est la pression sur l'équipage ?",
+        "Quelle est la pression que tu ressens ?",
+    ],
+)
+def test_figurative_pressure_does_not_open_the_weather_tool(text: str) -> None:
+    assert select_tool(text) is None

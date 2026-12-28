@@ -25,7 +25,15 @@ current language. Digits pressed while a turn is still streaming are ignored.
 "Forget me" (English or French) and DTMF 9 work at any moment of every call,
 menu or not. The app's data about the caller is deleted first, then the
 Captain says whether that worked. Nothing is saved for the rest of the call,
-a reconnect included. Every other digit is ignored. No payment is taken.
+a reconnect included. Every other digit is ignored, except over the AI notice
+below. No payment is taken.
+
+The welcome greeting says that the Captain is an AI and that the call is
+transcribed. A caller who cuts that notice off hears it at the start of the
+Captain's next reply, again until it is heard. Only the answer to "forget me"
+or 9 comes without it: the notice then waits for the reply after that. Film
+sentences queued behind an interrupted greeting were never played, so the film
+restarts at the first one.
 """
 
 from __future__ import annotations
@@ -52,12 +60,15 @@ from voice_ai.app.language import (
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import (
+    AI_DISCLOSURE_EN,
+    AI_DISCLOSURE_FR,
     MENU_OPTIONS_EN,
     MENU_OPTIONS_FR,
     call_parameters,
     call_seconds,
     signed_relay_url,
     use_pstn_welcome_menu,
+    welcome_greeting,
 )
 from voice_ai.compliance import asks_about_deletion, detect_opt_out, mentions_erasing
 from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
@@ -72,6 +83,7 @@ from voice_ai.narration.pacing import (
     NarrationChunk,
     PacedNarrationStreamer,
     Sleeper,
+    SystemClock,
     estimate_spoken_seconds,
     match_utterance,
     normalize_spoken,
@@ -133,6 +145,12 @@ _RECONNECT_CLOSE_CODES = frozenset({1006, 1011, 1012, 1013})
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
 CREW_TRANSFER_REASON = "crew-transfer"
 _CREW_ANNOUNCEMENT_SECONDS = 4.0
+_DISCLOSURES = {"en-US": AI_DISCLOSURE_EN, "fr-FR": AI_DISCLOSURE_FR}
+# Added to the estimated length of an intro: the voice starts late and may be slower.
+_INTRO_SLACK_SECONDS = 3.0
+# Callers talk faster than the Captain. A slower guess would place the start of a
+# long question inside a greeting that they heard to the end.
+_CALLER_WORDS_PER_MINUTE = 230.0
 
 
 @dataclass
@@ -142,13 +160,15 @@ class RelayReconnect:
     deadline_at: float
     expires_at: float
     started_at: float | None = None
+    # The AI notice was not heard: it comes before the next words.
+    disclosure_due: bool = False
     # ``CaptainOrchestrator.caller_key`` of the call that lost its line.
     caller_key: str | None = None
     # The caller asked to be forgotten: the resumed call must not save either.
     forgotten: bool = False
 
     def forget_caller(self) -> None:
-        """Keep only the mark. It may stay until the next call connects."""
+        """Keep only the marks. They may stay until the next call connects."""
         self.forgotten = True
         self.caller_key = None
 
@@ -167,6 +187,8 @@ class CrewTransfer:
     dial_started: bool = False
     # Said instead of calling the crew, once the caller has been forgotten.
     goodbye: str = ""
+    # Set while a late "forget me" is deleting. Twilio may ask for the next step first.
+    deletion_ended: asyncio.Event | None = None
 
     @property
     def expires_at(self) -> float:
@@ -238,6 +260,14 @@ class CaptainRelaySession:
         self._resume_after_answer = False
         self._resume_cue = False
         self._welcome_menu = False
+        self._clock = clock if clock is not None else SystemClock()
+        # The greeting, or a repeated notice, until the caller reacts to it.
+        self._intro = ""
+        self._intro_at = 0.0
+        # The caller cut the AI notice off: say it before the next words.
+        self.disclosure_due = reconnect.disclosure_due if reconnect else False
+        # Part of a reply was sent, so the notice waits for the next one.
+        self._mid_reply = False
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
@@ -362,15 +392,17 @@ class CaptainRelaySession:
             if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
         mode = self.preferences.get("mode")
-        if mode == "chat":
-            return
         self._welcome_menu = use_pstn_welcome_menu(
             called=called,
             caller=self.caller_id,
             mode=mode,
             call_type=call_type,
         )
-        if self._welcome_menu:
+        if self._reconnect is None and not _reconnect_requested(message):
+            self._start_intro(
+                welcome_greeting(self.preferences.get("lang"), menu=self._welcome_menu)
+            )
+        if mode == "chat" or self._welcome_menu:
             return
         self._resume_after_answer = False
         self._resume_cue = False
@@ -396,7 +428,7 @@ class CaptainRelaySession:
         voice = message.get("voicePrompt")
         if not isinstance(voice, str) or not voice.strip():
             return
-        resume_film = await self._stop_speaking()
+        resume_film = await self._stop_speaking(over_intro=self._spoke_over_intro(voice))
         requested = prompt_language(message, voice)
         if requested is not None:
             await self.switch_language(websocket, requested)
@@ -427,10 +459,30 @@ class CaptainRelaySession:
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
-        """9 forgets the caller on every call. 1 and 2 answer the welcome menu."""
+        """9 forgets the caller on every call. 1 and 2 answer the welcome menu.
 
+        On any call, a digit pressed over the AI notice makes it due again.
+        """
+
+        # Twilio documents ``interrupt`` for speech only, so a key is judged by time.
+        over_notice = self.notice_unheard()
+        if over_notice:
+            self.disclosure_due = True
+            self._intro = ""
         if self.preferences is not None and detect_opt_out(dtmf=digit).opted_out:
-            await self._forget_caller(websocket, await self._stop_speaking())
+            await self._forget_caller(
+                websocket, await self._stop_speaking(over_intro=over_notice)
+            )
+            return
+        if over_notice and self._narrating:
+            # The key stopped the audio, and the film queued behind it is lost.
+            await self._cancel_stream()
+            self._rewind_unheard_film()
+            # An interrupt may cancel the new task before it has started.
+            self._resume_after_answer = True
+            self._stream_task = asyncio.create_task(
+                self._narrate(websocket, self._generation)
+            )
             return
         if not self._welcome_menu or self.preferences is None:
             return
@@ -444,21 +496,25 @@ class CaptainRelaySession:
                 if self.language == "fr-FR"
                 else "I'm listening. What would you like to know?"
             )
-            await self._send_json(
-                websocket, {"type": "text", "token": token, "last": True}
-            )
+            await self._send_text(websocket, self._generation, token, last=True)
             return
         if digit == "2":
             await self._begin_menu_story(websocket)
             return
         logger.info("dtmf digit ignored")
 
-    async def _stop_speaking(self) -> bool:
-        """Stop the current reply. True when the film should go on after the next one."""
+    async def _stop_speaking(self, *, over_intro: bool) -> bool:
+        """Stop the current reply. True when the film should go on after the next one.
 
-        resume_film = self._narrating or self._resume_after_answer
+        ``over_intro``: the caller cut the greeting, so the film behind it was not heard.
+        """
+
+        was_narrating = self._narrating
+        resume_film = was_narrating or self._resume_after_answer
         self._resume_after_answer = False
         await self._cancel_stream()
+        if over_intro and was_narrating:
+            self._rewind_unheard_film()
         self._reply_unsettled = False
         return resume_film
 
@@ -476,13 +532,28 @@ class CaptainRelaySession:
         if transfer is not None:
             # First, so that the crew is not called while the data is being deleted.
             transfer.forget_caller()
-        reply = await self._delete_caller()
-        if transfer is not None:
             transfer.language = self.orchestrator.language
-            transfer.goodbye = reply
+            # True until the deletion has worked, even if the call ends during it.
+            transfer.goodbye = self.orchestrator.forget_reply(False)
+            transfer.deletion_ended = asyncio.Event()
+        try:
+            reply = await self._delete_caller()
+            if transfer is not None:
+                transfer.goodbye = reply
+        finally:
+            if transfer is not None and transfer.deletion_ended is not None:
+                transfer.deletion_ended.set()
 
     async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
-        self._say_fixed(websocket, await self._delete_caller(), resume_film, interruptible=False)
+        """Delete first, then answer at once. The AI notice waits for the next reply."""
+
+        reply = clean_speech(await self._delete_caller(), self.language)
+        # An interrupt may cancel the task below before it has started.
+        self._resume_after_answer = resume_film
+        await self._send_text(
+            websocket, self._generation, reply, hold_notice=True, interruptible=False
+        )
+        self._say_fixed(websocket, "", resume_film)
 
     async def _delete_caller(self) -> str:
         """Delete what the app holds about the caller. Return what to say about it."""
@@ -505,13 +576,11 @@ class CaptainRelaySession:
         )
         return self.orchestrator.forget_reply(worked)
 
-    def _say_fixed(
-        self, websocket: WebSocket, reply: str, resume_film: bool, **extra: object
-    ) -> None:
+    def _say_fixed(self, websocket: WebSocket, reply: str, resume_film: bool) -> None:
         """Say one fixed reply, then go back to the menu or the film."""
 
         self._stream_task = asyncio.create_task(
-            self._send_fixed(websocket, self._generation, reply, resume_film, extra)
+            self._send_fixed(websocket, self._generation, reply, resume_film)
         )
 
     async def _send_fixed(
@@ -520,9 +589,9 @@ class CaptainRelaySession:
         generation: int,
         reply: str,
         resume_film: bool,
-        extra: Mapping[str, object],
     ) -> None:
-        await self._send_text(websocket, generation, clean_speech(reply, self.language), **extra)
+        if reply:
+            await self._send_text(websocket, generation, clean_speech(reply, self.language))
         if self._welcome_menu:
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True)
@@ -559,8 +628,12 @@ class CaptainRelaySession:
         except Exception:
             logger.debug("speech timing was not logged", exc_info=True)
         self._trim_interrupted_reply(heard)
+        after_intro = self._heard_after_intro(heard)
         if was_narrating:
-            self._rewind_narration(heard)
+            if after_intro is None:
+                self._rewind_unheard_film()
+            else:
+                self._rewind_narration(after_intro)
             self._resume_after_answer = True
             self._resume_cue = True
 
@@ -577,6 +650,7 @@ class CaptainRelaySession:
         deadline_at = self.deadline_at
         crew_transfers = self._crew_transfers
         call_usage = self._call_usage
+        announcement_seconds = self._crew_announcement_seconds()
         crew_transfer_available = (
             crew_transfers is not None
             and call_usage is not None
@@ -584,7 +658,7 @@ class CaptainRelaySession:
             and bool(self._crew_called_number)
             and self.call_id != "call"
             and deadline_at is not None
-            and deadline_at - asyncio.get_running_loop().time() >= _CREW_ANNOUNCEMENT_SECONDS + 1
+            and deadline_at - asyncio.get_running_loop().time() >= announcement_seconds + 1
             and (self._call_block_reason is None or self._call_block_reason() is None)
         )
 
@@ -639,7 +713,7 @@ class CaptainRelaySession:
         if turn.crew_transfer:
             assert deadline_at is not None and crew_transfers is not None and call_usage is not None
             # ConversationRelay does not report when the announcement finishes playing.
-            await asyncio.sleep(_CREW_ANNOUNCEMENT_SECONDS)
+            await asyncio.sleep(announcement_seconds)
             self._ensure_current(generation)
             if self._call_block_reason is not None and self._call_block_reason() is not None:
                 return
@@ -760,6 +834,93 @@ class CaptainRelaySession:
             self.orchestrator.record_turn("assistant", redact_stored_text(spoken))
         self._reply_unsettled = False
 
+    def _start_intro(self, text: str) -> None:
+        self._intro = text
+        self._intro_at = self._clock.now()
+
+    def _intro_age(self) -> float:
+        return self._clock.now() - self._intro_at
+
+    def notice_unheard(self) -> bool:
+        """True while the AI notice in the current intro may still be playing."""
+
+        return bool(self._intro) and self._intro_age() < (
+            _notice_seconds(self._intro) + _INTRO_SLACK_SECONDS
+        )
+
+    def _crew_announcement_seconds(self) -> float:
+        """Time to play the transfer announcement, and the notice when it comes first."""
+
+        if not self.disclosure_due:
+            return _CREW_ANNOUNCEMENT_SECONDS
+        return _CREW_ANNOUNCEMENT_SECONDS + estimate_spoken_seconds(_DISCLOSURES[self.language])
+
+    def _spoke_over_intro(self, voice: str) -> bool:
+        """True when ``voice`` began over an intro that no ``interrupt`` ended.
+
+        Twilio does not document an ``interrupt`` for the welcome greeting. A
+        prompt arrives after the caller stops talking, so the length of what
+        they said is taken off. No slack is added: a caller who waits for the
+        greeting to end must not hear the notice again.
+        """
+
+        intro, self._intro = self._intro, ""
+        if not intro:
+            return False
+        began = self._intro_age() - estimate_spoken_seconds(
+            voice, words_per_minute=_CALLER_WORDS_PER_MINUTE
+        )
+        if began < _notice_seconds(intro):
+            self.disclosure_due = True
+        return began < estimate_spoken_seconds(intro)
+
+    def _heard_after_intro(self, utterance: str) -> str | None:
+        """Return what was heard after the greeting or a repeated notice.
+
+        ``None`` means the caller spoke before anything else was played. When the
+        notice itself was cut off, it becomes due again. The words Twilio reports
+        decide. The clock is used when it reports none, when they match nothing,
+        and to ignore a word or two that merely resemble an old intro.
+        """
+
+        intro, spoken_intro = normalize_spoken(self._intro), self._intro
+        unheard = self.notice_unheard()
+        self._intro = ""
+        heard = normalize_spoken(utterance)
+        if not intro:
+            return utterance
+        if heard.startswith(intro):
+            return heard[len(intro) :].strip() or None
+        playing = self._intro_age() < estimate_spoken_seconds(intro) + _INTRO_SLACK_SECONDS
+        if not heard:
+            if not playing:
+                return utterance
+            self.disclosure_due = self.disclosure_due or unheard
+            return None
+        # Twilio may report the greeting so far, or only its current sentence.
+        start = f" {intro}".find(f" {heard}")
+        in_film = match_utterance(heard, self._pacer.sent) is not None
+        if start < 0:
+            if in_film or self._intro_age() >= _notice_seconds(spoken_intro):
+                return utterance
+            self.disclosure_due = True
+            return None
+        if not playing and (in_film or start > 0 or heard.count(" ") < 2):
+            return utterance
+        before, notice = _notice_in(spoken_intro)
+        if start + len(heard) < len(normalize_spoken(before + notice)):
+            self.disclosure_due = True
+        return None
+
+    def _rewind_unheard_film(self) -> None:
+        """Return to the first film sentence sent since the film last started."""
+
+        narration = self.orchestrator.narration
+        if narration is None or narration.state is NarrationState.PLAYING or not self._pacer.sent:
+            return
+        first = self._pacer.sent[0]
+        narration.rewind(first.chapter_id, first.sentence_index)
+
     def _rewind_narration(self, utterance: str) -> None:
         """Move the film cursor to the sentence ``utterance`` actually reached.
 
@@ -835,6 +996,7 @@ class CaptainRelaySession:
         """Invalidate this turn, cancel the stream task, and wait until it stops."""
 
         self._generation += 1
+        self._mid_reply = False
         task = self._stream_task
         self._stream_task = None
         self._pacer.stop()
@@ -856,11 +1018,23 @@ class CaptainRelaySession:
         token: str,
         *,
         last: bool = False,
+        hold_notice: bool = False,
         **options: object,
     ) -> None:
+        """Send one token. ``hold_notice``: a due AI notice waits for the next reply."""
+
         async with self._send_lock:
             self._ensure_current(generation)
+            notice = ""
+            due = self.disclosure_due and not hold_notice
+            if due and token.strip() and not self._mid_reply:
+                notice = _DISCLOSURES[self.language]
+                token = f"{notice} {token.lstrip()}"
             await websocket.send_json({"type": "text", "token": token, "last": last, **options})
+            self._mid_reply = not last and (self._mid_reply or bool(token.strip()))
+            if notice:
+                self.disclosure_due = False
+                self._start_intro(notice)
 
     async def _send_json(self, websocket: WebSocket, payload: Mapping[str, object]) -> None:
         async with self._send_lock:
@@ -880,6 +1054,22 @@ def _reconnect_requested(message: Mapping[str, object]) -> bool:
     if isinstance(kind, str) and kind.strip().casefold() == "reconnect":
         return True
     return message.get("reconnect") is True
+
+
+def _notice_in(intro: str) -> tuple[str, str]:
+    """Split off what ``intro`` says before the AI notice, and the notice itself."""
+
+    for notice in _DISCLOSURES.values():
+        before, found, _after = intro.partition(notice)
+        if found:
+            return before, notice
+    return "", ""
+
+
+def _notice_seconds(intro: str) -> float:
+    """Estimated time from the start of ``intro`` to the end of its AI notice."""
+
+    return estimate_spoken_seconds("".join(_notice_in(intro)))
 
 
 def _spoken_until_interrupt(message: Mapping[str, object]) -> str:
@@ -1055,6 +1245,7 @@ async def handle_captain_relay(
                 session.deadline_at,
                 expires_at,
                 session.started_at,
+                disclosure_due=session.disclosure_due or session.notice_unheard(),
                 caller_key=call.caller_key,
             )
             if call.forgotten:

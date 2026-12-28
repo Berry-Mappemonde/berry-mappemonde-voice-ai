@@ -18,6 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from tests.orchestrator.conftest import AUTH_TOKEN, CALL_ID, CALLER_ID, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
+from voice_ai.app.twiml import WELCOME_GREETING, WELCOME_GREETING_FR
 from voice_ai.cost_guard import usage
 from voice_ai.cost_guard.config import ABSOLUTE_CALL_CEILING_SECONDS
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
@@ -355,8 +356,8 @@ def test_client_caller_skips_persistent_memory(orchestrator, memory_path: Path, 
 @pytest.mark.parametrize(
     ("language", "locale", "greeting"),
     [
-        (None, "en-US", "Captain speaking"),
-        ("fr", "fr-FR", "Le capitaine à l'appareil. Bienvenue à bord de Berry-Mappemonde."),
+        (None, "en-US", WELCOME_GREETING),
+        ("fr", "fr-FR", WELCOME_GREETING_FR),
     ],
 )
 def test_signed_client_call_selects_language_and_greeting(client, language, locale, greeting):

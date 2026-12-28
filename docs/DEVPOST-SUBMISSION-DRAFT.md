@@ -27,11 +27,11 @@ There was one more wrinkle. The film is the 2026 virtual simulation of the voyag
 
 ## What it does
 
-You call the Captain from a phone, or from a page in your web browser. He answers "Captain speaking" and can tell the expedition's story sentence by sentence, framed as the 2026 virtual simulation.
+You call the Captain from a phone, or from a page in your web browser. He answers "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." He can tell the expedition's story sentence by sentence, framed as the 2026 virtual simulation.
 
 On the browser page you choose English or French, a free chat or the story, and, for the story, a length: 2, 3, 5 or 10 minutes, or the full story. The shorter versions are made by dropping whole sentences from the written story, never by rewriting it, so no new figure can slip in.
 
-You can interrupt him at any point. Ask about the boat's position and the weather, the next stops, a particular stopover, the expedition's key facts or the current chapter, and he answers from local data. Then he goes back to the story at the sentence you were hearing when you cut in. Say "Parlez français" and he switches language mid-call; the story carries on from the same place in French. Other questions go to a language model, grounded on a small offline knowledge pack about the expedition.
+You can interrupt him at any point. Ask about the boat's position and the weather, the next stops, a particular stopover, the expedition's key facts or the current chapter, and he answers from local data. Then he goes back to the story at the sentence you were hearing when you cut in. Ask "Can you speak French?" and he switches language mid-call; the story carries on from the same place in French. Other questions go to a language model, grounded on a small offline knowledge pack about the expedition.
 
 He will not take a payment, a pledge, a card or a donation, by voice or by keypad. In English, the refusal is:
 
@@ -51,7 +51,7 @@ Four parts carry most of the weight.
 
 **Numbers only from verified facts.** Every reply, whether it comes from the model, a tool or a fixed line, passes through a number guard before it is spoken. A sentence whose figure, in digits or in words, is not in the verified facts for that turn is dropped. While the model streams, a small buffer holds back half-finished words and figures so that nothing is spoken before it has been checked. If no sentence survives, the Captain says the figure is not in his current logbook.
 
-**The zero-payment rule.** Money is handled by code that runs before the model, not by a line in the prompt. A payment request never reaches the model. The Captain gives a fixed refusal that cannot be talked over, keypad tones are logged and ignored, there is no payment tool, and the instructions Twilio receives for the call contain no payment, keypad-collection or call-transfer step. The only thing he can send is a link to a public page.
+**The zero-payment rule.** Money is handled by code that runs before the model, not by a line in the prompt. A payment request never reaches the model. The Captain gives a fixed refusal that cannot be talked over, keypad tones never reach the model or a payment service, there is no payment tool, and the instructions Twilio receives for the call contain no payment step. In the phone welcome menu, 1 chooses a chat and 2 chooses the story. On any call, 9 deletes what the app keeps about the caller. If the team sets a crew phone number, the server can also tell Twilio to transfer the call to that number, and to no other. The only thing he can send is a link to a public page.
 
 **Phone and browser on one Captain.** The browser page uses Twilio's Voice SDK to place a call into the same Conversation Relay path as the phone line, so both reach the same Captain, with the same guards, limits and voices. Before the server hands the page a short-lived call token, it checks the page's origin, a Cloudflare Turnstile challenge and a per-address rate limit. Browser calling is built and tested offline. It is switched off on the deployed service until its Twilio and Turnstile keys are set.
 
@@ -111,13 +111,27 @@ Each rule is enforced in code, and a test fails if it is skipped. The full map i
 
 **No invented numbers.** Any sentence whose digits or spelled-out numbers are not already in the facts is dropped, in English and in French. Tool answers go through the same filter.
 
-**No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones are discarded. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
-
-**No personal data kept.** A caller is remembered only by a salted one-way hash of their number. The raw number is never the key, never in a log line and never stored. Summaries are trimmed, and anything shaped like a phone number or email address is removed. Without the salt, memory lasts only for the call.
+**No money on the phone.** The money check runs before the model. The caller's words are not repeated back in the refusal. Keypad tones cannot pay. There is no payment tool. Text messages can only carry public berrymappemonde.org pages.
 
 **Signed webhooks, failing closed.** Twilio signs each request. A missing token, a missing signature or a wrong signature gets a refusal. Tokens and signatures are never logged.
 
 **Spending limits.** A Twilio usage alert can latch a kill switch. Daily call minutes, simultaneous calls and the length of each call are capped. A blocked caller hears a short apology and the call ends.
+
+### What is kept from a call, and for how long
+
+The greeting says that the call is transcribed, and it is. This is what the code does with that text.
+
+**What our app keeps.** The app receives the caller's words as text. It receives no audio, and it does not ask Twilio to record the call. Before it keeps text or sends it to the language model, it looks for email addresses and long numbers, and removes the ones it recognises. It can miss some, such as an email address spelled out in words or a phone number written with commas. It does not remove names or anything else the caller says. On the deployed service, our own log lines contain neither the caller's words nor the phone number.
+
+- **The conversation** is held in the server's memory during the call. Up to 40 messages stay there after the call ends, so that a dropped call can resume. After two minutes they can no longer be used, and they are deleted when the next call ends or reconnects, or when the server restarts.
+- **One record per phone number** is saved on the server's disk after each reply: the language, the place in the story, the Captain's last reply (up to 280 characters) and the time. That reply can repeat something the caller said, such as a name. The record is filed under a salted one-way hash of the number, not the number itself. Once it is 24 hours old, it is deleted the next time any caller's record is saved, so it stays longer if nobody calls. The Captain does not use it to recognise a returning caller yet. Without the salt setting, no record is saved. None is saved either when the caller hides their number.
+- **The caller's phone number,** as Twilio sends it, is never written to that disk. If the caller asks for the crew, a callback ticket keeps the number and the request, in the caller's own words (up to 280 characters, without digits), in memory until the server restarts. Nobody receives the ticket yet. If the call is transferred to a crew phone line instead, the number and the request are held until the transfer ends, at most one minute past the call's time limit. If the crew does not answer, a ticket is kept.
+- **Text messages** pass the number to Twilio, and the last number texted stays in memory until the next text or a restart. When texting is not set up, a test sender keeps the numbers in memory until a restart.
+- **To limit abuse,** the hash of the number also stays in memory until a restart. A browser call gives us no phone number, so it leaves no record on disk and no ticket. It does give us an IP address, which is used to limit requests for one minute and is deleted at a later request.
+
+**"Forget me".** At any moment of a call, the caller can say "forget me" or "oubliez-moi", or press 9 on a phone. The app then deletes the conversation, the saved record, the callback tickets, the last number texted, any text to that number that is still waiting to be sent, and the counters under the hash of the number. It saves nothing about the caller for the rest of the call, and the Captain says whether the deletion worked. If the number is hidden, or in the browser, only what belongs to that call can be found and deleted. The greeting does not tell callers about this option yet.
+
+**What other companies may keep.** Our code does not control this, and we have not checked how long each of them keeps data. Twilio carries the call, so it handles the phone number, the audio and any text message. Through Twilio, Deepgram turns the speech into text and ElevenLabs speaks the replies. Google Gemini receives open questions with the conversation so far, after the removals described above. If the fallback is switched on, NVIDIA can receive the same text when Gemini is slow or fails. Cloudflare checks browser callers and receives their IP address. The browser page also loads files from other companies, such as jsDelivr, which then see the visitor's IP address. Render hosts the server and its disk in Oregon, USA. Their own terms, and the settings of our accounts with them, decide what they keep.
 
 ## Expedition facts
 
