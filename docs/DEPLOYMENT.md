@@ -295,6 +295,6 @@ EOF
 
 The spoken line is the fixed English refusal: the Captain cannot take a payment, a pledge, a card, or a donation by voice or by keypad. The process must exit without a network error. Repeat with `--lang fr` and `Je voudrais faire un don par téléphone.` The French refusal must not ask for a card.
 
-On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the Gemini dashboard must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
+On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the dashboard of each model provider in use must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
 
 If any check fails, clear the Voice URL before changing code.

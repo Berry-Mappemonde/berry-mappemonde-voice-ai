@@ -336,6 +336,23 @@ async def test_barge_in_on_a_half_open_trial_gives_the_slot_back(clock: Clock):
 
 
 @pytest.mark.asyncio
+async def test_barge_in_after_the_first_word_of_a_trial_gives_the_slot_back(clock: Clock):
+    upstream = Upstream(ok(gemini_sse("Aye, ", "more")), ok(nim_sse("Reserve.")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    for _ in range(3):
+        breaker.record_failure(breaker.openings)
+    clock.now += 60
+    async with client:
+        stream = router.stream(system="s", user=USER_TEXT)
+        assert await stream.__anext__() == "Aye, "
+        await stream.aclose()
+        assert breaker.state == "half_open"
+        assert await ask(router) == (["Aye, ", "more"], ("gemini", GEMINI_MODEL))
+    assert breaker.state == "closed"
+
+
+@pytest.mark.asyncio
 async def test_a_provider_that_stalls_mid_reply_ends_the_reply_and_opens_the_breaker(
     clock: Clock,
 ):
