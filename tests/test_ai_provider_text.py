@@ -46,14 +46,40 @@ def test_the_manifest_lists_the_live_companies() -> None:
     assert build_manifest()["built_with"][-2:] == _live_companies()
 
 
+def _sentences(text: str) -> list[str]:
+    return re.split(r"[.!?]\**\s", text)
+
+
 @pytest.mark.parametrize("name", [DRAFT, PACK, GUIDE, ARCHITECTURE])
-def test_each_text_says_reserve_retention_and_no_promise_about_europe(name: str) -> None:
+def test_each_text_says_reserve_retention_and_no_promise_about_europe_at_nebius(name: str) -> None:
     text = _read(name)
     assert "Nebius is only a reserve" in text
     assert "Zero Data Retention is on" in text
-    about_europe = [part for part in re.split(r"[.!?]\**\s", text) if "Europe" in part]
+    about_europe = [part for part in _sentences(text) if "Europe" in part]
     assert about_europe
-    assert all("not guarantee" in part for part in about_europe)
+    assert all("not guarantee" in part and "Nebius" in part for part in about_europe)
+
+
+@pytest.mark.parametrize("name", [DRAFT, PACK, GUIDE, ARCHITECTURE])
+def test_each_text_says_that_azure_alone_processes_in_the_eu_data_zone(name: str) -> None:
+    about_the_zone = [part for part in _sentences(_read(name)) if "EU data zone" in part]
+    assert about_the_zone
+    assert all("Azure" in part and "process" in part for part in about_the_zone)
+    assert not any("Nebius" in part or "store" in part for part in about_the_zone)
+
+
+def test_the_draft_cites_microsoft_for_the_zone_and_keeps_storage_apart() -> None:
+    sentences = _sentences(_read(DRAFT))
+    (zone,) = [part for part in sentences if "EU data zone" in part]
+    assert "/foundry-models/concepts/deployment-types" in zone
+    (storage,) = [part for part in sentences if "Azure geography" in part]
+    assert "store" in storage
+    assert "/responsible-ai/openai/data-privacy" in storage
+
+
+def test_the_runbook_records_the_azure_deployment_that_the_text_relies_on() -> None:
+    section = _read("docs/DEPLOYMENT.md").split("### LLM failover chain", 1)[1].split("\n### ", 1)[0]
+    assert all(fact in section for fact in ("France Central", "`DataZoneStandard`", "`2026-04-23`"))
 
 
 def test_the_go_live_checklist_asks_for_the_live_chain_and_its_keys() -> None:
