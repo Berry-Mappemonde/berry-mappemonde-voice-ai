@@ -26,9 +26,9 @@
         "coordinatesSource": "GeoNames 2978184",
         "sentenceCharIdx": [
           0,
-          66,
-          166,
-          255
+          68,
+          168,
+          257
         ],
         "anchors": [
           {
@@ -38,7 +38,7 @@
             "kind": "depart"
           }
         ],
-        "text": "The official expedition departs on 15 May 2027, dated 2027-05-15. The official route is 38,747 nautical miles and the journey has 20 official legs, with a crew of 6. The 2026 virtual simulation sums to 39,384 nautical miles and is not the official route. The first official leg goes by road from Saint-Maur to La Rochelle."
+        "text": "Departure is envisaged from 15 May 2027, once the boat is financed. The official route is 38,747 nautical miles and the journey has 20 official legs, with a crew of 6. The 2026 virtual simulation sums to 39,384 nautical miles and is not the official route. The first official leg goes by road from Saint-Maur to La Rochelle."
       },
       {
         "id": "leg-1",
