@@ -114,7 +114,9 @@ def render_markdown(report: LoadReport) -> str:
         _latency_row("Fake-LLM first token", latency, "provider_first_token_ms", FIRST_TOKEN_BUDGET_MS)
     )
     lines.append(
-        _latency_row("WebSocket first token", latency, "first_token_ms", FIRST_TOKEN_BUDGET_MS)
+        _latency_row(
+            "WebSocket first token", latency, "first_token_ms", FIRST_TOKEN_BUDGET_MS, checked="p50"
+        )
     )
     forbidden = int(report.network.get("forbidden_calls", 0))
     network_calls = int(report.network.get("network_calls", 0))
@@ -148,13 +150,23 @@ def _latency_scenario(report: LoadReport) -> dict[str, Any]:
     return {}
 
 
-def _latency_row(label: str, metrics: dict[str, Any], key: str, budget: float) -> str:
+def _latency_row(
+    label: str,
+    metrics: dict[str, Any],
+    key: str,
+    budget: float,
+    *,
+    checked: str = "max",
+) -> str:
+    """One table row. ``checked`` names the column that the budget applies to."""
+
+    limit = f"{budget:.0f} ms ({checked})"
     block = metrics.get(key)
     if not isinstance(block, dict):
-        return f"| {label} | n/a | n/a | n/a | n/a | {budget:.0f} ms |"
+        return f"| {label} | n/a | n/a | n/a | n/a | {limit} |"
     return (
         f"| {label} | {_ms(block.get('p50'))} | {_ms(block.get('p95'))} | "
-        f"{_ms(block.get('p99'))} | {_ms(block.get('max'))} | {budget:.0f} ms |"
+        f"{_ms(block.get('p99'))} | {_ms(block.get('max'))} | {limit} |"
     )
 
 

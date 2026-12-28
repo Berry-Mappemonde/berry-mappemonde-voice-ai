@@ -8,16 +8,20 @@ Nothing in this module opens a socket.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from voice_ai.load.guard import install_net_guard
 from voice_ai.load.latency import percentile
-from voice_ai.load.runner import run_load
+from voice_ai.load.runner import LATENCY_ROUNDS, run_load
+from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.resilience import JsonMemoryStore
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LOAD = _ROOT / "voice_ai" / "load"
@@ -87,8 +91,60 @@ def test_latency_stays_inside_the_local_budget(load_report) -> None:
     assert metrics["snapshot_read_ms"]["max"] < 50
     assert metrics["snapshot_tool_ms"]["max"] < 50
     assert metrics["provider_first_token_ms"]["max"] < 200
-    assert metrics["first_token_ms"]["max"] < 200
+    assert metrics["first_token_ms"]["samples"] == LATENCY_ROUNDS
+    assert metrics["first_token_ms"]["p50"] < 200
     assert metrics["provider_first_token_ms"]["p99"] <= metrics["provider_first_token_ms"]["max"]
+
+
+def _latency_scenario():
+    report = asyncio.run(run_load(callers=_CALLERS, scenarios=["latency"]))
+    return report.scenario("latency")
+
+
+def _block_answers(monkeypatch, seconds: float, *, only_first: bool = False) -> None:
+    """Hold the event loop before each answer, as slow code or a stalled machine does."""
+
+    answer = CaptainOrchestrator.handle_utterance
+    calls = itertools.count()
+
+    async def blocked(self, *args, **kwargs):
+        if next(calls) == 0 or not only_first:
+            time.sleep(seconds)  # noqa: ASYNC251 - blocking the loop is the point
+        return await answer(self, *args, **kwargs)
+
+    monkeypatch.setattr(CaptainOrchestrator, "handle_utterance", blocked)
+
+
+def test_latency_check_catches_answers_ten_times_slower(monkeypatch) -> None:
+    """The guardrail: one caller costs about 6 ms of a round, so 60 ms more is tenfold."""
+
+    _block_answers(monkeypatch, 0.060)
+    scenario = _latency_scenario()
+    assert not scenario.passed
+    assert "websocket first token exceeded 200 ms" in scenario.problems
+
+
+def test_latency_check_ignores_one_stalled_round(monkeypatch) -> None:
+    """CI once read 817 ms because the machine stalled during the only round."""
+
+    _block_answers(monkeypatch, 0.8, only_first=True)
+    scenario = _latency_scenario()
+    assert scenario.metrics["first_token_ms"]["max"] >= 800
+    assert scenario.passed, scenario.problems
+
+
+def test_latency_check_does_not_time_the_disk(monkeypatch) -> None:
+    """Most CI stalls were the disk: every caller waited while caller memory was saved."""
+
+    save = JsonMemoryStore.save
+
+    def slow_save(self, *args, **kwargs):
+        time.sleep(0.070)
+        return save(self, *args, **kwargs)
+
+    monkeypatch.setattr(JsonMemoryStore, "save", slow_save)
+    scenario = _latency_scenario()
+    assert scenario.passed, scenario.problems
 
 
 def test_percentile_uses_a_linear_rank() -> None:
