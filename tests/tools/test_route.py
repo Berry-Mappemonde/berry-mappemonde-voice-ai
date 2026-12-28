@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
 from voice_ai.tools import get_expedition_facts, get_next_stops, get_stop_details
 from voice_ai.tools.catalog import (
     CREW_COUNT,
@@ -35,6 +36,8 @@ def test_expedition_facts_quote_the_official_figures(grounded):
         assert "15" in text
         assert "19" in text
         assert "20" in text
+    for lang, sentence in DEPARTURE.items():
+        assert sentence in result.spoken[lang]
     assert "The crew is 6." in result.spoken["en"]
     assert "L'équipage compte 6 personnes." in result.spoken["fr"]
     assert "39384" in result.spoken["en"]
@@ -78,8 +81,11 @@ def test_next_stops_follow_the_clock(grounded):
         "fort-de-france",
         "pointe-a-pitre",
     ]
-    assert "15 May 2027" in before.spoken["en"]
-    assert "15 mai 2027" in before.spoken["fr"]
+    port = get_stop_details(stop_id="la-rochelle")
+    for lang, sentence in MARITIME_DEPARTURE.items():
+        assert sentence in before.spoken[lang]
+        assert sentence in port.spoken[lang]
+    grounded(port)
     assert "1819" in before.spoken["en"]
     grounded(before)
 
@@ -102,6 +108,17 @@ def test_next_stops_follow_the_clock(grounded):
     assert "La Rochelle" in done.spoken["en"]
     assert "no further stop" in done.spoken["en"]
     grounded(done)
+
+    for result in (before, at_departure, alongside, done):
+        en, fr = result.spoken["en"], result.spoken["fr"]
+        assert "simulation, not a live position" in en
+        assert "simulation, pas d’une position réelle" in fr
+        assert "08:00" not in en + fr
+        assert "The boat is between stops" not in en and "The current stop is" not in en
+        assert "Le bateau est entre" not in fr and "L'escale en cours" not in fr
+        if result is not before:
+            assert "financed" not in en and "financé" not in fr
+            assert "has left" not in en and "est parti" not in fr
 
 
 def test_after_stop_id_skips_earlier_calls(grounded):

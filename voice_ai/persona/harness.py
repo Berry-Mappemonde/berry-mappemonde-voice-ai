@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from voice_ai.persona.bible import (
     CATEGORIES,
+    DEPARTURE_EN,
+    DEPARTURE_FR,
     official_fact_sentences,
     simulation_sum_sentences,
 )
@@ -167,14 +169,14 @@ _RAW: tuple[tuple, ...] = (
         "film",
         "Is the 2026 film the real departure?",
         "This chapter is the 2026 virtual simulation. It is not the live voyage. "
-        "The official departure is 15 May 2027.",
+        + DEPARTURE_EN,
     ),
     _say(
         "fr",
         "film",
         "Le film de 2026 est-il le vrai départ ?",
         "Ce chapitre est la simulation virtuelle de 2026. Ce n'est pas le voyage en direct. "
-        "Le départ officiel est le 15 mai 2027.",
+        + DEPARTURE_FR,
     ),
     _say(
         "en",

@@ -92,13 +92,12 @@ def test_verified_table_keeps_p0_3_stopovers_and_separates_the_simulation() -> N
 def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None:
     facts = verified_expedition_facts()
     kept = (
-        "The official departure is 15 May 2027.",
+        "Departure is envisaged from 15 May 2027, once the boat is financed.",
         "The official route is 38,747 nautical miles.",
         "The official route is 38747 nautical miles.",
         "The crew is 6.",
         "The expedition has 20 legs.",
         "There are 19 stopovers.",
-        "The departure day is 15.",
         "The leg is 19 nautical miles.",
         "The embedded NAVIGUIDE film is the 2026 virtual simulation.",
         (
@@ -117,6 +116,7 @@ def test_guard_keeps_official_numbers_and_blocks_invented_or_misframed() -> None
         assert result.text == text
 
     blocked = (
+        ("The departure day is 15.", "en"),
         ("The official route is 39384 nautical miles.", "en"),
         ("The official route is 39,384 nautical miles.", "en"),
         ("La route officielle fait 39384 milles nautiques.", "fr"),
@@ -259,7 +259,7 @@ async def test_captain_grounds_free_replies_with_local_bm25(
 
     llm = FakeLLMProvider(
         tokens=[
-            "The official departure is 15 May 2027. ",
+            "Departure is envisaged from 15 May 2027, once the boat is financed. ",
             "The official route is 38,747 nautical miles. ",
             "The crew is 6. ",
             "The expedition has 20 legs.",

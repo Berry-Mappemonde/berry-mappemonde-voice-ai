@@ -19,13 +19,16 @@ from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
 from voice_ai.orchestrator.speech import clean_speech
 from voice_ai.persona.film import FilmNarration
 
-_LEG_0_STARTS = {"en": [0, 66, 166, 255], "fr": [0, 67, 182, 281]}
+_LEG_0_STARTS = {"en": [0, 68, 168, 257], "fr": [0, 80, 195, 294]}
 # Example value, for this test only. The packaged film gives leg-0 no arrival
 # time, because no source has one, and a moving clock needs two instants.
 _EXAMPLE_ARRIVAL = "2027-05-15T18:00:00Z"
-_OPENING_DATE = {
-    "en": "dated the fifteenth of May, twenty twenty-seven.",
-    "fr": "à la date du quinze mai deux mille vingt-sept.",
+_OPENING = {
+    "en": "Departure is envisaged from fifteen May twenty twenty-seven, once the boat is financed.",
+    "fr": (
+        "Le départ est envisagé à partir du quinze mai deux mille vingt-sept, "
+        "lorsque le bateau sera financé."
+    ),
 }
 
 
@@ -68,7 +71,7 @@ def test_char_idx_starts_each_spoken_sentence_of_leg_0(lang: str) -> None:
         if line.chapter_id == "leg-0"
     ]
     spoken = [_relay_speech(line.text, lang) for line in lines]
-    assert spoken[0].endswith(_OPENING_DATE[lang])
+    assert spoken[0] == _OPENING[lang]
 
     events = []
     for line in lines:

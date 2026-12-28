@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.release_check.support import REPO_ROOT, codes, expedition_files, write_tree
 from voice_ai.release_check.expedition import check_expedition
 
@@ -67,6 +69,46 @@ def test_prompt_drops_official_date_fails(tmp_path: Path) -> None:
     result = check_expedition(tmp_path)
     assert result.passed is False
     assert "prose_mismatch" in codes(result)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement"),
+    [
+        ("is envisaged from", "is on"),
+        ("est envisagé à partir du", "est fixé au"),
+        (", once the boat is financed", ""),
+        (", lorsque le bateau sera financé", ""),
+        ("The official expedition", "We leave on 15 May 2027. The official expedition"),
+        ("L'expédition officielle", "Départ le 15 mai 2027. L'expédition officielle"),
+        ("The official expedition", "Departure is 2027-05-15. The official expedition"),
+    ],
+)
+def test_prompt_requires_the_whole_condition(
+    tmp_path: Path, original: str, replacement: str
+) -> None:
+    files = expedition_files()
+    path = "voice_ai/persona/prompts.py"
+    files[path] = files[path].replace(original, replacement)
+    write_tree(tmp_path, files)
+    result = check_expedition(tmp_path)
+    assert any(f.code == "prose_mismatch" and f.path == path for f in result.findings)
+
+
+def test_prompt_uses_the_checked_tree_without_running_it(tmp_path: Path) -> None:
+    files = expedition_files()
+    prompts = "voice_ai/persona/prompts.py"
+    facts = "voice_ai/offline_pack/facts.py"
+    files[prompts] = (REPO_ROOT / prompts).read_text(encoding="utf-8")
+    files[facts] = (REPO_ROOT / facts).read_text(encoding="utf-8") + "\nraise RuntimeError()\n"
+    write_tree(tmp_path, files)
+    assert check_expedition(tmp_path).passed
+
+    # Keep the examples in the prompts and break only the imported port sentence.
+    changed = files[facts].replace(
+        "Le départ de La Rochelle est envisagé à partir du", "Le départ de La Rochelle est fixé au"
+    )
+    (tmp_path / facts).write_text(changed, encoding="utf-8")
+    assert "prose_mismatch" in codes(check_expedition(tmp_path))
 
 
 def test_conflated_iso_date_fails(tmp_path: Path) -> None:

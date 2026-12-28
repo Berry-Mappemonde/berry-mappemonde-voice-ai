@@ -33,8 +33,8 @@ def test_official_facts_match_the_expedition_catalog():
     assert CREW_COUNT == CATALOG_CREW == 6
     assert FILM_YEAR == SIMULATION_YEAR == 2026
     assert ROUTE_NM_EN == "38,747"
-    assert DEPARTURE_EN == "15 May 2027"
-    assert DEPARTURE_FR == "15 mai 2027"
+    assert DEPARTURE_EN == "Departure is envisaged from 15 May 2027, once the boat is financed."
+    assert DEPARTURE_FR == "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé."
 
 
 def test_english_disclosure_states_the_ai_and_the_official_voyage():
@@ -45,8 +45,8 @@ def test_english_disclosure_states_the_ai_and_the_official_voyage():
     assert "AI voice assistant" in text
     assert "Berry-Mappemonde" in text
     assert "not with a person" in text
-    assert "15 May 2027" in text
-    assert "2027-05-15" in text
+    assert DEPARTURE_EN in text
+    assert "2027-05-15" not in text
     assert "38,747" in text
     assert "38747" in text
     assert "nautical miles" in text
@@ -66,8 +66,8 @@ def test_french_disclosure_states_the_ai_and_the_official_voyage():
     assert "intelligence artificielle" in text
     assert "Berry-Mappemonde" in text
     assert "pas avec une personne" in text
-    assert "15 mai 2027" in text
-    assert "2027-05-15" in text
+    assert DEPARTURE_FR in text
+    assert "2027-05-15" not in text
     assert "38 747" in text
     assert "38747" in text
     assert "milles nautiques" in text

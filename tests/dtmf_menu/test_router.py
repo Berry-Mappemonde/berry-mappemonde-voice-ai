@@ -76,16 +76,18 @@ def test_language_aliases_and_briefing_facts(language: str) -> None:
     assert route.language == ("fr" if language.lower().startswith("fr") else "en")
     assert route.facts is not None
     assert route.facts["departure_date"] == DEPARTURE_DATE == "2027-05-15"
-    assert route.facts["departure_spoken_en"] == DEPARTURE_EN == "15 May 2027"
-    assert route.facts["departure_spoken_fr"] == DEPARTURE_FR == "15 mai 2027"
+    assert route.facts["departure_spoken_en"] == DEPARTURE_EN
+    assert "from 15 May 2027, once the boat is financed." in DEPARTURE_EN
+    assert route.facts["departure_spoken_fr"] == DEPARTURE_FR
+    assert "à partir du 15 mai 2027, lorsque le bateau sera financé." in DEPARTURE_FR
     assert route.facts["route_nm"] == ROUTE_NM == 38747
     assert route.facts["route_nm_display_en"] == ROUTE_DISPLAY_EN == "38,747"
     assert route.facts["route_nm_display_fr"] == ROUTE_DISPLAY_FR == "38 747"
     assert route.facts["crew_count"] == CREW_COUNT == 6
     assert route.facts["film_year"] == 2026
     assert route.facts["film_framing"] == FILM_FRAMING_EN
-    assert DEPARTURE_DATE in route.prompt_en
-    assert DEPARTURE_DATE in route.prompt_fr
+    assert DEPARTURE_DATE not in route.prompt_en
+    assert DEPARTURE_DATE not in route.prompt_fr
     assert DEPARTURE_EN in route.prompt_en
     assert DEPARTURE_FR in route.prompt_fr
     assert str(ROUTE_NM) in route.prompt_en
@@ -107,7 +109,8 @@ def test_film_key_is_the_2026_virtual_simulation() -> None:
     assert route.facts is None
     assert "2026 virtual simulation" in route.prompt_en
     assert "not the live voyage" in route.prompt_en
-    assert "15 May 2027" in route.prompt_en
+    assert DEPARTURE_EN in route.prompt_en
+    assert DEPARTURE_FR in route.prompt_fr
     assert "simulation virtuelle de 2026" in route.prompt_fr
     assert "pas le voyage réel" in route.prompt_fr
     assert "Today, the boat is" not in route.prompt_en
@@ -118,10 +121,12 @@ def test_film_key_is_the_2026_virtual_simulation() -> None:
 def test_stops_key_names_the_first_calls() -> None:
     route = DtmfMenuRouter().route("3", language="fr")
     assert route.stops == ("la-rochelle", "ajaccio", "fort-de-france")
-    assert "La Rochelle" in route.prompt_en
+    assert "Departure from La Rochelle is envisaged" in route.prompt_en
+    assert "once the boat is financed" in route.prompt_en
     assert "Ajaccio" in route.prompt_en
     assert "Fort-de-France" in route.prompt_en
-    assert "La Rochelle" in route.prompt_fr
+    assert "Le départ de La Rochelle est envisagé" in route.prompt_fr
+    assert "lorsque le bateau sera financé" in route.prompt_fr
     assert "Ajaccio" in route.prompt_fr
     assert "Fort-de-France" in route.prompt_fr
     assert route.language == "fr"

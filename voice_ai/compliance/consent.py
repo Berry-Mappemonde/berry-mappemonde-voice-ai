@@ -2,7 +2,7 @@
 
 The opening lines tell the caller they are speaking with an AI voice
 assistant for Berry-Mappemonde. Official expedition facts are the P0-3
-figures: departure on 15 May 2027 (``2027-05-15``), a route of 38,747
+figures with a departure conditional on boat financing, a route of 38,747
 nautical miles, a crew of 6, and the 2026 film framed as a virtual
 simulation. No payment or donation is taken over the phone.
 
@@ -25,14 +25,14 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from voice_ai.compliance.redact import get_logger, redact_pii
+from voice_ai.offline_pack.facts import DEPARTURE, OFFICIAL_DEPARTURE_DATE
 
 logger = get_logger("voice_ai.compliance")
 
-# P0-3 official expedition facts. Kept in this package so the disclosure
-# does not read a remote logbook. These match ``voice_ai.tools.catalog``.
-DEPARTURE_DATE = "2027-05-15"
-DEPARTURE_EN = "15 May 2027"
-DEPARTURE_FR = "15 mai 2027"
+# Share the offline wording. The numerical reference matches ``voice_ai.tools.catalog``.
+DEPARTURE_DATE = OFFICIAL_DEPARTURE_DATE
+DEPARTURE_EN = DEPARTURE["en"]
+DEPARTURE_FR = DEPARTURE["fr"]
 ROUTE_NM = 38747
 ROUTE_NM_EN = "38,747"
 ROUTE_NM_FR = "38 747"
@@ -49,7 +49,7 @@ _STRING_FIELDS = frozenset({"language", "chapter_id", "summary"})
 DISCLOSURE_EN = (
     "You are speaking with an AI voice assistant for Berry-Mappemonde. "
     "This call is with an AI, not with a person. "
-    f"The official expedition departs on {DEPARTURE_EN}. The ISO date is {DEPARTURE_DATE}. "
+    f"{DEPARTURE_EN} "
     f"The route is {ROUTE_NM_EN} nautical miles ({ROUTE_NM} NM), with a crew of {CREW_COUNT}. "
     f"The {FILM_YEAR} film is a virtual simulation. It is not the official departure. "
     "No payment or donation is taken over the phone. "
@@ -59,7 +59,7 @@ DISCLOSURE_EN = (
 DISCLOSURE_FR = (
     "Vous parlez avec un assistant vocal d'intelligence artificielle pour Berry-Mappemonde. "
     "Cet appel est avec une IA, pas avec une personne. "
-    f"L'expédition officielle part le {DEPARTURE_FR}. La date ISO est {DEPARTURE_DATE}. "
+    f"{DEPARTURE_FR} "
     f"La route couvre {ROUTE_NM_FR} milles nautiques ({ROUTE_NM} milles nautiques), "
     f"avec un équipage de {CREW_COUNT} personnes. "
     f"Le film de {FILM_YEAR} est une simulation virtuelle. Ce n'est pas le départ officiel. "
