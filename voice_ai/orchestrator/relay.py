@@ -545,15 +545,21 @@ class CaptainRelaySession:
                 transfer.deletion_ended.set()
 
     async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
-        """Delete first, then answer at once. The AI notice waits for the next reply."""
+        """Delete first, then answer. The AI notice waits for the next reply.
+
+        The answer is not a task: an interrupt could cancel a task before it starts.
+        """
 
         reply = clean_speech(await self._delete_caller(), self.language)
-        # An interrupt may cancel the task below before it has started.
-        self._resume_after_answer = resume_film
+        generation, menu = self._generation, self._welcome_menu
         await self._send_text(
-            websocket, self._generation, reply, hold_notice=True, interruptible=False
+            websocket, generation, reply, last=not menu, hold_notice=True, interruptible=False
         )
-        self._say_fixed(websocket, "", resume_film)
+        if menu:
+            await self._send_text(websocket, generation, " " + self._menu_options(), last=True)
+        self._resume_after_answer = resume_film
+        if resume_film:
+            self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _delete_caller(self) -> str:
         """Delete what the app holds about the caller. Return what to say about it."""
@@ -590,8 +596,7 @@ class CaptainRelaySession:
         reply: str,
         resume_film: bool,
     ) -> None:
-        if reply:
-            await self._send_text(websocket, generation, clean_speech(reply, self.language))
+        await self._send_text(websocket, generation, clean_speech(reply, self.language))
         if self._welcome_menu:
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True)
