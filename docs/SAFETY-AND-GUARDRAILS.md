@@ -282,7 +282,8 @@ or `nim` are generated. Empty text, a `+local` suffix, and the labels
 **Extension.** `voice_ai/naviguide_ext/transparency.py` keeps that behavior
 and adds:
 
-- `gemini` and `gemini-*` are generated sources (`_is_gemini_source`).
+- `azure`, `nebius`, `gemini` and `gemini-*` are generated sources
+  (`_LIVE_SOURCES`, `_is_gemini_source`).
 - Frozen film labels (`film`, `narration`, `film-narration`, `frozen-film`,
   `frozen-film-narration`, and a film-provenance blurb) stay
   `ai_generated=False`. Replaying the embedded chapter is not a new

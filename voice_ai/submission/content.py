@@ -28,7 +28,7 @@ LICENSE_ID = "Apache-2.0"
 REPOSITORY = "https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai"
 PHONE_PLACEHOLDER = "{JUDGE_PHONE_NUMBER}"
 PUBLIC_SMS_FR = "https://www.berrymappemonde.org/fr/expedition/"
-BUILT_WITH = "Twilio Conversation Relay, Deepgram, ElevenLabs, Gemini"
+BUILT_WITH = "Twilio Conversation Relay, Deepgram, ElevenLabs, Microsoft Azure, Nebius"
 DEVPOST_ANSWER = "Existed & Updated"
 EXISTED_BEFORE = "1 December 2026"
 SUBMISSION_DEADLINE = "Monday 25 January 2027, 8:00 PM ET"
@@ -383,10 +383,10 @@ def criteria() -> tuple[Criterion, ...]:
             (
                 "Twilio Conversation Relay in voice_ai/app/twiml.py handles the "
                 "live call. A barge-in trims history in the per-call orchestrator. "
-                "Gemini streams from voice_ai/app/llm.py. python -m voice_ai.eval "
-                "scores that path with a fake model and zero network calls."
+                "Model answers stream through voice_ai/llm/router.py. python -m "
+                "voice_ai.eval scores the call path with a fake model and no network."
             ),
-            ("Conversation Relay", "barge-in", "voice_ai/app/llm.py"),
+            ("Conversation Relay", "barge-in", "voice_ai/llm/router.py"),
         ),
         Criterion(
             "Design",
@@ -524,8 +524,11 @@ def _what_it_does() -> str:
 
 def _how_we_built_it() -> str:
     return (
-        "The voice plane is Twilio Conversation Relay, Gemini, ElevenLabs, and "
-        "Deepgram, with local snapshots and vendored NAVIGUIDE helpers. "
+        "The voice plane is Twilio Conversation Relay, ElevenLabs, and Deepgram, "
+        "with local snapshots and vendored NAVIGUIDE helpers. Open questions go "
+        "to a language model on Microsoft Azure. Nebius is only a reserve, for "
+        "when Azure does not answer. Zero Data Retention is on at Nebius. "
+        "Processing in Europe is not guaranteed. "
         "`POST /twiml` returns Conversation Relay. One Captain orchestrator "
         "serves each call. The judge path reads JSON on disk. The snapshot "
         "worker, off the call, writes the film from the embedded chapters and "
@@ -568,7 +571,7 @@ def _learned() -> str:
         "The prompt is a script. The gate is the product. Figures have to be "
         "boring: if the number is not in the snapshot, the sentence does not ship. "
         "A film is a document with a date. Playing it on a phone does not make "
-        "that date now. Film playback, a rules refusal, and a Gemini sentence are "
+        "that date now. Film playback, a rules refusal, and a model sentence are "
         "different kinds of speech, and the turn log says which one it is."
     )
 
