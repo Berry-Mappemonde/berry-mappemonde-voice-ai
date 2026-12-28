@@ -280,6 +280,19 @@ async def test_a_key_over_the_notice_restarts_the_story_with_it(call: _Call) -> 
 
 
 @pytest.mark.asyncio
+async def test_nine_over_the_notice_replays_the_whole_film_behind_it(call: _Call) -> None:
+    await call.setup()
+    assert len(call.session._pacer.sent) == 3
+    call.session._intro_at = call.clock.now() - 1
+    before = len(call.socket.sent)
+    await call.send(type="dtmf", digit="9")
+    await asyncio.wait_for(call.session._stream_task, timeout=5)
+    said = [token for token in _tokens(call.socket.sent[before:]) if token]
+    assert said[0].startswith("Done. I deleted everything")
+    assert said[1:] == [f"{NOTICE_EN} {LINES[0]}", *LINES[1:]]
+
+
+@pytest.mark.asyncio
 async def test_the_story_comes_back_when_an_interrupt_follows_the_key(call: _Call) -> None:
     await call.setup()
     call.session._intro_at = call.clock.now() - 1

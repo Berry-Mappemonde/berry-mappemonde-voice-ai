@@ -166,6 +166,8 @@ class RelayReconnect:
     caller_key: str | None = None
     # The caller asked to be forgotten: the resumed call must not save either.
     forgotten: bool = False
+    # ``CaptainOrchestrator.crew_has_note``, so that "forget me" can still say it.
+    crew_has_note: str | None = None
 
     def forget_caller(self) -> None:
         """Keep only the marks. They may stay until the next call connects."""
@@ -241,6 +243,7 @@ class CaptainRelaySession:
             # Known before the new socket says who is calling, so another call
             # from the same person can already mark this one as forgotten.
             orchestrator.caller_key = reconnect.caller_key
+            orchestrator.crew_has_note = reconnect.crew_has_note
             if reconnect.forgotten:
                 orchestrator.forget_conversation()
         self._reconnects = reconnects
@@ -546,20 +549,27 @@ class CaptainRelaySession:
                 transfer.deletion_ended.set()
 
     async def _forget_caller(self, websocket: WebSocket, resume_film: bool) -> None:
-        """Delete first, then answer at once. The AI notice waits for the next reply."""
+        """Delete first, then answer. The AI notice waits for the next reply.
+
+        The answer is not a task: an interrupt could cancel a task before it starts.
+        """
 
         reply = clean_speech(await self._delete_caller(), self.language)
-        # An interrupt may cancel the task below before it has started.
-        self._resume_after_answer = resume_film
+        generation, menu = self._generation, self._welcome_menu
         await self._send_text(
-            websocket, self._generation, reply, hold_notice=True, interruptible=False
+            websocket, generation, reply, last=not menu, hold_notice=True, interruptible=False
         )
-        self._say_fixed(websocket, "", resume_film)
+        if menu:
+            await self._send_text(websocket, generation, " " + self._menu_options(), last=True)
+        self._resume_after_answer = resume_film
+        if resume_film:
+            self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _delete_caller(self) -> str:
         """Delete what the app holds about the caller. Return what to say about it."""
 
         caller_key = self.orchestrator.caller_key
+        others: list[CaptainOrchestrator | RelayReconnect] = []
         if caller_key is not None:
             # Another call of the same person may be open, ringing the crew, or
             # waiting to reconnect. None of them may write the data back.
@@ -569,16 +579,17 @@ class CaptainRelaySession:
             for call in (self._calls_registry or {}).values():
                 if call.caller_key == caller_key:
                     call.forget_conversation()
+                    others.append(call)
             for waiting in (self._reconnects or {}).values():
                 if waiting.caller_key == caller_key:
                     waiting.forget_caller()
+                    others.append(waiting)
         worked = await self.orchestrator.forget_caller(
             caller_id=self.caller_id, call_id=self.call_id
         )
-        for call in (self._calls_registry or {}).values():
+        for other in others:
             # The shared record is gone. Their own "forget me" must still say it.
-            if caller_key is not None and call.caller_key == caller_key:
-                call.crew_has_note = call.crew_has_note or self.orchestrator.crew_has_note
+            other.crew_has_note = other.crew_has_note or self.orchestrator.crew_has_note
         return self.orchestrator.forget_reply(worked)
 
     def _say_fixed(self, websocket: WebSocket, reply: str, resume_film: bool) -> None:
@@ -595,8 +606,7 @@ class CaptainRelaySession:
         reply: str,
         resume_film: bool,
     ) -> None:
-        if reply:
-            await self._send_text(websocket, generation, clean_speech(reply, self.language))
+        await self._send_text(websocket, generation, clean_speech(reply, self.language))
         if self._welcome_menu:
             await self._send_text(websocket, generation, " " + self._menu_options())
         await self._send_text(websocket, generation, "", last=True)
@@ -1278,6 +1288,7 @@ async def handle_captain_relay(
                 session.started_at,
                 disclosure_due=session.disclosure_due or session.notice_unheard(),
                 caller_key=call.caller_key,
+                crew_has_note=call.crew_has_note,
             )
             if call.forgotten:
                 waiting.forget_caller()

@@ -21,11 +21,13 @@ from tests.orchestrator.test_forget_me import (
     WITHHELD,
     Call,
     _receive,
+    _setup,
     _socket,
     say,
 )
 from voice_ai.actions.callback_notes import BREVO_URL, DAILY_CAP, CallbackNotes
 from voice_ai.app.twiml import welcome_greeting
+from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.orchestrator import captain as captain_module
 from voice_ai.orchestrator import create_captain_app
 from voice_ai.orchestrator.captain import (
@@ -685,10 +687,12 @@ async def test_forget_me_while_sending_waits_for_the_answer(orchestrator, brevo,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("key", ["1", "5"])
-async def test_a_key_press_is_not_a_yes(orchestrator, brevo, key):
+async def test_a_key_press_is_not_a_yes_and_closes_the_question(orchestrator, brevo, key):
     call = await start(orchestrator)
     await call.send(ASK["en"])
     await call.session.on_message(call.socket, json.dumps({"type": "dtmf", "digit": key}))
+    assert brevo.requests == []
+    await call.send("Yes")
     assert brevo.requests == []
 
 
@@ -748,6 +752,7 @@ async def test_a_question_cut_behind_the_notice(orchestrator, brevo, lang, part)
         return
     assert answer.endswith(CALLBACK_ASK[lang])
     assert answer.startswith(NOTICE[lang]) is (part != "all of the notice")
+    assert not any(NOTICE[lang][:12] in turn["content"] for turn in call.captain.history)
     assert brevo.requests == []
 
 
@@ -776,6 +781,8 @@ async def test_a_key_over_the_notice_closes_the_question(orchestrator, brevo, mo
     call.session.disclosure_due = True
     await call.send(ASK["en"])
     assert call.session.notice_unheard()
+    # As if the question had been heard: only the key can close it.
+    call.captain.answer_window = (0.0, float("inf"))
     await call.session.on_message(call.socket, json.dumps({"type": "dtmf", "digit": "5"}))
     await call.send("Yes")
     assert brevo.requests == []
@@ -792,3 +799,37 @@ async def test_forget_me_over_the_notice_says_who_has_the_note(orchestrator, bre
     line = (CREW_HAS_NOTE if answer == 201 else CREW_MAY_HAVE_NOTE)["en"]
     assert await call.send(NINE) == f"{FORGOTTEN['en']} {line}"
     assert (await call.send("Where is the boat?")).startswith(f"{NOTICE['en']} ")
+
+
+# ─── A dropped line after a note ───
+
+
+@pytest.mark.usefixtures("crew_env")
+@pytest.mark.parametrize("asks", ["before", "after", "in another call"])
+def test_forget_me_after_a_reconnect_still_says_who_has_the_note(orchestrator, brevo, asks):
+    both = f"{FORGOTTEN['en']} {CREW_HAS_NOTE['en']}"
+    usage = CallUsage(daily_minutes=60, max_concurrent_calls=3)
+    with TestClient(create_captain_app(orchestrator=orchestrator, call_usage=usage)) as client:
+        connect = _socket(client, sid="CA-dropped")
+        with connect() as socket:
+            socket.send_json(_setup("CA-dropped", CALLER_ID))
+            greeting = welcome_greeting("en")
+            socket.send_json({"type": "interrupt", "utteranceUntilInterrupt": greeting})
+            socket.send_json(say(ASK["en"]))
+            _receive(socket)
+            socket.send_json(say("Yes"))
+            assert _receive(socket) == CALLBACK_SENT["en"]
+            if asks == "before":
+                socket.send_json(NINE)
+                assert _receive(socket) == both
+            socket.close(code=1006)
+        if asks == "in another call":
+            with _socket(client, sid="CA-now")() as socket:
+                socket.send_json(_setup("CA-now", CALLER_ID))
+                socket.send_json(NINE)
+                assert _receive(socket) == both
+        with connect() as socket:
+            socket.send_json({**_setup("CA-dropped", CALLER_ID), "connectionType": "reconnect"})
+            socket.send_json(NINE)
+            assert _receive(socket) == both
+    assert len(brevo.requests) == 1

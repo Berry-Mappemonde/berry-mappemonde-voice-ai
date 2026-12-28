@@ -312,6 +312,17 @@ def create_captain_app(
             return None
         return call_sid, transfer
 
+    async def forgotten_goodbye(transfer: CrewTransfer) -> Response:
+        """Say whether the deletion worked, once it has ended, and hang up.
+
+        ``goodbye`` is empty when the caller asked in another call and heard the answer there.
+        """
+        if transfer.deletion_ended is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(transfer.deletion_ended.wait(), _FORGET_REPLY_WAIT_S)
+        xml = build_crew_hangup_twiml(goodbye=transfer.goodbye, language=transfer.language)
+        return Response(content=xml, media_type="text/xml")
+
     @application.post(CREW_TRANSFER_ACTION)
     async def crew_transfer_endpoint(request: Request) -> Response:
         form = await _require_twilio_signature(request)
@@ -325,12 +336,9 @@ def create_captain_app(
         call_sid, transfer = match
         if transfer.caller is None:
             # Forgotten before the crew was called. The deletion may still be running.
-            if transfer.deletion_ended is not None:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(transfer.deletion_ended.wait(), _FORGET_REPLY_WAIT_S)
+            response = await forgotten_goodbye(transfer)
             finish_transfer(call_sid)
-            xml = build_crew_hangup_twiml(goodbye=transfer.goodbye, language=transfer.language)
-            return Response(content=xml, media_type="text/xml")
+            return response
         if form.get("SessionStatus") != "ended" or not _is_crew_handoff(form.get("HandoffData")):
             finish_transfer(call_sid)
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
@@ -358,6 +366,9 @@ def create_captain_app(
         if match is not None and match[1].dial_started:
             finish_transfer(match[0])
             if form.get("DialCallStatus") in ("no-answer", "busy", "failed", "canceled"):
+                if match[1].deletion_ended is not None:
+                    # The caller asked to be forgotten while the crew's phone rang.
+                    return await forgotten_goodbye(match[1])
                 # The Captain is gone, so nobody can ask for a yes: leave no note.
                 xml = build_crew_hangup_twiml(unavailable=True)
                 return Response(content=xml, media_type="text/xml")

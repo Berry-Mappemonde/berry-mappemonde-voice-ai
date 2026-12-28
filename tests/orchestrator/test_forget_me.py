@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
@@ -27,6 +28,7 @@ from voice_ai.app.twiml import (
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
+from voice_ai.orchestrator import app as captain_app
 from voice_ai.orchestrator.captain import (
     FORGET_FAILED,
     FORGET_HELP,
@@ -908,7 +910,6 @@ async def test_the_phone_menu_still_works_after_nine(
 async def test_a_noise_does_not_cut_the_confirmation_short(orchestrator):
     call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None)
     await call.session.on_message(call.socket, json.dumps(NINE))
-    await call.session._stream_task
     confirmation, menu = [m for m in call.socket.sent if m.get("token", "").strip()]
     assert confirmation["token"] == FORGOTTEN["en"]
     assert confirmation["interruptible"] is False
@@ -1071,10 +1072,33 @@ async def test_an_interrupt_right_after_the_request_does_not_drop_the_answer(
     await call.session.on_message(
         call.socket, json.dumps({"type": "interrupt", "utteranceUntilInterrupt": ""})
     )
+    assert call.socket.sent[-1]["last"] is True, "the voice must not wait for more text"
     assert call.socket.take() == FORGOTTEN["en"]
     # The film was interrupted, not ended: it goes on after the next answer.
     assert "The leg toward Marigot is short." in await call.send("Where is the boat?")
     await call.session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_an_interrupt_right_after_nine_does_not_drop_the_menu(orchestrator):
+    call = await Call(orchestrator, caller=CALLER_ID, sid="CA-now").start(mode=None)
+    await call.session.on_message(call.socket, json.dumps(NINE))
+    await call.session.on_message(call.socket, json.dumps({"type": "interrupt"}))
+    assert [m["last"] for m in call.socket.sent] == [False, True]
+    assert call.socket.take() == f"{FORGOTTEN['en']} {MENU_OPTIONS_EN}"
+    await call.session.aclose()
+
+
+def test_a_line_dropped_during_the_greeting_keeps_the_notice_due(orchestrator, crew_env):
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        connect = _socket(client)
+        with connect() as socket:
+            socket.send_json(_setup("CA123", CALLER_ID))
+            socket.close(code=1006)
+        with connect() as socket:
+            socket.send_json({**_setup("CA123", CALLER_ID), "connectionType": "reconnect"})
+            socket.send_json(say("Where is the boat?"))
+            assert _receive(socket).startswith(NOTICE["en"])
 
 
 @pytest.mark.parametrize("cut", ["nine", "words"])
@@ -1141,12 +1165,52 @@ def test_the_transfer_webhook_waits_for_the_deletion(
             return answer.result(5)
 
         answers = []
-        _request_crew(client, late=late, before_close=lambda form: answers.append(ask_twilio(form)),
+        _request_crew(client, late=late, before_close=lambda form, _socket: answers.append(ask_twilio(form)),
                       **({"request": FR_REQUEST, "language": "fr-FR"} if lang == "fr" else {}))
         assert usage.admission_block_reason() is None, "the line is free for the next call"
     xml = ElementTree.fromstring(answers[0].text)
     assert [verb.tag for verb in xml] == ["Say", "Hangup"]
     assert xml[0].text == (FORGOTTEN if works else FORGET_FAILED)[lang]
+    assert orchestrator.handoff.tickets == []
+
+
+def test_the_webhook_answers_before_twilio_gives_up():
+    # Longer than the 3 + 3 seconds that a deletion may take, shorter than Twilio's 15.
+    assert 6 < captain_app._FORGET_REPLY_WAIT_S <= 10
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_a_request_while_the_crew_phone_rings_is_answered_when_nobody_picks_up(
+    orchestrator, crew_env, monkeypatch, works
+):
+    """Twilio asked for the next step before the app had read the caller's words."""
+    if not works:
+        monkeypatch.setattr(orchestrator.memory, "forget", lambda *_a: 1 / 0)
+    started = threading.Event()
+    real = orchestrator.sms.forget
+
+    def forget(**kwargs):
+        started.set()
+        time.sleep(0.2)  # still deleting when Twilio reports the result
+        real(**kwargs)
+
+    monkeypatch.setattr(orchestrator.sms, "forget", forget)
+
+    results = []
+
+    def ring(form, socket):
+        xml = ElementTree.fromstring(_post(client, CREW_TRANSFER_ACTION, form).text)
+        assert xml[0].tag == "Dial"
+        socket.send_json(NINE)
+        assert started.wait(5)
+        form = {**INBOUND, "DialCallStatus": "no-answer"}
+        results.append(_post(client, CREW_DIAL_RESULT_ACTION, form))
+
+    with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
+        _request_crew(client, before_close=ring)
+    xml = ElementTree.fromstring(results[0].text)
+    assert [verb.tag for verb in xml] == ["Say", "Hangup"]
+    assert xml[0].text == (FORGOTTEN if works else FORGET_FAILED)["en"]
     assert orchestrator.handoff.tickets == []
 
 
@@ -1162,7 +1226,7 @@ def test_a_deletion_that_takes_too_long_is_not_confirmed(orchestrator, crew_env,
     monkeypatch.setattr(orchestrator.sms, "forget", slow)
     answers = []
 
-    def ask_twilio(form):
+    def ask_twilio(form, _socket):
         assert started.wait(5)
         answers.append(_post(client, CREW_TRANSFER_ACTION, form))
         release.set()

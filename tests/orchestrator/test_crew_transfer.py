@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 import pytest
 from httpx import Response
-from starlette.testclient import TestClient
+from starlette.testclient import TestClient, WebSocketTestSession
 
 from tests.orchestrator.conftest import AUTH_TOKEN, CALLER_ID, PUBLIC_BASE_URL
 from tests.release_check.support import REFUSAL_SOURCE, REPO_ROOT, write_tree
@@ -68,7 +68,7 @@ def _request_crew(
     transfer: bool = True,
     offer_action: bool | None = None,
     late: dict[str, object] | None = None,
-    before_close: Callable[[dict[str, str]], None] | None = None,
+    before_close: Callable[[dict[str, str], WebSocketTestSession], None] | None = None,
     heard: str | None = None,
 ) -> tuple[str, dict[str, str]]:
     phone = not caller.startswith("client:")
@@ -116,7 +116,7 @@ def _request_crew(
                 socket.send_json(late)
             form = {**INBOUND, "SessionStatus": "ended", "HandoffData": end["handoffData"]}
             if before_close is not None:
-                before_close(form)
+                before_close(form, socket)
             return "".join(spoken), form
         return "".join(spoken), {}
 
