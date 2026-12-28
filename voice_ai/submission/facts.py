@@ -8,6 +8,10 @@ from __future__ import annotations
 
 OFFICIAL_DEPARTURE_ISO = "2027-05-15"
 OFFICIAL_DEPARTURE_EN = "15 May 2027"
+# No text gives the date without its condition.
+DEPARTURE_SENTENCE = (
+    f"Departure is envisaged from {OFFICIAL_DEPARTURE_EN}, once the boat is financed."
+)
 OFFICIAL_ROUTE_NM = 38747
 OFFICIAL_SIMULATED_APPROACH_NM = 39384
 OFFICIAL_CREW = 6
@@ -40,7 +44,7 @@ def required_fact_needles() -> tuple[str, ...]:
     """Phrases the submission corpus has to contain."""
 
     return (
-        OFFICIAL_DEPARTURE_EN,
+        DEPARTURE_SENTENCE,
         OFFICIAL_DEPARTURE_ISO,
         ROUTE_PROSE,
         str(OFFICIAL_ROUTE_NM),

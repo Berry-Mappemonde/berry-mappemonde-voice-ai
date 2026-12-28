@@ -13,6 +13,15 @@ DOCS = (
     ROOT / "docs" / "MERGE-AND-RELEASE-RUNBOOK.md",
 )
 DEVPOST = DOCS[0]
+JUDGE_TEXTS = (
+    DEVPOST,
+    ROOT / "docs" / "JUDGE-PLAYBOOK.md",
+    ROOT / "docs" / "DEMO-SCRIPT.md",
+    ROOT / "docs" / "VA-35-DEVPOST-SUBMISSION-PACK.md",
+)
+_CONDITIONAL_DATE = re.compile(
+    r"[Ee]nvisaged from 15 May 2027(?: \(`?2027-05-15`?\))?, once the boat is financed"
+)
 
 # Same shapes as tests/test_deploy_config.py. Names of environment variables are
 # allowed. A value pasted after one of these labels is not.
@@ -77,6 +86,13 @@ def test_submission_docs_state_p0_3_expedition_facts():
         assert ("2027-05-15" in text) or ("15 May 2027" in text), path.name
         assert "2026 virtual simulation" in text, path.name
         assert "crew of 6" in text, path.name
+
+
+def test_judge_texts_never_give_the_departure_date_without_its_condition():
+    for path in JUDGE_TEXTS:
+        text, conditional = _CONDITIONAL_DATE.subn("", _read(path))
+        assert conditional, path.name
+        assert "15 May 2027" not in text and "2027-05-15" not in text, path.name
 
 
 def test_submission_docs_have_no_secret_like_tokens():

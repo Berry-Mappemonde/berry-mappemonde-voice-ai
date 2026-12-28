@@ -108,7 +108,8 @@ def test_demo_page_is_local_html(demo_app) -> None:
     html = page.text
     _assert_local_document(html)
     assert "Captain speaking" in html
-    assert "2027-05-15" in html
+    assert "Departure is envisaged from 15 May 2027, once the boat is financed." in html
+    assert "Official departure" not in html
     assert "38,747" in html
     assert "nautical miles" in html
     assert "6 crew" in html

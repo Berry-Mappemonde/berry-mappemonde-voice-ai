@@ -22,7 +22,7 @@ The canonical paste also lives at [`voice_ai/submission/pack/devpost.md`](../voi
 | Gate | What a pass means |
 | --- | --- |
 | structure | Required sections, the tagline, the story, and the architecture summary are present. |
-| p0-3 | Official departure 15 May 2027 (`2027-05-15`), route 38,747 nautical miles (38747), crew of 6, and the sentence that the 2026 film is the 2026 virtual simulation. 39,384 nautical miles is not the official route. The catalog constants match those figures. |
+| p0-3 | Departure envisaged from 15 May 2027 (`2027-05-15`), once the boat is financed, route 38,747 nautical miles (38747), crew of 6, and the sentence that the 2026 film is the 2026 virtual simulation. 39,384 nautical miles is not the official route. The catalog constants match those figures. |
 | forbidden-words | The paste and this note contain none of the phrases in `FORBIDDEN_WORDS`. |
 | transparency | The "Existed vs Created for Hackathon" table is complete. The Devpost answer is Existed & Updated. Both statuses appear, and no cell is empty. |
 | judging-criteria | Five criteria, each weighted 20%, summing to 100%, each with evidence. |
@@ -63,7 +63,7 @@ Captain speaking: phone Berry-Mappemonde, hear the film, and interrupt for the l
 
 ### Inspiration
 
-Berry-Mappemonde leaves on 15 May 2027 (`2027-05-15`). The official route is 38,747 nautical miles (38747). There is a crew of 6. The public story already exists as a film, a route, and that crew. We wanted a person to phone the expedition and hear it from the Captain, then interrupt with a real question: where is the boat, what is the wind, what is the next stop. He answers from the log he actually has, in English or in French, and he can pick the film back up at the same sentence.
+Berry-Mappemonde is a sailing expedition. Departure is envisaged from 15 May 2027, once the boat is financed. The official route is 38,747 nautical miles (38747). There is a crew of 6. The public story already exists as a film, a route, and that crew. We wanted a person to phone the expedition and hear it from the Captain, then interrupt with a real question: where is the boat, what is the wind, what is the next stop. He answers from the log he actually has, in English or in French, and he can pick the film back up at the same sentence.
 
 ### What it does
 
@@ -75,7 +75,7 @@ The voice plane is Twilio Conversation Relay, Gemini, ElevenLabs, and Deepgram, 
 
 ### Challenges
 
-The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. The official departure is 15 May 2027. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit is logged and discarded. Sibling sites that are submitted beside this repository stay off the call path.
+The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. Departure is envisaged from 15 May 2027, once the boat is financed. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit is logged and discarded. Sibling sites that are submitted beside this repository stay off the call path.
 
 ### Accomplishments
 
@@ -106,7 +106,7 @@ English video, at most 3:00, with live audio in the first 15 seconds. Check ever
 | Clock | Caller | Checklist |
 | --- | --- | --- |
 | 0:00–0:15 | (ring) | Live audio in the first 15 seconds. Title card. Welcome greeting: "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." |
-| 0:15–0:35 | Captain, play the expedition film. | Film sentence framed as the 2026 virtual simulation. Official departure remains 15 May 2027. |
+| 0:15–0:35 | Captain, play the expedition film. | Film sentence framed as the 2026 virtual simulation. Departure is envisaged from 15 May 2027, once the boat is financed. |
 | 0:35–1:05 | (silent) | Two more sentences. No number is spoken unless it is in the chapter file. |
 | 1:05–1:35 | What's the weather, and what's the next stop? | Barge-in. Answer from the local snapshot. Resume at the same sentence. |
 | 1:35–1:50 | (listen) | The Captain offers to resume the chapter. Do not resume yet. |
@@ -135,7 +135,7 @@ Say these lines, in order, and leave a short pause after each one:
 
 Expect a film line framed as the 2026 virtual simulation, a weather answer and a next stop from the local snapshot, one switch to `fr-FR`, the static refusal, and an SMS of https://www.berrymappemonde.org/fr/expedition/.
 
-The official departure is 15 May 2027 (2027-05-15). The official route is 38,747 nautical miles (38747). There is a crew of 6. 39,384 nautical miles is not the official route. The 2026 film is the 2026 virtual simulation.
+Departure is envisaged from 15 May 2027, once the boat is financed. The official route is 38,747 nautical miles (38747). There is a crew of 6. 39,384 nautical miles is not the official route. The 2026 film is the 2026 virtual simulation.
 
 Offline, without placing a call: `python -m voice_ai.submission --validate`, `python -m voice_ai.harness`, and `python -m voice_ai.eval`.
 
@@ -147,7 +147,7 @@ Devpost answer: Existed & Updated. The hackathon submission period starts on 1 D
 | --- | --- | --- | --- |
 | Vendored NAVIGUIDE helpers | Existed | MIT modules for longitude, the spoken number guard, and AI-transparency flags, copied read-only before the hackathon. | Imported as voice_ai.naviguide. The copied files are not modified. |
 | 2026 expedition film | Existed | Embedded chapter text. The 2026 film is the 2026 virtual simulation. It is not the live voyage and not the official departure. | Spoken framing that labels a 2026 date as the virtual simulation and leaves the chapter JSON unchanged. |
-| Official expedition facts | Existed | Public plan: departure 15 May 2027 (2027-05-15), route 38,747 nautical miles (38747), crew of 6. | Catalog, prompts, and this pack quote those figures. 39,384 nautical miles is not the official route. |
+| Official expedition facts | Existed | Public plan: route 38,747 nautical miles (38747), crew of 6. Departure is envisaged from 15 May 2027, once the boat is financed. | Catalog, prompts, and this pack quote those figures. 39,384 nautical miles is not the official route. |
 | Conversation Relay voice plane | Created for the hackathon | No phone agent in this repository before 1 December 2026. | TwiML, one orchestrator per call, barge-in, and the en-US to fr-FR switch. |
 | Local snapshot tools | Created for the hackathon | The static expedition plan and the film text already existed. | Five tools that answer from local JSON, plus the spoken number guard on every reply. |
 | Money refusal and public SMS | Created for the hackathon | Public association pages on berrymappemonde.org already existed. | The refusal runs before the model. SMS stays on the allowlist. The crew path is a ticket. |
@@ -169,7 +169,7 @@ Five criteria, equally weighted. The weight column is 20% on every row, and the 
 
 | Fact | Value |
 | --- | --- |
-| Official departure | 15 May 2027 (2027-05-15) |
+| Departure | Envisaged from 15 May 2027 (2027-05-15), once the boat is financed |
 | Official route | 38,747 nautical miles (38747) |
 | Crew | crew of 6 |
 | 2026 film | The 2026 film is the 2026 virtual simulation. |
