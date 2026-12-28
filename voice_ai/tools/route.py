@@ -73,7 +73,7 @@ def get_next_stops(
     """
 
     plan = load_expedition()
-    moment = _parse_now(now)
+    moment = parse_now(now)
     count = _limit(limit)
     anchor = _anchor(plan, after_stop_id)
     if after_stop_id is not None and anchor is None:
@@ -301,7 +301,7 @@ def _phase(
     return "underway"
 
 
-def _parse_now(value: str | None) -> datetime:
+def parse_now(value: str | None) -> datetime:
     if value is None:
         return datetime.now(UTC)
     if not isinstance(value, str):

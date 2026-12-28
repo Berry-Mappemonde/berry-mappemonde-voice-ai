@@ -337,7 +337,7 @@ async def test_cancelled_inflight_sentence_is_held_until_resume() -> None:
         await asyncio.wait_for(task, timeout=2)
         heard = _tokens(socket.sent)
         cue = next(index for index, token in enumerate(heard) if token.startswith("Resuming from"))
-        assert "fourteen point six" in " ".join(heard[:cue])
+        assert "near Fort-de-France" in " ".join(heard[:cue])
         assert ghost not in heard[:cue]
         assert heard[cue + 1] == ghost
         assert narration.state is NarrationState.COMPLETED

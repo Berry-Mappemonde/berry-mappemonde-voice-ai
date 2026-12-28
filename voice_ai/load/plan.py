@@ -208,8 +208,8 @@ QUERIES: tuple[ToolQuery, ...] = (
         "get_boat_position_and_weather",
         "Where is the boat?",
         "Ou est le bateau ?",
-        "The boat is at latitude",
-        "Le bateau est à la latitude",
+        "The boat is near Fort-de-France.",
+        "Le bateau est près de Fort-de-France.",
     ),
     ToolQuery(
         "get_expedition_facts",

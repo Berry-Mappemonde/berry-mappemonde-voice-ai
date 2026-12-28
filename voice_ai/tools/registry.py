@@ -26,7 +26,7 @@ class ToolParameter:
     path: bool = False
 
     def __post_init__(self) -> None:
-        if self.json_type not in {"string", "integer"}:
+        if self.json_type not in {"string", "integer", "boolean"}:
             raise ValueError(f"unsupported json type: {self.json_type}")
         if self.path and self.json_type != "string":
             raise ValueError("path parameters are strings")
@@ -167,6 +167,10 @@ def _check_type(tool_name: str, param: ToolParameter, value: Any) -> None:
     if param.json_type == "string":
         if not isinstance(value, str):
             raise TypeError(f"{param.name} must be a string")
+        return
+    if param.json_type == "boolean":
+        if not isinstance(value, bool):
+            raise TypeError(f"{param.name} must be a boolean")
         return
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{param.name} must be an integer")

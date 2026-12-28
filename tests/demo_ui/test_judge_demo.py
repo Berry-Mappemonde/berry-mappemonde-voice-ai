@@ -7,6 +7,7 @@ import json
 import re
 import socket
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -258,7 +259,11 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert weather["llm_invoked"] is False
     assert weather["guard"]["used_fallback"] is False
     assert weather["guard"]["dropped_count"] == 0
-    assert "1.8" in weather["text"]
+    # The packaged weather keeps its own date, so it is not called old.
+    assert weather["text"] == (
+        "The boat is near Fort-de-France. "
+        "The waves are about 1.8 metres high, and the wind is about 12 knots."
+    )
     assert stop["llm_invoked"] is False
     resume = weather["resume"]
     assert resume["chapter_id"]
@@ -267,6 +272,22 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert offer["resume"] == resume
     assert "exact sentence" in offer["text"]
     assert any(event["type"] == "narration_interrupted" for event in body["events"])
+
+
+@pytest.mark.parametrize(("hours", "old"), [(1, False), (7, True)])
+def test_a_custom_snapshot_folder_uses_the_real_clock(tmp_path: Path, hours, old) -> None:
+    """Only the packaged weather is read as of its own date."""
+
+    fetched_at = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for source in (DEMO_ROOT / "packaged").glob("*.json"):
+        document = json.loads(source.read_text(encoding="utf-8"))
+        if "fetched_at" in document:
+            document["fetched_at"] = fetched_at
+        (tmp_path / source.name).write_text(json.dumps(document), encoding="utf-8")
+    with TestClient(create_demo_app(snapshot_dir=tmp_path)) as client:
+        text = client.post("/demo/run/barge-in-weather").text
+    assert "1.8 metres high" in text
+    assert ("My weather report is old" in text) is old
 
 
 def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
@@ -285,7 +306,7 @@ def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
     )
     assert answer["language"] == "fr"
     assert answer["llm_invoked"] is False
-    assert "relevé" in answer["text"] or "latitude" in answer["text"]
+    assert answer["text"].startswith("Le bateau est près de Fort-de-France.")
     french_ack = [
         turn["text"]
         for turn in body["turns"]

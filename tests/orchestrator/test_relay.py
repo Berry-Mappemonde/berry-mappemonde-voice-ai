@@ -25,7 +25,7 @@ from voice_ai.speech_qa import SpeechQualityLinter
 
 FORM = {"CallSid": "CA999", "From": CALLER_ID, "To": "+15550002222"}
 SIGNATURE = compute_signature(AUTH_TOKEN, "https://voice.example.com/twiml", FORM)
-_SPOKEN_LATITUDE = "fourteen point six"
+_SPOKEN_POSITION = "near Fort-de-France"
 
 
 def _ws_url(client: TestClient) -> str:
@@ -89,7 +89,7 @@ def test_websocket_answers_with_a_tool_then_refuses_payment(
         websocket.send_json(
             {"type": "prompt", "voicePrompt": "Where is the boat?", "lang": "en-US", "last": True}
         )
-        weather = _read_until_contains(websocket, _SPOKEN_LATITUDE)
+        weather = _read_until_contains(websocket, _SPOKEN_POSITION)
         assert SpeechQualityLinter().lint(_spoken(_last_utterance(weather)), "en").ok
         assert all("interruptible" not in item for item in weather if item.get("type") == "text")
         assert fake_llm.calls == []
@@ -251,8 +251,8 @@ def test_two_sockets_do_not_share_language_or_history(
                 "last": True,
             }
         )
-        weather = _read_until_contains(socket_b, _SPOKEN_LATITUDE)
-        assert _SPOKEN_LATITUDE in _spoken(weather)
+        weather = _read_until_contains(socket_b, _SPOKEN_POSITION)
+        assert _SPOKEN_POSITION in _spoken(weather)
         assert "français" not in _spoken(weather)
         calls_dict = client.app.state._calls_by_session
         assert len(calls_dict) == 2
@@ -432,7 +432,7 @@ async def test_barge_in_resumes_the_same_narration_cursor(
         )
         await _wait_turn(session)
         spoken = _spoken(socket.sent)
-        assert _SPOKEN_LATITUDE in spoken
+        assert _SPOKEN_POSITION in spoken
         assert "Marigot" in spoken
         assert saved == ("leg-4", 0)
     finally:
