@@ -136,12 +136,12 @@ How a turn is routed:
 1. Each provider, in order, gets `LLM_FIRST_TOKEN_TIMEOUT_S` to send its first spoken token.
 2. HTTP 429 or 5xx, any other non-200, a connection error, an empty reply, or a missed first token moves on to the next provider at once. A 429 with `Retry-After` (or Gemini's `retryDelay`) skips that provider until then, capped at five minutes.
 3. After the first token the reply stays with that provider. An error mid-reply, or a silence of `LLM_FIRST_TOKEN_TIMEOUT_S`, ends the reply; it is not restarted elsewhere.
-4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. All calls on the instance share it. A caller hanging up or barging in counts as a failure only after a silence of at least half of `LLM_FIRST_TOKEN_TIMEOUT_S`.
+4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A reply that started before the breaker opened no longer counts. All calls on the instance share it. A caller hanging up or barging in counts as a failure only after a silence of at least half of `LLM_FIRST_TOKEN_TIMEOUT_S`.
 5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
 
 Transparency logs name the provider and model that actually answered (`ai_source` `azure`, `nebius`, `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
 
-**Worst case for live-call calibration.** When every provider is slow, the caller waits up to `n × LLM_FIRST_TOKEN_TIMEOUT_S` before the canned line (two providers at `3.0`: about 6 s; at `2.0`: about 4 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard outage of the first provider normally reaches the second within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above the first provider's slow tail.
+**Worst case for live-call calibration.** When every provider is slow, the caller usually waits about `n × LLM_FIRST_TOKEN_TIMEOUT_S` before the canned line. The outer limit is one second more, and never below 5 s (two providers at `3.0`: about 6 s, at most 7 s; at `2.0`: about 4 s, at most 5 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard outage of the first provider normally reaches the second within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above the first provider's slow tail.
 
 ### Browser calling
 
