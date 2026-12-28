@@ -16,6 +16,8 @@ from voice_ai.persona.guard import guard_spoken_reply
         ("fr", SIMULATION_UNTIL_DEPARTURE["fr"]),
         ("en", "We are in simulation mode until departure is confirmed."),
         ("fr", "Nous sommes en simulation jusqu’au départ confirmé."),
+        ("en", "In the simulation, we are at sea."),
+        ("fr", "Dans la simulation, nous sommes en mer."),
     ],
 )
 def test_guard_keeps_the_simulation_sentence(lang, sentence):
@@ -38,6 +40,8 @@ def test_system_prompt_has_the_same_sentence(lang):
         "Until departure, the departure is set.",
         "Le départ est confirmé.",
         "Departure is confirmed.",
+        "In the simulation, we leave in May 2027.",
+        "Dans la simulation, nous serons en mer en mai 2027.",
     ],
 )
 def test_simulation_wording_hides_no_departure_claim(claim):

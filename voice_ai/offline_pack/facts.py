@@ -64,44 +64,82 @@ REFERENCE_DATE = re.compile(
     r"may (?:the )?(?:15(?:th)?|fifteen|fifteenth)|"
     r"2027 0?5 15|(?:15 0?5|0?5 15) 2027)\b"
 )
+_PLAN_YEAR = (
+    r"(?:2027|(?:twenty|two thousand|two thousand and) twenty seven|deux mille vingt sept)"
+)
+# "In May 2027" is as firm as the day itself, whatever the verb.
+_PLAN_MONTH = re.compile(rf"\b(?:(?:may|mai|05) {_PLAN_YEAR}|2027 05)\b")
 MONTH = (
     r"(?:january|february|march|april|may|june|july|august|september|october|november|december|"
     r"janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)"
 )
+_COMING = (
+    r"(?:tomorrow|demain|(?:this|next) (?:week|month|year)|"
+    r"(?:le mois|la semaine|l an|l annee) prochaine?)"
+)
 # A year, a day or a clock time. A distance or a headcount is not a date.
 _ON_A_DATE = (
-    r"(?:20\d\d|(?:twenty|two thousand|two thousand and) twenty seven|deux mille vingt sept|"
-    r"utc|today|tomorrow|demain|aujourd hui|(?:this|next) (?:week|month|year)|"
-    r"(?:le mois|la semaine|l an|l annee) prochaine?|"
+    rf"(?:20\d\d|{_PLAN_YEAR}|{_COMING}|utc|today|aujourd hui|"
     r"at \d+|\d\d?(?:st|nd|rd|th)|le \d\d?(?! \d)|"
     r"\d+ (?:h|heures?|am|pm|days?|weeks?|months?|jours?|semaines?|mois))"
 )
 # "We may sail" names no month, so a month needs a small word or a number.
 _IN_A_MONTH = (
-    r"(?:(?:in|on|by|from|of|this|next|early|mid|late|around|"
-    rf"en|de|mi|debut|fin|courant|vers|\d+\w*) {MONTH}|{MONTH} \d+\w*|"
+    r"(?:(?:in|on|by|from|of|this|next|early|mid|late|around|before|since|"
+    rf"en|de|mi|debut|fin|courant|vers|ici|avant|depuis|\d+\w*) {MONTH}|{MONTH} \d+\w*|"
     r"(?:in|by|this|next|au|en|cet|l) (?:the )?(?:spring|summer|autumn|printemps|ete|automne)|"
     r"(?:in|dans) \w+ (?:days|weeks|months|jours|semaines|mois)|(?:very )?soon|(?:tres )?bientot)"
 )
 _FINANCED = r"(?:financ\w*|fund(?:ed|ing))"
-_ENDING = r"(?:e|ons|ent|era|erons|eront)"
+_JOURNEY = r"(?:expedition|voyage|journey|trip)"
+_ENDING = r"(?:e|er|ons|ent|era|erons|eront)"
 _LEAVE = (
     r"(?:leav(?:e|es|ing)(?! (?:a|an|my|your|us|me)\b)|depart(?:s|ing)?|sail(?:s|ing)?|"
     r"set(?:s|ting)? (?:sail|off)|cast(?:s|ing)? off|weigh(?:s|ing)? anchor|"
-    r"(?:start|begin)s? (?:the|our) (?:expedition|voyage|journey|trip)|"
-    r"(?:expedition|voyage|journey|trip) (?:will )?(?:start|begin)s?|"
+    rf"(?:start|begin)s? (?:the|our) (?:{_JOURNEY}|adventure)|"
+    rf"(?:{_JOURNEY}|adventure) (?:will )?(?:start|begin)s?|"
     r"part(?:ons|ent|ira|irons|iront)|(?<!\ba )partir|part(?= le \d)|"
     r"(?:bateau|catamaran|expedition|equipage|voyage|mappemonde|on|il|elle) part|"
     rf"quitt{_ENDING}|appareill{_ENDING}|largu{_ENDING} les amarres|lev{_ENDING} l ancre|"
-    r"met(?:tons|tent|tra|trons|tront)? les voiles|pren(?:d|ons|nent|dra|drons|dront) la mer|"
-    r"commenc(?:e|ons|era|erons) (?:le|notre) voyage|"
-    r"(?:expedition|voyage) (?:commence|debute)(?:ra)?)"
+    r"met(?:tons|tent|tre|tra|trons|tront)? les voiles|pren(?:d|ons|nent|dre|dra|drons|dront) la mer|"
+    r"commenc(?:e|er|ons|era|erons) (?:le|notre) voyage|"
+    r"(?:expedition|voyage|aventure) (?:commence|debute)(?:ra)?)"
 )
 # Only the home port may stand between the verb and the month. "Leaves Halifax
 # in August" is a call on the route, not the departure.
 _FROM_HOME = (
-    r"(?: (?:from|de|la|rochelle|saint|maur|france|the|le|port|in|at|a|au|mois|end|beginning))*"
+    r"(?: (?:from|de|la|rochelle|saint|maur|france|the|le|port|in|at|a|au|mois|end|beginning|"
+    r"by|before|d|ici|avant))*"
 )
+# "On our way by May" is a departure date without the verb "leave".
+_ADVERBS = (
+    r"(?:(?:already|now|currently|still|finally|just|well|officially|"
+    r"deja|maintenant|actuellement|desormais|toujours|enfin|bien|officiellement) )*"
+)
+_AWAY = (
+    r"(?:at sea(?! level)|under ?way|on (?:our|its|the|my) way(?! to \w+ing\b)|on the water|"
+    r"en (?:pleine |haute )?mer|au large|en (?:route|chemin)|sur l eau)"
+)
+_BE_AWAY = (
+    r"(?:(?:be|been|am|are|is|m|re|s|etre|suis|est|sommes|serai|sera|serons|seront) "
+    rf"{_ADVERBS}{_AWAY})"
+)
+# « Ce n’est pas le départ » says no date.
+_GOES = (
+    r"(?<!pas le )(?<!pas un )(?<!pas la date de )(?<!pas la date du )"
+    rf"(?:{_LEAVE}|{_BE_AWAY})"
+)
+_TRAVELLER = (
+    r"(?:we|i|nous|on|je|boat|ship|bateau|navire|catamaran|crew|equipage|mappemonde|"
+    rf"{_JOURNEY})"
+)
+# The date can also come first: "In May we set sail". 2026 is the simulation,
+# and the guard already asks for its frame.
+_LATER_YEAR = rf"(?:20(?:2[7-9]|[3-9]\d)|{_PLAN_YEAR})"
+_FROM_YEAR = (
+    rf"(?:(?:in|by|from|since|en|d ici|des|depuis|courant|a partir de|{MONTH}) {_LATER_YEAR})"
+)
+_SOME_TIME = rf"(?:{_IN_A_MONTH}|{_COMING})"
 # "Until departure is confirmed" says that nothing has left, so it is not a claim.
 _NOT_YET = r"(?<!until )(?<!until the )"
 _DEPARTURE_CLAIM = re.compile(
@@ -111,7 +149,11 @@ _DEPARTURE_CLAIM = re.compile(
     r"(?:est|sera|le|au|a|prevu|fixe|confirme)|"
     rf"(?:departure|depart)\b.*(?:{_ON_A_DATE}|{_IN_A_MONTH}|{_FINANCED})|"
     rf"{_LEAVE}\b.*(?:{_ON_A_DATE}|{_FINANCED})|"
-    rf"{_LEAVE}{_FROM_HOME} {_IN_A_MONTH}|"
+    rf"{_BE_AWAY}\b.*(?:{_LATER_YEAR}|{_FINANCED})|"
+    rf"(?:{_LEAVE}|{_BE_AWAY}){_FROM_HOME} {_SOME_TIME}|"
+    rf"{_FROM_YEAR}\b.*\b{_GOES}|"
+    rf"{_SOME_TIME}\b(?=.* {_TRAVELLER}\b).*\b{_GOES}{_FROM_HOME}$|"
+    rf"(?:soon|bientot) (?:(?:be|etre) )?(?:{_LEAVE}|{_AWAY}){_FROM_HOME}$|"
     r"(?:date is|date est) (?:set|fixed|confirmed|fixee|confirmee)|"
     r"(?:we|the boat|the expedition) (?:have |has |already )*(?:left|departed|set sail)|"
     r"(?:bateau|expedition|nous|on) (?:est |sommes |deja )*parti(?:e|s|es|r\w*)?|"
@@ -128,6 +170,34 @@ _DEPARTURE_CLAIM = re.compile(
     r"(?:complet|garanti|obtenu|reuni|trouve|en place)|bateau (?:est|a ete) (?:entierement )?paye|"
     r"(?:nous avons|on a) (?:deja |enfin )*(?:(?:obtenu|reuni|boucle|trouve) )?(?:tout )?"
     r"(?:l |le |notre )?(?:argent|financement))\b"
+)
+# These sentences need no date to say that the voyage has begun.
+_HAS_BEGUN = re.compile(
+    rf"\b{_TRAVELLER} (?:"
+    r"(?:(?:have|has|ve) been|am|are|is|m|re|s|suis|est|sommes|voila) "
+    rf"{_ADVERBS}(?:{_AWAY}|en cours(?! (?:de|d) ))|"
+    r"(?:am|are|is|m|re|s) (?:(?:already|now|currently) )+sailing|"
+    r"(?:(?:am|are|is|m|re|s) sailing|naviguons|navigue)"
+    r"(?:$| (?:already|now|right now|today|at the moment|"
+    r"deja|maintenant|actuellement|en ce moment|aujourd hui))|"
+    rf"(?:(?:have|has|ve) )?{_ADVERBS}"
+    rf"(?:(?:started|begun|began) (?:the|our) {_JOURNEY}|set off|cast off|put to sea|weighed anchor)|"
+    rf"(?:avons|ai|a) {_ADVERBS}"
+    rf"(?:(?:commence|debute|entame) (?:le|la|l|notre) {_JOURNEY}|pris (?:la mer|le large)|"
+    r"largue les amarres|leve l ancre|mis les voiles))\b|"
+    rf"\b{_JOURNEY} (?:(?:has|s) )?{_ADVERBS}(?:started|begun|began)\b(?! (?:as|with)\b)|"
+    rf"\b{_JOURNEY} (?:a|est) {_ADVERBS}(?:commence|debute|demarre)\b(?! (?:comme|avec|par)\b)"
+)
+# "Once we are at sea" waits for it. The simulation may be at sea.
+_WAITS_FOR_IT = re.compile(
+    r"\b(?:when|once|until|till|if|unless|before|after|as soon as|by the time|imagine|suppose|"
+    r"quand|lorsque?|une fois|des|si|jusqu a ce|avant|apres|imagine[rz]|supposons)"
+    r"(?: that| que?)?(?: the| our| le| la| l| notre)?$"
+)
+_SIMULATED = re.compile(r"\b(?:simulation|simulated|simulee?s?|film)\b")
+_NOT_SIMULATED = re.compile(
+    r"\b(?:not|no longer|isn t|pas|plus) (?:(?:just|only|in|en|a|an|the|une?|la|le) )*"
+    r"(?:simulation|film)\b"
 )
 # "Departure depends on the financing" states the condition and promises nothing.
 _CONDITION = re.compile(
@@ -158,12 +228,26 @@ def _states_condition(words: str) -> bool:
     return bool(found) and _CONDITION_WORDS.issuperset(rest.split()) and not _SETTLED.search(rest)
 
 
+def _says_it_has_begun(words: str) -> bool:
+    if _SIMULATED.search(words) and not _NOT_SIMULATED.search(words):
+        return False
+    return any(
+        not _WAITS_FOR_IT.search(words[: claim.start()].rstrip())
+        for claim in _HAS_BEGUN.finditer(words)
+    )
+
+
 def unsafe_departure(sentence: str) -> bool:
     """Reject an unqualified date or a claim that the plan has become reality."""
     words = fold_text(sentence)
     if words in _DEPARTURE_LINES or _states_condition(words):
         return False
-    return bool(REFERENCE_DATE.search(words) or _DEPARTURE_CLAIM.search(words))
+    return bool(
+        REFERENCE_DATE.search(words)
+        or _PLAN_MONTH.search(words)
+        or _DEPARTURE_CLAIM.search(words)
+        or _says_it_has_begun(words)
+    )
 
 
 def official_facts() -> dict[str, Any]:
