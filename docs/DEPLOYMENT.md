@@ -109,7 +109,7 @@ The Captain asks "May I give the crew your phone number so they can call you bac
 - One note per call, one per number per day, 20 a day in total. A restart resets these counts, because they are in memory only.
 - No notes for hidden numbers, browser calls or payment requests.
 - The app cannot delete an email it has sent. After "forget me" the Captain says that the crew has the note, and that the caller can write to the association.
-- One named person deletes each callback email after the call back, within 30 days at most, or sooner if the caller asks. This person has not been chosen yet. Choose them before the callback settings are added to the service. Nothing in the app does this or checks it.
+- Clément reads the callback emails in `contact@berrymappemonde.org` and deletes each one after the call back, within 30 days at most, or sooner if the caller asks. Nothing in the app does this or checks it.
 
 `CALLBACK_NOTE_FROM` has to be a sender that Brevo has verified. If a setting is missing or malformed, notes are off and the log names the setting only.
 

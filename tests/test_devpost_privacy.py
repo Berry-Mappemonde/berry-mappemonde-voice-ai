@@ -299,9 +299,10 @@ def test_the_keypad_statements_allow_for_the_welcome_menu() -> None:
     assert "DTMF is logged and discarded" not in architecture
 
 
-def test_the_deletion_rule_for_callback_emails_names_nobody_yet() -> None:
+def test_the_deletion_rule_for_callback_emails_names_clement() -> None:
     for name in ("VA-27-COMPLIANCE-PRIVACY.md", "DEPLOYMENT.md"):
         text = " ".join((ROOT / "docs" / name).read_text(encoding="utf-8").split())
         assert "within 30 days at most" in text
         assert "sooner if the caller asks" in text
-        assert "This person has not been chosen yet" in text
+        assert "Clément reads the callback emails in `contact@berrymappemonde.org`" in text
+        assert "not been chosen" not in text

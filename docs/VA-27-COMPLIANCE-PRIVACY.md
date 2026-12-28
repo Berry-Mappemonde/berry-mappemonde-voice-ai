@@ -75,7 +75,7 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 
 The caller's number goes to the crew only after a clear yes to a direct question. The email holds the number, the language, the time and a random reference. The app keeps a salted hash of the number in memory for the daily limit, until someone next talks to the Captain on a later day, or a restart, and deletes it on "forget me". It cannot delete the email: the Captain says so, and that the caller can write to the association.
 
-One named person deletes each callback email after the call back, within 30 days at most, or sooner if the caller asks. This person has not been chosen yet. Choose them before the callback settings are added to the service. It is a rule for people: nothing in the app does this or checks it.
+Clément reads the callback emails in `contact@berrymappemonde.org` and deletes each one after the call back, within 30 days at most, or sooner if the caller asks. It is a rule for people: nothing in the app does this or checks it.
 
 ### Data retention
 
