@@ -62,9 +62,17 @@ def _read_until_last(websocket, *, tool_reply: bool = False) -> list[dict]:
             # The relay also sends a last frame for each queued narration line.
             # Stop on either tool so a swapped reply fails immediately.
             text = _spoken(messages).casefold()
-            if not tool_reply or "latitude" in text or "ajaccio" in text:
+            if not tool_reply or "wind" in text or "ajaccio" in text:
                 return messages
     raise AssertionError(f"Missing complete reply in {_spoken(messages)!r}")
+
+
+class _BeforeDeparture(datetime):
+    """A clock that stays before the planned departure."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2027, 5, 1, tzinfo=UTC)
 
 
 def _spoken(messages: list[dict]) -> str:
@@ -75,11 +83,11 @@ def _spoken(messages: list[dict]) -> str:
 
 def _assert_separate_replies(position: str, stops: str) -> None:
     # Both replies can mention the boat. Only the position snapshot gives
-    # latitude, and only the planned stops include Ajaccio.
-    assert "latitude" in position.casefold(), position
+    # the wind, and only the planned stops include Ajaccio.
+    assert "wind" in position.casefold(), position
     assert "ajaccio" not in position.casefold(), position
     assert "ajaccio" in stops.casefold(), stops
-    assert "latitude" not in stops.casefold(), stops
+    assert "wind" not in stops.casefold(), stops
 
 
 def test_concurrent_callers_isolation(
@@ -99,7 +107,7 @@ def test_concurrent_callers_isolation(
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
     # Keep Ajaccio first and exercise the financing sentence on every run.
-    monkeypatch.setattr("voice_ai.tools.route._parse_now", lambda _: datetime(2027, 5, 1, tzinfo=UTC))
+    monkeypatch.setattr("voice_ai.tools.route.datetime", _BeforeDeparture)
 
     memory_path = tmp_path / "callers.json"
     store = JsonMemoryStore(memory_path, ttl_seconds=3600)
