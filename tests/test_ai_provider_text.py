@@ -51,7 +51,7 @@ def test_each_text_says_reserve_retention_and_no_promise_about_europe(name: str)
     text = _read(name)
     assert "Nebius is only a reserve" in text
     assert "Zero Data Retention is on" in text
-    about_europe = [part for part in re.split(r"(?<=[.!?])\s", text) if "Europe" in part]
+    about_europe = [part for part in re.split(r"[.!?]\**\s", text) if "Europe" in part]
     assert about_europe
     assert all("not guarantee" in part for part in about_europe)
 
