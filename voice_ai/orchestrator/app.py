@@ -133,7 +133,11 @@ def create_captain_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        if cost_guard is not None:
+            cost_guard.start_watching()
         yield
+        if cost_guard is not None:
+            cost_guard.stop_watching()
         for call_sid in list(crew_transfers):
             finish_transfer(call_sid)
         for call in list(application.state.calls):
