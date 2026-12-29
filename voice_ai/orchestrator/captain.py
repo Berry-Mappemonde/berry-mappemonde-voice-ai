@@ -61,6 +61,7 @@ from voice_ai.orchestrator.routing import (
     wants_public_link,
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
+from voice_ai.persona.dates import asks_when
 from voice_ai.persona.guard import departure_answer, guard_spoken_reply, verified_expedition_facts
 from voice_ai.persona.prompts import normalize_language
 from voice_ai.persona.stream_hold import releasable_prefix
@@ -826,6 +827,9 @@ class CaptainOrchestrator:
         sent = ""
         accepted = ""
         spoken_facts = facts if facts is not None else verified_expedition_facts()
+        # A refused date takes its sentence with it. When the question is about
+        # time, wait for whole sentences, so the caller never hears half of one.
+        whole_sentences = asks_when(text)
         stream = self.fallback.stream(
             system=system if system is not None else system_prompt(self.language),
             user=text,
@@ -847,7 +851,7 @@ class CaptainOrchestrator:
                 # figure, and the sentence that contains it, until a following
                 # word closes it or the stream ends. ``SpeechBuffer`` still
                 # holds a word or a figure for TTS after this gate.
-                candidate = releasable_prefix(raw_so_far)
+                candidate = releasable_prefix(raw_so_far, whole_sentences=whole_sentences)
                 if len(candidate) <= len(accepted):
                     continue
                 guarded_now = guard_spoken_reply(

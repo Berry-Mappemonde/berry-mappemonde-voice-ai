@@ -37,6 +37,7 @@ from voice_ai.offline_pack.facts import (
     official_facts,
     unsafe_departure,
 )
+from voice_ai.persona.dates import closes_a_short_month, gives_unrecorded_date
 from voice_ai.persona.prompts import normalize_language, system_prompt
 
 # In-character refusals. Static text only: the caller's words, including any
@@ -505,8 +506,9 @@ def guard_spoken_reply(
     Official departure, route, leg count, crew, and retrieved offline-pack
     facts may be spoken. ``2026`` must sit in a virtual-simulation sentence.
     ``39384`` must sit in that simulation frame, or in a sentence that says
-    it is not the official route. Any other figure is removed by the number
-    filter. ``facts is NO_NUMBER_FILTER`` skips the filter, same as the
+    it is not the official route. A date must be recorded whole in the facts,
+    even when each of its figures is allowed. Any other figure is removed by the
+    number filter. ``facts is NO_NUMBER_FILTER`` skips the filter, same as the
     vendored wrapper. An empty result becomes the in-character fallback.
     """
 
@@ -514,7 +516,7 @@ def guard_spoken_reply(
         return _filter_spoken_reply(text, facts, lang=lang, expand_units=expand_units)
     extra = facts if isinstance(facts, Mapping) else None
     merged = verified_expedition_facts(extra)
-    cleaned, removed = _drop_misframed(text if isinstance(text, str) else "")
+    cleaned, removed = _drop_misframed(text if isinstance(text, str) else "", merged)
     cleaned, metre_removed = _drop_unauthorized_metres(cleaned, merged)
     removed += metre_removed
     if removed and not cleaned.strip():
@@ -580,8 +582,8 @@ def _stopover_rows() -> tuple[tuple[tuple[str, str], ...], ...]:
     return tuple(rows)
 
 
-def _drop_misframed(text: str) -> tuple[str, int]:
-    """Remove sentences that quote 2026 or 39384 outside their frame.
+def _drop_misframed(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
+    """Remove sentences that quote 2026 or 39384 outside their frame, or an unrecorded date.
 
     When nothing is removed the original text is returned unchanged, so a
     partial token such as ``Hello `` keeps its trailing space.
@@ -593,7 +595,7 @@ def _drop_misframed(text: str) -> tuple[str, int]:
     kept: list[str] = []
     removed = 0
     for sentence in sentences:
-        if _misframed(sentence):
+        if _misframed(sentence) or gives_unrecorded_date(sentence, facts):
             removed += 1
         else:
             kept.append(sentence)
@@ -603,7 +605,7 @@ def _drop_misframed(text: str) -> tuple[str, int]:
 
 
 def _spoken_sentences(text: str) -> list[str]:
-    """Split on sentence punctuation. A decimal point is not a split."""
+    """Split on sentence punctuation. A decimal point is not a split, nor the one in "Aug. 19"."""
 
     parts: list[str] = []
     start = 0
@@ -612,7 +614,7 @@ def _spoken_sentences(text: str) -> list[str]:
     while index < length:
         char = text[index]
         if char in ".!?…":
-            if char == "." and _decimal_point(text, index):
+            if char == "." and (_decimal_point(text, index) or closes_a_short_month(text, index)):
                 index += 1
                 continue
             if char == "." and index + 1 < length and text[index + 1] == ".":
