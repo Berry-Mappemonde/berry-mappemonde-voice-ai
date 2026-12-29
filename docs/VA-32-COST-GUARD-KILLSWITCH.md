@@ -145,7 +145,8 @@ the file atomically. A missing file is an idle switch (`active` false,
 `trigger_count` 0). A file that is not that record raises, the health
 route returns HTTP 503, and `reset()` will not overwrite it. Delete a
 corrupt file only after spend has been confirmed stopped; deleting it
-creates a fresh idle switch on the next read.
+creates a fresh idle switch on the next read, unless a trip arrived in the
+meantime (see [When the disk refuses a trip](#when-the-disk-refuses-a-trip)).
 
 Changing `VOICE_AI_COST_CAP_USD` does not clear a latch. The new process
 reports the new cap and keeps `active` as stored.
@@ -163,11 +164,27 @@ disk therefore does not hold a call.
 - So does a disk that has not answered for 10 seconds, until it answers. An
   answer slower than one second is logged.
 - A callback that trips the switch is written to the file first, in a worker
-  thread, and applies as soon as it is written. On a slow disk the calls in
-  progress go on until then, for 10 seconds at most.
+  thread, and applies as soon as the disk has accepted or refused it. On a slow
+  disk the calls in progress go on until then, for 10 seconds at most.
 
 The Captain app starts and stops this thread with `store.start_watching()` and
 `store.stop_watching()`. Without them, `status()` reads the file each time.
+
+### When the disk refuses a trip
+
+A full or read-only disk can refuse the record. The trip still applies, from
+memory: the calls in progress end, new calls are refused, and
+`GET /health/cost-guard` shows `"active": true`.
+
+- Each later read of the file tries to write the trip again. In the Captain app
+  it is written within a quarter of a second once the disk accepts it.
+- The log says `cost guard trip not written`. If the process stops before the
+  trip is written, the trip is lost. Make room on the disk first, or restart
+  with `KILL_SWITCH=true`.
+- `reset()` needs the disk as well. If the disk refuses the record, `reset()`
+  raises and calls stay blocked.
+- A file that cannot be read is never overwritten. A trip that arrives in the
+  meantime is written once the file is readable again, or deleted.
 
 ### Unavailable TwiML
 

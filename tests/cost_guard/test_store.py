@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.cost_guard.conftest import eventually, watches
+from tests.cost_guard.conftest import StateDisk, eventually, watches
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError, UsagePayloadError
 from voice_ai.cost_guard.store import KillSwitchStore, parse_usd
 
@@ -147,6 +148,92 @@ def test_corrupt_file_is_not_rewritten_as_idle(tmp_path) -> None:
     assert path.read_text(encoding="utf-8") == "{"
 
 
+@pytest.mark.parametrize("refusal", [errno.ENOSPC, errno.EROFS])
+def test_a_trip_that_the_disk_refuses_applies_and_is_written_later(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    refusal: int,
+) -> None:
+    path = tmp_path / "state.json"
+    disk = StateDisk(monkeypatch)
+    store = KillSwitchStore("10.00", path=path)
+    disk.refusal = refusal
+    tripped = store.observe("10.00", triggered_at="2026-12-02T16:00:00Z")
+    assert tripped.active is True
+    assert tripped.trigger_count == 1
+    assert store.status() == tripped
+    assert store.observe("0.00") == tripped
+    assert not path.exists()
+    assert "cost guard trip not written" in caplog.text
+
+    disk.refusal = None
+    assert store.status() == tripped
+    other = KillSwitchStore("10.00", path=path)
+    assert other.status() == tripped
+    other.reset()
+    assert store.status().active is False, "the trip came back after a reset"
+
+
+def test_refused_trips_are_added_to_the_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "state.json"
+    disk = StateDisk(monkeypatch)
+    store = KillSwitchStore("10.00", path=path)
+    store.observe("10.00", triggered_at="2026-12-02T16:00:00Z")
+    store.reset()
+    disk.refusal = errno.ENOSPC
+    store.observe("10.00", triggered_at="2026-12-03T16:00:00Z")
+    store.observe("11.00", triggered_at="2026-12-04T16:00:00Z")
+    disk.refusal = None
+    store.status()
+    assert KillSwitchStore("10.00", path=path).status().as_dict() == {
+        "active": True,
+        "cap_usd": "10.00",
+        "last_triggered_at": "2026-12-04T16:00:00Z",
+        "trigger_count": 3,
+    }
+
+
+def test_a_reset_that_the_disk_refuses_leaves_the_trip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    disk = StateDisk(monkeypatch)
+    store = KillSwitchStore("10.00", path=tmp_path / "state.json")
+    disk.refusal = errno.ENOSPC
+    store.observe("10.00", triggered_at="2026-12-02T16:00:00Z")
+    with pytest.raises(CostGuardStateError):
+        store.reset()
+    assert store.status().active is True
+
+    disk.refusal = None
+    cleared = store.reset()
+    assert cleared.active is False
+    assert cleared.trigger_count == 1
+    assert cleared.last_triggered_at == "2026-12-02T16:00:00Z"
+    assert store.status() == cleared
+
+
+def test_a_trip_received_while_the_file_is_corrupt_is_written_once_it_is_deleted(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "state.json"
+    path.write_text("{", encoding="utf-8")
+    store = KillSwitchStore("10.00", path=path)
+    with pytest.raises(CostGuardStateError):
+        store.observe("9.99")
+    assert store.observe("10.00").active is True
+    assert store.status().active is True
+    with pytest.raises(CostGuardStateError):
+        store.reset()
+    assert path.read_text(encoding="utf-8") == "{"
+
+    path.unlink()
+    assert store.status().active is True
+    assert KillSwitchStore("10.00", path=path).status().active is True
+
+
 @pytest.fixture
 def watched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[KillSwitchStore]:
     monkeypatch.setattr("voice_ai.cost_guard.store._WATCH_SECONDS", 0.01)
@@ -192,6 +279,21 @@ def test_a_watched_store_sees_its_own_writes_before_the_next_read(
         assert store.status().active is True
         store.reset()
         assert store.status().active is False
+    finally:
+        store.stop_watching()
+
+
+def test_a_watched_store_applies_a_refused_trip_before_the_next_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("voice_ai.cost_guard.store._WATCH_SECONDS", 60)
+    disk = StateDisk(monkeypatch)
+    store = KillSwitchStore("10.00", path=tmp_path / "state.json")
+    store.start_watching()
+    try:
+        disk.refusal = errno.ENOSPC
+        store.observe("10.00")
+        assert store.status().active is True
     finally:
         store.stop_watching()
 
