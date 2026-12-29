@@ -452,6 +452,11 @@ _SUM_FRAMES = (
     "approche simulee",
     "approches simulees",
 )
+# Said when a refused date leaves nothing else to say.
+DATE_REFUSAL = {
+    "en": "I don't have that date in my current logbook.",
+    "fr": "Je n'ai pas cette date dans mon journal de bord actuel.",
+}
 _FILM_NOTE_EN = (
     "The embedded NAVIGUIDE film is the 2026 virtual simulation. "
     "39384 nautical miles is the simulated approach sum, not the official route."
@@ -516,9 +521,17 @@ def guard_spoken_reply(
         return _filter_spoken_reply(text, facts, lang=lang, expand_units=expand_units)
     extra = facts if isinstance(facts, Mapping) else None
     merged = verified_expedition_facts(extra)
-    cleaned, removed = _drop_misframed(text if isinstance(text, str) else "", merged)
+    cleaned, dates_removed = _drop_unrecorded_dates(text if isinstance(text, str) else "", merged)
+    cleaned, removed = _drop_misframed(cleaned)
     cleaned, metre_removed = _drop_unauthorized_metres(cleaned, merged)
-    removed += metre_removed
+    removed += dates_removed + metre_removed
+    if dates_removed and not cleaned.strip():
+        french = str(lang or "").strip().casefold().startswith("fr")
+        return SpokenGuardResult(
+            text=DATE_REFUSAL["fr" if french else "en"],
+            dropped_count=removed,
+            used_fallback=True,
+        )
     if removed and not cleaned.strip():
         # An invented figure forces the vendored in-character fallback.
         fallback = _filter_spoken_reply(
@@ -582,8 +595,17 @@ def _stopover_rows() -> tuple[tuple[tuple[str, str], ...], ...]:
     return tuple(rows)
 
 
-def _drop_misframed(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
-    """Remove sentences that quote 2026 or 39384 outside their frame, or an unrecorded date.
+def _drop_unrecorded_dates(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
+    """Remove sentences that give a date no fact records."""
+
+    sentences = _spoken_sentences(text)
+    kept = [sentence for sentence in sentences if not gives_unrecorded_date(sentence, facts)]
+    removed = len(sentences) - len(kept)
+    return (" ".join(kept), removed) if removed else (text, 0)
+
+
+def _drop_misframed(text: str) -> tuple[str, int]:
+    """Remove sentences that quote 2026 or 39384 outside their frame.
 
     When nothing is removed the original text is returned unchanged, so a
     partial token such as ``Hello `` keeps its trailing space.
@@ -595,7 +617,7 @@ def _drop_misframed(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
     kept: list[str] = []
     removed = 0
     for sentence in sentences:
-        if _misframed(sentence) or gives_unrecorded_date(sentence, facts):
+        if _misframed(sentence):
             removed += 1
         else:
             kept.append(sentence)

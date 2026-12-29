@@ -11,6 +11,7 @@ import pytest
 
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.orchestrator.captain import CaptainOrchestrator
+from voice_ai.persona.guard import DATE_REFUSAL
 from voice_ai.persona.stream_hold import releasable_prefix
 
 INVENTED = {
@@ -30,10 +31,6 @@ INVENTED = {
 }
 WHEN = {"en": "When will you be in Nova Scotia?", "fr": "Quand serez-vous en Nouvelle-Écosse ?"}
 OTHER = {"en": "Tell me about life on board.", "fr": "Parlez-moi de la vie à bord."}
-REFUSAL = {
-    "en": "I don't have that figure in my current logbook.",
-    "fr": "Je n'ai pas ce chiffre dans mon journal de bord actuel.",
-}
 _PART_OF_A_DATE = re.compile(
     r"\d|nineteen|fifteen|dix-neuf|quinze|premier|aug|june|ao[uû]|juin|f[ée]v", re.IGNORECASE
 )
@@ -59,7 +56,7 @@ async def test_no_part_of_an_invented_date_is_spoken(lang, pieces) -> None:
         tokens = re.findall(pieces, reply)
         assert not _PART_OF_A_DATE.search("".join(await _speak(OTHER[lang], tokens, lang)))
         # After a question about time, the caller hears a whole sentence.
-        assert await _speak(WHEN[lang], tokens, lang) == [REFUSAL[lang]]
+        assert await _speak(WHEN[lang], tokens, lang) == [DATE_REFUSAL[lang]]
 
 
 @pytest.mark.asyncio

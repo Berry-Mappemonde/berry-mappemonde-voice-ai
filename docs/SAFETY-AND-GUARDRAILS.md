@@ -137,12 +137,15 @@ reads the date whole, in English and in French. A month, a date in figures,
 or a year from 2027 on is kept only when a fact of the answer records that
 date as `YYYY-MM-DD`. The planned departure date is recorded too, but only
 the approved conditional sentences may give it. A refused date takes its
-sentence with it, and the fallback line is the one above.
+sentence with it. If nothing else is left, the caller hears:
+
+- English: `I don't have that date in my current logbook.`
+- French: `Je n'ai pas cette date dans mon journal de bord actuel.`
 
 While the model streams, `releasable_prefix` holds a sentence that can still
 become a date. When the caller asks about time, the reply is released one
-whole sentence at a time, so the caller hears the fallback line and not half
-of a sentence.
+whole sentence at a time, so the caller hears that line and not half of a
+sentence.
 
 The rule does not read a season or a named day ("next summer", "by
 Christmas"), a relative time ("next week"), or a day without its month ("on

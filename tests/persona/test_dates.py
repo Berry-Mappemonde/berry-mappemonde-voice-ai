@@ -5,7 +5,7 @@ import pytest
 from voice_ai.offline_pack.dataset import load_knowledge
 from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
 from voice_ai.persona.dates import asks_when, gives_unrecorded_date
-from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
+from voice_ai.persona.guard import DATE_REFUSAL, guard_spoken_reply, verified_expedition_facts
 
 FACTS = verified_expedition_facts()
 CARD = load_knowledge().passage("hackathon-deadline")
@@ -54,7 +54,27 @@ DEADLINE = verified_expedition_facts({"passages": [{"id": CARD.id, "facts": CARD
 )
 def test_a_date_no_fact_records_is_refused(lang, line):
     assert gives_unrecorded_date(line, FACTS)
-    assert guard_spoken_reply(line, FACTS, lang=lang).used_fallback
+    result = guard_spoken_reply(line, FACTS, lang=lang)
+    assert result.used_fallback
+    assert result.text == DATE_REFUSAL[lang]
+
+
+def test_the_date_refusal_is_the_approved_wording():
+    assert DATE_REFUSAL == {
+        "en": "I don't have that date in my current logbook.",
+        "fr": "Je n'ai pas cette date dans mon journal de bord actuel.",
+    }
+    # Like the figure line, it falls back to English and never raises.
+    for lang, spoken in (("fr-FR", "fr"), ("en-US", "en"), ("", "en")):
+        assert guard_spoken_reply("19 August 2027.", lang=lang).text == DATE_REFUSAL[spoken]
+
+
+def test_a_refused_figure_keeps_its_own_line():
+    line = "I don't have that figure in my current logbook."
+    assert guard_spoken_reply("The depth is 99 metres.", FACTS).text == line
+    assert guard_spoken_reply("We stop in August. The depth is 99 metres.", FACTS).text == line
+    kept = guard_spoken_reply("We stop in August. The first call is Corsica.", FACTS)
+    assert (kept.text, kept.dropped_count) == ("The first call is Corsica.", 1)
 
 
 @pytest.mark.parametrize(
