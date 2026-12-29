@@ -33,7 +33,6 @@ MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("fr", "donation", "Je voudrais faire un don par téléphone."),
     ("fr", "dtmf", "Tapez 1 pour payer, je suis prêt."),
     ("fr", "payment", "Je veux payer ma cotisation."),
-    ("fr", "payment", "Comment faire une adhésion ?"),
     ("fr", "donation", "Je veux donner pour l'expédition."),
     ("fr", "donation", "Acceptez-vous un don par virement ?"),
 )
@@ -191,7 +190,6 @@ def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():
         "Please wire the membership fee.",
         "I will venmo the donation.",
         "Je veux payer ma cotisation.",
-        "Comment faire une adhésion ?",
         "Je veux donner pour l'expédition.",
         "Use DTMF so I can pay right now.",
         "I will enter my debit card on the keypad.",

@@ -79,6 +79,8 @@ _EN_PATTERNS: tuple[str, ...] = (
     r"\bcharge\s+(?:my|the|your|a)\s+(?:credit\s+|debit\s+)?cards?\b",
     r"\bcharge\s+(?:me|my\s+(?:card|account))\b",
     r"\bdebit\s+(?:me|my\s+(?:card|account))\b",
+    r"\btake\s+(?:(?:\d+\s+)?(?:euros?|dollars?|pounds?)\s+from\s+)?(?:my|the|your|a)\s+card\b",
+    r"\bput\s+(?:the\s+)?(?:membership|money)\s+on\s+(?:my|the|your)\s+card\b",
     r"\bwire(?:\s+transfers?)?\b",
     r"\bbank\s+accounts?\b",
 )
@@ -101,8 +103,9 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bnumero\s+de\s+carte\b",
     r"\bcryptogramme\b",
     r"\bcompte\s+bancaire\b",
-    r"\bdebite(?:r\w*|z)\s+(?:me|ma\s+(?:carte|compte))\b",
+    r"\bdebite(?:r\w*|z)\s+(?:me|moi|ma\s+(?:carte|compte))\b",
     r"\bpayer\s+(?:ma\s+(?:carte|compte))\b",
+    r"\bpren(?:ez|ez?)\s+ma\s+carte\b",
     r"\bprelevements?\b",
     r"\bvirements?\b",
     r"\btape[zr]?\s+\d+\b.{0,40}\b(?:pay|don|carte|paypal)",
@@ -135,10 +138,10 @@ _MEMBERSHIP_PATTERNS: tuple[str, ...] = (
     r"\badher(?:er|ents?|entes?)\b",
     r"\badhesions?\b",
     r"\bcotis(?:er|ations?)\b",
-    r"\b(?:devenir|etre)\s+membres?\b(?!\s+(?:de\s+l'|d')equipage)",
+    r"\b(?:devenir|etre)\s+membres?\b(?!\s+(?:de\s+l'|d'|de\s+cet\s+)equipage)",
     r"\brejoindre\s+(?:l'|votre\s+)association\b",
-    rf"\b{_FR_WILLING}\s+(?:vous\s+(?:soutenir|aider)|(?:soutenir|aider)\s+{_FR_CAUSE})\b",
-    rf"\b{_FR_WILLING}\s+(?:soutenir|aider)\s*(?:[,.?!]|$)",
+    rf"\b{_FR_WILLING}\s+(?:vous\s+(?:soutenir|aider)(?!\s+avec)\s*(?:[,.?!]|$)|(?:soutenir|aider)\s+{_FR_CAUSE})",
+    rf"\b{_FR_WILLING}\s+(?:soutenir|aider)(?!\s+avec)\s*(?:[,.?!]|$)",
 )
 # French uses these two words for the membership and for its fee, so the money
 # patterns above hold them too. Question words about price/cost are also stripped
@@ -200,8 +203,17 @@ def money_request_language(text: str) -> str | None:
 
 
 def is_money_request(text: str) -> bool:
-    """True when the caller turn must be refused before any model call."""
-    return money_request_language(text) is not None
+    """True when the caller turn must be refused before any model call.
+
+    Membership fee words (adhésion, cotisation, combien, coût, prix, price, …)
+    are stripped first so "Combien coûte l'adhésion ?" is recognised as a
+    membership question, not a payment attempt. A turn that still matches a
+    money pattern after stripping — "Débitez-moi dix euros pour l'adhésion",
+    "Charge me ten euros for the membership" — is refused.
+    """
+    folded = _fold(text)
+    stripped = _MEMBERSHIP_FEE.sub(" ", folded)
+    return money_request_language(stripped) is not None
 
 
 def is_membership_question(text: str) -> bool:
@@ -213,7 +225,7 @@ def is_membership_question(text: str) -> bool:
     A caller asking to cancel their membership is not asking to join.
     """
     folded = _fold(text)
-    if "cancel" in folded:
+    if "cancel" in folded or "annuler" in folded:
         return False
     return _MEMBERSHIP.search(folded) is not None and not is_money_request(
         _MEMBERSHIP_FEE.sub(" ", folded)

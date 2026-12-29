@@ -480,19 +480,11 @@ class CaptainOrchestrator:
         browser_call = caller_id.startswith("client:")
         if browser_call:
             sms_to = None
-        # A membership question on a browser call gets the membership link,
-        # even if "adhésion" is also a payment word. Money requests that are
-        # not membership questions are refused first.
-        if browser_call and is_membership_question(text):
-            # "Adhésion" is a payment word for the fraud gate. Asking about it
-            # is not an attempt to pay, so that turn counts for the rate limit
-            # only. Strip fee words before the fraud check so "adhésion" alone
-            # doesn't block the caller.
-            decision = self.anti_fraud.inspect(
-                caller_id, _MEMBERSHIP_FEE.sub(" ", _fold(text))
-            )
-            draft = self._membership_line(MEMBERSHIP_OFFER) if decision.allowed else self._blocked()
-        elif is_money_request(text):
+        # Money requests are refused before any membership offer, even on
+        # browser calls. "Charge me ten euros for the membership" and
+        # "Débitez-moi dix euros pour l'adhésion" are refused, while
+        # "Combien coûte l'adhésion ?" still gets the offer.
+        if is_money_request(text):
             decision = self.anti_fraud.inspect(caller_id, text)
             draft = self._refuse_money(
                 text,
@@ -501,6 +493,15 @@ class CaptainOrchestrator:
                 browser_call=browser_call,
                 offer_allowed=decision.allowed,
             )
+        elif browser_call and is_membership_question(text):
+            # "Adhésion" is a payment word for the fraud gate. Asking about it
+            # is not an attempt to pay, so that turn counts for the rate limit
+            # only. Strip fee words before the fraud check so "adhésion" alone
+            # doesn't block the caller.
+            decision = self.anti_fraud.inspect(
+                caller_id, _MEMBERSHIP_FEE.sub(" ", _fold(text))
+            )
+            draft = self._membership_line(MEMBERSHIP_OFFER) if decision.allowed else self._blocked()
         else:
             decision = self.anti_fraud.inspect(caller_id, text)
             if not decision.allowed:
