@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -209,6 +211,27 @@ def test_a_store_without_a_file_has_nothing_to_watch(store: KillSwitchStore) -> 
     assert eventually(lambda: watches() == 0)
     store.observe("10.00")
     assert store.status().active is True
+
+
+def test_a_slow_disk_shows_in_the_server_log(tmp_path: Path) -> None:
+    # In a new process, with the logging of uvicorn: pytest adds handlers of its own.
+    script = f"""
+import logging.config
+import uvicorn.config
+from voice_ai.cost_guard import store
+logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
+store._SLOW_ANSWER_SECONDS = -1
+store.KillSwitchStore("10.00", path={str(tmp_path / "state.json")!r}).start_watching()
+"""
+    server = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert "to give the cost guard state" in server.stderr
 
 
 def test_from_env_reads_names_only(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
