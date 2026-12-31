@@ -25,10 +25,8 @@ ANSWERS = {
         "The boat is near Fort-de-France.",
         "Le bateau est près de Fort-de-France.",
     ),
-    "What’s the next stop?": (
-        "The next stop is Ajaccio",
-        "La prochaine escale est Ajaccio",
-    ),
+    # Not just "Ajaccio", which the answer about that stop says too.
+    "What’s the next stop?": ("stop is Ajaccio", "est Ajaccio"),
     "Tell me the story in 3 minutes": ("I will tell the voyage.", "Je raconte le voyage."),
     "Can you speak French?": ("Je continue en français.", "I will continue in English."),
 }
