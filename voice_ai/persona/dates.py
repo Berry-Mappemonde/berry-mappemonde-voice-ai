@@ -79,9 +79,14 @@ _LATER_YEAR = re.compile(r"20(?:2[7-9]|[3-9]\d)")
 _DISTANCE = re.compile(r"(?:nautical|miles?|milles?|nm|km|kilomet\w*|met\w*|m)")
 # "from 14 to 17 July", "le 14 ou le 15 juillet", "July the 14th"
 _BETWEEN_DAYS = {"of", "the", "to", "and", "or", "le", "du", "au", "et", "ou"}
+# A year may be written, or left out. The separator may be a slash or a dash,
+# and a preposition is not required: "15/05", "15-05" and "05/15" are dates.
 _IN_FIGURES = re.compile(
-    r"(?<!\d)(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?!\d)"
-    r"|(?<=\b(?:on|by|le|du|au) )\d{1,2}/\d{1,2}\b"
+    r"(?<!\d)(?:"
+    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|"
+    r"\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|"
+    r"\d{1,2}[-/]\d{1,2}"
+    r")(?!\d)"
 )
 _RECORDED = re.compile(r'"(\d{4}-\d\d-\d\d)"')
 _ASKS_WHEN = re.compile(
@@ -103,7 +108,9 @@ def gives_unrecorded_date(sentence: str, facts: Mapping[str, Any]) -> bool:
         if _LATER_YEAR.fullmatch(word)
         and not any(_DISTANCE.fullmatch(unit) for unit in words[index + 1 : index + 2])
     }
-    in_figures = _IN_FIGURES.findall(sentence)
+    in_figures = [
+        written for written in _IN_FIGURES.findall(sentence) if _figures_name_a_date(written)
+    ]
     if not (months or years or in_figures) or fold_text(sentence) in _APPROVED:
         return False
     recorded = _recorded_dates(facts)
@@ -210,10 +217,26 @@ def _month_is_recorded(
     )
 
 
+def _figures_name_a_date(written: str) -> bool:
+    """True when the figures can be a calendar date.
+
+    A pair is a date when one side is a month, 1 to 12, and the other a day,
+    1 to 31. "19-20" is a range of calls, not a date.
+    """
+
+    figures = [int(part) for part in re.split(r"\D", written) if part]
+    if len(figures) != 2:
+        return True
+    first, second = figures
+    return (1 <= first <= 31 and 1 <= second <= 12) or (
+        1 <= first <= 12 and 1 <= second <= 31
+    )
+
+
 def _figures_are_recorded(written: str, recorded: set[tuple[int, int, int]]) -> bool:
     """True when "25/01/2027", or "25/01" without the year, is a recorded date."""
 
-    figures = sorted(map(int, re.split(r"\D", written)))
+    figures = sorted(int(part) for part in re.split(r"\D", written) if part)
     return any(figures == sorted(date[-len(figures) :]) for date in recorded)
 
 

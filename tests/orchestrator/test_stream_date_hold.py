@@ -29,6 +29,14 @@ INVENTED = {
         "Nous arrivons le 6 févr. à Halifax.",
     ),
 }
+YEARLESS_FIGURES = (
+    ("en", "We leave 15/05."),
+    ("en", "We leave 15-05."),
+    ("en", "We leave on 15-05."),
+    ("fr", "Nous partons 15/05."),
+    ("en", "Departure 15/05."),
+    ("en", "We leave 05/15."),
+)
 WHEN = {"en": "When will you be in Nova Scotia?", "fr": "Quand serez-vous en Nouvelle-Écosse ?"}
 OTHER = {"en": "Tell me about life on board.", "fr": "Parlez-moi de la vie à bord."}
 _PART_OF_A_DATE = re.compile(
@@ -60,6 +68,30 @@ async def test_no_part_of_an_invented_date_is_spoken(lang, pieces) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lang,reply", YEARLESS_FIGURES)
+async def test_a_yearless_numeric_date_is_refused_in_the_turn_text(lang, reply) -> None:
+    turn = await _turn(OTHER[lang], [reply], lang)
+    assert turn.llm_invoked
+    assert turn.guard.text == DATE_REFUSAL[lang]
+    assert reply not in turn.text
+    for written in ("15/05", "15-05", "05/15"):
+        assert written not in turn.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pieces", [r"\S+\s*", r"\s*\S+", r"(?s)."])
+@pytest.mark.parametrize("lang,reply", YEARLESS_FIGURES)
+async def test_a_yearless_numeric_date_is_refused_in_the_stream(lang, reply, pieces) -> None:
+    tokens = re.findall(pieces, reply)
+    spoken = "".join(await _speak(OTHER[lang], tokens, lang))
+    assert not _PART_OF_A_DATE.search(spoken)
+    for written in ("15/05", "15-05", "05/15"):
+        assert written not in spoken
+    # After a question about time, the caller hears a whole sentence.
+    assert await _speak(WHEN[lang], tokens, lang) == [DATE_REFUSAL[lang]]
+
+
+@pytest.mark.asyncio
 async def test_only_a_question_about_time_waits_for_whole_sentences() -> None:
     tokens = ["Life ", "on board ", "is calm. ", "We ", "read."]
     assert await _speak(OTHER["en"], tokens, "en") == tokens
@@ -69,25 +101,30 @@ async def test_only_a_question_about_time_waits_for_whole_sentences() -> None:
 
 
 async def _speak(question: str, tokens: list[str], lang: str) -> list[str]:
+    spoken: list[str] = []
+
+    async def sink(delta: str) -> None:
+        spoken.append(delta)
+
+    await _turn(question, tokens, lang, token_sink=sink)
+    return spoken
+
+
+async def _turn(question: str, tokens: list[str], lang: str, token_sink=None):
     captain = CaptainOrchestrator(
         llm=FakeLLMProvider(tokens=tokens),
         caller_salt="stream-date-salt",
         load_narration=False,
     )
     captain.switch_language(lang)
-    spoken: list[str] = []
-
-    async def sink(delta: str) -> None:
-        spoken.append(delta)
-
     try:
         turn = await captain.handle_utterance(
             question,
             caller_id="+15551212009",
             call_id="CA-date-hold",
-            token_sink=sink,
+            token_sink=token_sink,
         )
     finally:
         captain.close()
     assert turn.llm_invoked
-    return spoken
+    return turn
