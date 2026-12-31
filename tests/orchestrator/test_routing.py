@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from voice_ai.orchestrator.routing import (
@@ -222,6 +224,60 @@ def test_another_way_to_ask_for_the_next_stop(text: str) -> None:
     ],
 )
 def test_a_close_wording_leaves_other_questions_alone(text: str) -> None:
+    assert select_tool(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Quel temps fait-il ?",
+        "Il fait quel temps ?",
+        "quel temps fait il",
+        "Quel temps fait-t-il ?",
+        "Quelle temps fait t-il dehors ?",
+        "Quels temps fait-il à bord ?",
+        "Il fait quel temps en ce moment sur le bateau ?",
+        "Quel temps il fait ?",
+        "Quel temps fait-il aujourd'hui ?",
+        "Il fait quel temps en mer ?",
+        "Bonjour capitaine, quel temps fait-il là-bas ?",
+        "Dites-moi quel temps il fait, s'il vous plaît.",
+        "Quel temps est-ce qu'il fait en ce moment ?",
+        "Quel temps fait-il là où se trouve le bateau ?",
+    ],
+)
+def test_a_french_weather_question_reaches_the_weather_tool(text: str) -> None:
+    assert select_tool(text) == "get_boat_position_and_weather"
+
+
+@pytest.mark.parametrize("text", ["Quel temps fait-il ?", "Il fait quel temps ?"])
+def test_a_french_weather_question_is_answered_without_the_model(
+    orchestrator, fake_llm, text: str
+) -> None:
+    orchestrator.switch_language("fr")
+    turn = asyncio.run(orchestrator.handle_utterance(text, caller_id="client:web", call_id="CA1"))
+    assert "Les vagues" in turn.text
+    assert "vent" in turn.text
+    assert fake_llm.calls == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Combien de temps dure le voyage ?",
+        "Il faut combien de temps ?",
+        "Depuis combien de temps naviguez-vous ?",
+        "Quel est le temps de trajet ?",
+        "Quel temps vous faut-il pour arriver ?",
+        "Vous avez le temps ?",
+        "Le temps",
+        # The report is about now, and about where the boat is.
+        "Quel temps fera-t-il demain ?",
+        "Quel temps fait-il à Paris ?",
+        "Il fait quel temps en hiver ?",
+    ],
+)
+def test_the_word_temps_alone_is_not_about_the_weather(text: str) -> None:
     assert select_tool(text) is None
 
 

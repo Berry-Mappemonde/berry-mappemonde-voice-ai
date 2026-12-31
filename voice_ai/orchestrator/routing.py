@@ -140,6 +140,14 @@ _AFTER = (
 )
 _POSITION_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_POSITION_ASKED)}){_AFTER}")
 _NEXT_STOP_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_NEXT_STOP_ASKED)}){_AFTER}")
+# "Temps" is also time, and the report is only about now and the boat, so "combien de
+# temps" and "quel temps fait-il à Paris" are left alone.
+_FRENCH_WEATHER_QUESTION = re.compile(
+    rf"{_BEFORE}(?:quel(?:le|s)? temps (?:fait (?:t )?il|il fait|est ce qu il fait)|il fait quel temps)"
+    rf"(?: (?:aujourd hui|{_NOW_FR}))?"
+    rf"(?: (?:la bas|dehors|en mer|a bord|sur le bateau|(?:la )?ou (?:est|se trouve) {_BOAT_FR}))?"
+    rf"{_AFTER}"
+)
 # Longer phrases first so "la rochelle" does not steal a return call.
 _STOPS = (
     ("la rochelle return", "la-rochelle-return"),
@@ -301,11 +309,11 @@ def select_tool(text: str) -> str | None:
         question.fullmatch(folded) for question in _PRESSURE_QUESTIONS
     ):
         return "get_boat_position_and_weather"
-    # The suggested questions in other words, once nothing above fits.
+    # The same questions in other words, once nothing above fits.
     asked = _fold_accents(folded.replace("-", " "))
     if _NEXT_STOP_QUESTION.fullmatch(asked):
         return "get_next_stops"
-    if _POSITION_QUESTION.fullmatch(asked):
+    if _POSITION_QUESTION.fullmatch(asked) or _FRENCH_WEATHER_QUESTION.fullmatch(asked):
         return "get_boat_position_and_weather"
     return None
 
