@@ -187,13 +187,14 @@ def test_concurrent_callers_isolation(
 
                 # --- Step 6: neither record contains the other caller's persisted reply ---
                 # persist_caller stores the assistant turn. Caller A's grounded
-                # reply contains "boat"; caller B's contains "Ajaccio". The user
-                # word "escale" is not written into B's summary, so it cannot
-                # catch a swapped record. Raw numbers are already covered below.
-                assert "boat" in record_a.summary.lower(), record_a.summary
+                # reply contains "near Fort-de-France"; caller B's contains
+                # "Ajaccio". The departure condition also says "boat", so that
+                # word cannot catch a swapped record. Raw numbers are already
+                # covered below.
+                assert "near fort-de-france" in record_a.summary.lower(), record_a.summary
                 assert "ajaccio" in record_b.summary.lower(), record_b.summary
                 assert "ajaccio" not in record_a.summary.lower(), record_a.summary
-                assert "boat" not in record_b.summary.lower(), record_b.summary
+                assert "near fort-de-france" not in record_b.summary.lower(), record_b.summary
 
                 # Raw caller ids must never appear on disk.
                 on_disk = memory_path.read_text(encoding="utf-8")

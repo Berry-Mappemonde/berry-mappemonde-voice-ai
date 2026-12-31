@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from urllib.parse import unquote
+
+import pytest
+from starlette.testclient import TestClient
+
+from voice_ai.demo_ui.app import create_demo_app, packaged_snapshot_dir
+from voice_ai.tools.film import get_film_chapter_info
+from voice_ai.tools.route import get_expedition_facts, get_next_stops
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = (
@@ -21,6 +29,14 @@ JUDGE_TEXTS = (
 )
 _CONDITIONAL_DATE = re.compile(
     r"[Ee]nvisaged from 15 May 2027(?: \(`?2027-05-15`?\))?, once the boat is financed"
+)
+_CONDITIONAL_DATE_FR = re.compile(
+    r"[Ee]nvisagé à partir du 15 mai 2027, lorsque le bateau sera financé"
+)
+_SPOKEN_DATE = re.compile(r"15 May 2027|15 mai 2027|2027-05-15")
+_PACKAGED_FILM = (
+    ROOT / "voice_ai" / "demo_ui" / "packaged" / "film_chapters.en.json",
+    ROOT / "voice_ai" / "demo_ui" / "packaged" / "film_chapters.fr.json",
 )
 
 # Same shapes as tests/test_deploy_config.py. Names of environment variables are
@@ -88,11 +104,84 @@ def test_submission_docs_state_p0_3_expedition_facts():
         assert "crew of 6" in text, path.name
 
 
+def _without_departure_condition(text: str) -> str:
+    stripped, _english = _CONDITIONAL_DATE.subn("", text)
+    stripped, _french = _CONDITIONAL_DATE_FR.subn("", stripped)
+    return stripped
+
+
+def _assert_spoken_date_has_its_condition(text: str, label: str) -> None:
+    leftover = _without_departure_condition(text)
+    match = _SPOKEN_DATE.search(leftover)
+    assert match is None, f"{label} gives {match.group(0)!r} without the financing condition"
+
+
 def test_judge_texts_never_give_the_departure_date_without_its_condition():
     for path in JUDGE_TEXTS:
         text, conditional = _CONDITIONAL_DATE.subn("", _read(path))
         assert conditional, path.name
         assert "15 May 2027" not in text and "2027-05-15" not in text, path.name
+
+
+def test_spoken_demo_lines_never_give_the_departure_date_without_its_condition():
+    spoken: list[tuple[str, str]] = []
+    for path in _PACKAGED_FILM:
+        document = json.loads(_read(path))
+        for chapter in document["payload"]["chapters"]:
+            spoken.append((f"{path.name}:{chapter['id']}", chapter["text"]))
+
+    facts = get_expedition_facts()
+    spoken.append(("get_expedition_facts.en", facts.spoken["en"]))
+    spoken.append(("get_expedition_facts.fr", facts.spoken["fr"]))
+
+    stops = get_next_stops(now="2026-12-02T12:00:00Z")
+    spoken.append(("get_next_stops.en", stops.spoken["en"]))
+    spoken.append(("get_next_stops.fr", stops.spoken["fr"]))
+
+    film = get_film_chapter_info(snapshot_dir=packaged_snapshot_dir(), language="en")
+    spoken.append(("get_film_chapter_info.en", film.spoken["en"]))
+    spoken.append(("get_film_chapter_info.fr", film.spoken["fr"]))
+
+    app = create_demo_app()
+    with TestClient(app) as client:
+        film_beat = client.post("/demo/run/captain-speaking").json()
+        weather_beat = client.post("/demo/run/barge-in-weather").json()
+        facts_turn = client.post(
+            "/demo/turn", json={"text": "Tell me the expedition facts."}
+        ).json()
+    spoken.append(
+        (
+            "captain-speaking",
+            " ".join(turn["text"] for turn in film_beat["turns"] if turn["kind"] == "film"),
+        )
+    )
+    spoken.append(
+        (
+            "barge-in-weather",
+            next(
+                turn["text"]
+                for turn in weather_beat["turns"]
+                if turn.get("tool_name") == "get_next_stops"
+            ),
+        )
+    )
+    spoken.append(("demo-turn-facts", facts_turn["text"]))
+
+    dated = 0
+    for label, text in spoken:
+        has_date = _SPOKEN_DATE.search(text) is not None
+        has_condition = (
+            _CONDITIONAL_DATE.search(text) is not None
+            or _CONDITIONAL_DATE_FR.search(text) is not None
+        )
+        if has_date or has_condition:
+            dated += 1
+        _assert_spoken_date_has_its_condition(text, label)
+    assert dated
+
+    firm = "The official expedition departs on 15 May 2027, dated 2027-05-15."
+    with pytest.raises(AssertionError, match="without the financing condition"):
+        _assert_spoken_date_has_its_condition(firm, "mutated-film")
 
 
 def test_submission_docs_have_no_secret_like_tokens():

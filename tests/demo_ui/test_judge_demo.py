@@ -232,6 +232,13 @@ def test_film_beat_emits_chapter_started(demo_app) -> None:
     assert "virtual simulation" in film
     assert "Today, the boat is" not in film
     assert "nautical miles" in film
+    assert "Departure is envisaged from 15 May 2027, once the boat is financed." in film
+    leftover = film.replace(
+        "Departure is envisaged from 15 May 2027, once the boat is financed.",
+        "",
+    )
+    assert "15 May 2027" not in leftover
+    assert "2027-05-15" not in leftover
     assert any(
         event["type"] == "chapter_started"
         and event["sentence_index"] == 0
@@ -266,6 +273,16 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
         "The waves are about 1.8 metres high, and the wind is about 12 knots."
     )
     assert stop["llm_invoked"] is False
+    assert (
+        "Departure from La Rochelle is envisaged from 15 May 2027, once the boat is financed."
+        in stop["text"]
+    )
+    leftover = stop["text"].replace(
+        "envisaged from 15 May 2027, once the boat is financed.",
+        "",
+    )
+    assert "15 May 2027" not in leftover
+    assert "2027-05-15" not in leftover
     resume = weather["resume"]
     assert resume["chapter_id"]
     assert isinstance(resume["sentence_index"], int)

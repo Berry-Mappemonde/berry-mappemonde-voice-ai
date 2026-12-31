@@ -26,9 +26,9 @@
         "coordinatesSource": "GeoNames 2978184",
         "sentenceCharIdx": [
           0,
-          67,
-          182,
-          281
+          80,
+          195,
+          294
         ],
         "anchors": [
           {
@@ -38,7 +38,7 @@
             "kind": "depart"
           }
         ],
-        "text": "L'expédition officielle part le 15 mai 2027, à la date 2027-05-15. La route officielle fait 38 747 milles nautiques et le voyage compte 20 étapes officielles, avec un équipage de 6. La simulation virtuelle de 2026 totalise 39 384 milles nautiques et n'est pas la route officielle. La première étape officielle va de Saint-Maur à La Rochelle par la route."
+        "text": "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé. La route officielle fait 38 747 milles nautiques et le voyage compte 20 étapes officielles, avec un équipage de 6. La simulation virtuelle de 2026 totalise 39 384 milles nautiques et n'est pas la route officielle. La première étape officielle va de Saint-Maur à La Rochelle par la route."
       },
       {
         "id": "leg-1",

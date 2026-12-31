@@ -37,7 +37,7 @@ def get_expedition_facts() -> ToolResult:
     en = [
         f"The official route is {route} nautical miles.",
         f"The crew is {crew}.",
-        f"Departure is {day} May {year}.",
+        f"Departure is envisaged from {day} May {year}, once the boat is financed.",
         f"The plan lists {stops} stops and {projects} marine projects.",
         (
             f"The {simulation_year} virtual simulation legs add up to "
@@ -48,7 +48,7 @@ def get_expedition_facts() -> ToolResult:
     fr = [
         f"La route officielle fait {route} milles nautiques.",
         f"L'équipage compte {crew} personnes.",
-        f"Le départ est le {day} mai {year}.",
+        f"Le départ est envisagé à partir du {day} mai {year}, lorsque le bateau sera financé.",
         f"Le plan compte {stops} escales et {projects} projets marins.",
         (
             f"Les étapes de la simulation virtuelle de {simulation_year} "
@@ -154,8 +154,14 @@ def _next_speech(
     elif phase == "before_departure":
         day = number_token(plan.departure_day)
         year = number_token(plan.departure_year)
-        en.append(f"Departure from La Rochelle is {day} May {year}.")
-        fr.append(f"Le départ de La Rochelle est le {day} mai {year}.")
+        en.append(
+            f"Departure from La Rochelle is envisaged from {day} May {year}, "
+            "once the boat is financed."
+        )
+        fr.append(
+            f"Le départ de La Rochelle est envisagé à partir du {day} mai {year}, "
+            "lorsque le bateau sera financé."
+        )
     elif phase == "complete":
         if current is not None:
             en.append(f"The current stop is {current.name_en}.")
