@@ -68,6 +68,9 @@ from voice_ai.webrtc.router import create_webrtc_router
 
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
+# uvicorn logs the address of each /ws socket here, token included, and
+# --no-access-log does not stop it.
+install_secret_redaction(logging.getLogger("uvicorn.error"))
 
 _DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
@@ -265,6 +268,7 @@ def create_captain_app(
         try:
             websocket_url = conversation_relay_websocket_url(request, token)
             caller = form.get("From", request.query_params.get("From", ""))
+            called = form.get("To", request.query_params.get("To", ""))
             xml = build_captain_twiml(
                 websocket_url=websocket_url,
                 crew_transfer=(
@@ -272,6 +276,8 @@ def create_captain_app(
                     and isinstance(caller, str)
                     and not caller.startswith("client:")
                 ),
+                called=called if isinstance(called, str) else None,
+                caller=caller if isinstance(caller, str) else None,
                 **preferences,
             )
         except Exception as exc:  # noqa: BLE001 - any failure must reach Twilio as TwiML, not a 500
@@ -358,6 +364,7 @@ def create_captain_app(
             call_usage=call_usage,
             reconnects=reconnects,
             crew_transfers=crew_transfers if crew_dial_enabled else None,
+            app_state=application.state,
         )
 
     return application
@@ -418,7 +425,7 @@ def demo_ui_requested(enable_demo_ui: bool | None) -> bool:
 
 
 def _log_twiml_problems() -> None:
-    """Log one error naming every bad voice or ``PUBLIC_BASE_URL`` setting."""
+    """Log one error naming every bad voice, ``PUBLIC_BASE_URL`` or menu number setting."""
 
     problems = captain_twiml_problems()
     if problems:

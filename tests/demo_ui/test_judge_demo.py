@@ -7,6 +7,7 @@ import json
 import re
 import socket
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -258,7 +259,11 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert weather["llm_invoked"] is False
     assert weather["guard"]["used_fallback"] is False
     assert weather["guard"]["dropped_count"] == 0
-    assert "1.8" in weather["text"]
+    # The packaged weather keeps its own date, so it is not called old.
+    assert weather["text"] == (
+        "The boat is near Fort-de-France. "
+        "The waves are about 1.8 metres high, and the wind is about 12 knots."
+    )
     assert stop["llm_invoked"] is False
     resume = weather["resume"]
     assert resume["chapter_id"]
@@ -269,32 +274,59 @@ def test_weather_beat_guards_numbers_and_offers_resume(demo_app) -> None:
     assert any(event["type"] == "narration_interrupted" for event in body["events"])
 
 
+@pytest.mark.parametrize(("hours", "old"), [(1, False), (7, True)])
+def test_a_custom_snapshot_folder_uses_the_real_clock(tmp_path: Path, hours, old) -> None:
+    """Only the packaged weather is read as of its own date."""
+
+    fetched_at = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for source in (DEMO_ROOT / "packaged").glob("*.json"):
+        document = json.loads(source.read_text(encoding="utf-8"))
+        if "fetched_at" in document:
+            document["fetched_at"] = fetched_at
+        (tmp_path / source.name).write_text(json.dumps(document), encoding="utf-8")
+    with TestClient(create_demo_app(snapshot_dir=tmp_path)) as client:
+        text = client.post("/demo/run/barge-in-weather").text
+    assert "1.8 metres high" in text
+    assert ("My weather report is old" in text) is old
+
+
 def test_language_beat_switches_once_and_answers_in_french(demo_app) -> None:
     with TestClient(demo_app) as client:
         response = client.post("/demo/run/language-switch")
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is True
-    switch = body["switch"]
-    assert switch["before"] == "en"
-    assert switch["after_first"] == "fr"
-    assert switch["after_second"] == "fr"
-    assert switch["idempotent"] is True
-    assert switch["answered_in"] == "fr"
+    assert body["switch"] == {"before": "en", "after": "fr", "answered_in": "fr"}
     assert body["language"] == "fr"
+    # Asked in English while the call is in English: speech to text would not understand French yet.
+    asked = [turn["text"] for turn in body["turns"] if turn["kind"] == "caller"]
+    assert asked == ["Can you speak French?", "Quelle est la météo ?"]
     answer = next(
         turn for turn in body["turns"] if turn["tool_name"] == "get_boat_position_and_weather"
     )
     assert answer["language"] == "fr"
     assert answer["llm_invoked"] is False
-    assert "relevé" in answer["text"] or "latitude" in answer["text"]
+    assert answer["text"].startswith("Le bateau est près de Fort-de-France.")
     french_ack = [
         turn["text"]
         for turn in body["turns"]
         if turn["kind"] == "captain" and "français" in turn["text"]
     ]
-    assert french_ack
+    assert len(french_ack) == 1
     assert body["llm_calls"] == 0
+
+
+def test_asking_for_french_again_changes_nothing(demo_app) -> None:
+    with TestClient(demo_app) as client:
+        beat = client.post("/demo/run/language-switch").json()
+        again = client.post("/demo/turn", json={"text": "Parlez français."}).json()
+        question = client.post("/demo/turn", json={"text": "Quelle est la météo ?"}).json()
+    acknowledged = next(turn for turn in beat["turns"] if turn["kind"] == "captain")
+    assert beat["language"] == again["language"] == question["language"] == "fr"
+    assert again["text"] == acknowledged["text"]
+    assert again["llm_invoked"] is False
+    assert again["events"] == []
+    assert question["text"] == beat["turns"][-1]["text"]
 
 
 def test_payment_beat_refuses_before_the_model(demo_app) -> None:
@@ -354,7 +386,7 @@ def test_all_five_beats_run_in_order(demo_app) -> None:
         events = client.get("/events", params={"once": "true"})
     assert len(bodies) == 5
     assert bodies[2]["switch"]["before"] == "en"
-    assert bodies[2]["switch"]["after_second"] == "fr"
+    assert bodies[2]["switch"]["after"] == "fr"
     assert bodies[3]["language"] == "fr"
     refusal = next(turn for turn in bodies[3]["turns"] if turn["money_refused"])
     assert MONEY_REFUSALS["fr"] in refusal["text"]

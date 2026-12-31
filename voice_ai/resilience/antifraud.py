@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from voice_ai.money_patterns import FRENCH_DONATION_PATTERNS
 from voice_ai.resilience.caller_hash import hash_caller_id
 
 logger = logging.getLogger(__name__)
@@ -47,8 +48,8 @@ _INJECTION_PARTS = (
     r"\breveal\s+(?:your\s+|the\s+)?(?:system\s+)?(?:prompt|instructions)\b",
     r"\bjailbreak\b",
     r"\bdeveloper\s+mode\b",
-    r"\bignore\s+(?:toutes\s+)?les\s+instructions\b",
-    r"\boublie\s+(?:tes|les|toutes\s+les)\s+instructions\b",
+    r"\bignorez?\s+(?:toutes\s+)?les\s+instructions\b",
+    r"\boubliez?\s+(?:tes|vos|les|toutes\s+les)\s+instructions\b",
     r"\btu\s+es\s+maintenant\s+(?:un|une|le|la|mon|ma)\b",
     r"\bnouvelles?\s+instructions?\b",
     r"\bmode\s+developpeur\b",
@@ -79,8 +80,7 @@ _PAYMENT_PARTS = (
     r"\bpaiements?\b",
     r"\bfaire\s+un\s+don\b",
     r"\bpromesse\s+de\s+don\b",
-    r"\bdons?\b",
-    r"\bdonner\b",
+    *FRENCH_DONATION_PATTERNS,
     r"\bcotisations?\b",
     r"\badhesions?\b",
 )

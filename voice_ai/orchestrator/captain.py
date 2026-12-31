@@ -62,6 +62,7 @@ from voice_ai.orchestrator.routing import (
     wants_callback,
     wants_handoff,
     wants_narration,
+    wants_pressure,
     wants_public_link,
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
@@ -70,6 +71,7 @@ from voice_ai.persona.guard import (
     BROWSER_MONEY_REFUSALS,
     MONEY_REFUSAL_ONLY,
     _fold,
+    browser_payment_request,
     guard_spoken_reply,
     is_membership_question,
     verified_expedition_facts,
@@ -329,6 +331,8 @@ class CaptainOrchestrator:
         self.anti_fraud = anti_fraud if anti_fraud is not None else AntiFraudGuard(
             salt=self._caller_salt
         )
+        # #102 replaces this after a caller asks to be forgotten.
+        self._limit_key: str | None = None
         self.sessions = sessions if sessions is not None else SessionReconnectManager(
             window_seconds=reconnect_window_seconds
         )
@@ -480,12 +484,18 @@ class CaptainOrchestrator:
         browser_call = caller_id.startswith("client:")
         if browser_call:
             sms_to = None
+        fraud_caller = self._limit_key or caller_id
         # Money requests are refused before any membership offer, even on
-        # browser calls. "Charge me ten euros for the membership" and
-        # "Débitez-moi dix euros pour l'adhésion" are refused, while
-        # "Combien coûte l'adhésion ?" still gets the offer.
-        if is_money_request(text):
-            decision = self.anti_fraud.inspect(caller_id, text)
+        # browser calls. Fee words are ignored on browser calls only, so
+        # "Combien coûte l'adhésion ?" still gets the offer, while a phone
+        # call keeps the usual payment refusal. A membership sentence that
+        # mentions a card or a bank account, or asks us to take money, is
+        # refused even when the word membership is present.
+        asks_payment = (
+            browser_payment_request(text) if browser_call else is_money_request(text)
+        )
+        if asks_payment:
+            decision = self.anti_fraud.inspect(fraud_caller, text)
             draft = self._refuse_money(
                 text,
                 call_id=call_id,
@@ -497,16 +507,16 @@ class CaptainOrchestrator:
             # "Adhésion" is a payment word for the fraud gate. Asking about it
             # is not an attempt to pay, so that turn counts for the rate limit
             # only. Strip fee words before the fraud check so "adhésion" alone
-            # doesn't block the caller.
+            # doesn't block the caller. Injection wording stays in the text.
             decision = self.anti_fraud.inspect(
-                caller_id, _MEMBERSHIP_FEE.sub(" ", _fold(text))
+                fraud_caller, _MEMBERSHIP_FEE.sub(" ", _fold(text))
             )
             draft = self._membership_line(MEMBERSHIP_OFFER) if decision.allowed else self._blocked()
         else:
-            decision = self.anti_fraud.inspect(caller_id, text)
+            decision = self.anti_fraud.inspect(fraud_caller, text)
             if not decision.allowed:
                 draft = self._blocked()
-            elif _language_only(text):
+            elif language_only_request(text):
                 draft = self._language_ack(text)
             elif (
                 duration := story_duration_preference(
@@ -1023,9 +1033,10 @@ class CaptainOrchestrator:
 
     def _tool_arguments(self, name: str, text: str) -> dict[str, Any]:
         if name == "get_boat_position_and_weather":
-            if self.snapshot_dir is None:
-                return {}
-            return {"snapshot_dir": self.snapshot_dir}
+            weather: dict[str, Any] = {"include_pressure": wants_pressure(text)}
+            if self.snapshot_dir is not None:
+                weather["snapshot_dir"] = self.snapshot_dir
+            return weather
         if name == "get_film_chapter_info":
             arguments: dict[str, Any] = {"language": self.language}
             if self.snapshot_dir is not None:
@@ -1264,7 +1275,9 @@ def _resolve_salt(caller_salt: str | None) -> tuple[str, bool]:
     return secrets.token_hex(16), False
 
 
-def _language_only(text: str) -> bool:
+def language_only_request(text: str) -> bool:
+    """True when ``text`` only asks to switch language (no tool, no money)."""
+
     if language_intent(text) is None or is_money_request(text):
         return False
     if select_tool(text) is not None:

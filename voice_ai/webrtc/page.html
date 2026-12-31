@@ -771,7 +771,7 @@
             <li data-say>Where’s the boat now?</li>
             <li data-say>What’s the next stop?</li>
             <li data-say>Tell me the story in 3 minutes</li>
-            <li lang="fr" data-say data-lang-fr="en">Parlez-vous français ?</li>
+            <li data-say>Can you speak French?</li>
           </ul>
         </div>
         <a class="offer" href="__MEMBERSHIP_URL__" target="_blank" rel="noopener noreferrer">
@@ -860,7 +860,7 @@
     const FR = {
       'Call the Captain': 'Appelez le Capitaine',
       'Berry-Mappemonde · 2027 expedition': 'Berry-Mappemonde · expédition 2027',
-      'Ask where the boat is, what’s next, or hear the story of the voyage.': 'Demandez où est le bateau, quelle est la prochaine escale, ou écoutez le récit du voyage.',
+      'Ask where the boat is, what’s next, or hear the story of the voyage.': 'Demandez la position du bateau, la prochaine escale ou le récit.',
       'Captain’s language': 'Langue du Capitaine',
       'Call mode': 'Mode d’appel',
       Chat: 'Discuter',
@@ -871,8 +871,8 @@
       'Where’s the boat now?': 'Où est le bateau en ce moment\u00a0?',
       'What’s the next stop?': 'Quelle est la prochaine escale\u00a0?',
       'Tell me the story in 3 minutes': 'Racontez-moi le voyage en 3 minutes',
-      // In French, the language chip offers the other language: English.
-      'Parlez-vous français ?': 'Do you speak English?',
+      // Speech to text listens in the call's language, so each side asks for the other in its own.
+      'Can you speak French?': 'Pouvez-vous parler anglais\u00a0?',
       'Join the association': 'Adhérer à l’association',
       '€10 a year, on HelloAsso': '10\u00a0€ par an, sur HelloAsso',
       '(opens in a new tab)': '(nouvel onglet)',
@@ -920,19 +920,14 @@
     const say = (text) => (language.dataset.value === 'fr' && FR[text]) || text;
 
     // Sets the markup strings, the tab title and the page language. The English
-    // originals are kept in data-say / data-say-label the first time round. A
-    // data-lang-fr element (the language chip) takes that language in French.
+    // originals are kept in data-say / data-say-label the first time round.
     function translateMarkup() {
       const french = language.dataset.value === 'fr';
       document.documentElement.lang = french ? 'fr' : 'en';
       document.title = say('Call the Captain');
       for (const element of document.querySelectorAll('[data-say]')) {
         element.dataset.say ||= element.textContent;
-        element.dataset.langEn ??= element.getAttribute('lang') ?? '';
         element.textContent = say(element.dataset.say);
-        const lang = french ? element.dataset.langFr : element.dataset.langEn;
-        if (lang) element.lang = lang;
-        else element.removeAttribute('lang');
       }
       for (const element of document.querySelectorAll('[data-say-label]')) {
         element.dataset.sayLabel ||= element.getAttribute('aria-label');

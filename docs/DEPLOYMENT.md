@@ -20,7 +20,7 @@ The image `CMD` is `/app/start.sh`. That script starts `python -m voice_ai.worke
 uvicorn voice_ai.orchestrator.app:create_captain_app --factory --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers
 ```
 
-That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off so the per-call WebSocket token is not written.
+That factory is the only served Captain. `voice_ai.app.main:create_app` remains a library app for `RelaySession` tests and is not the process Render starts. Access logs stay off. Uvicorn still logs the address of each `/ws` socket, so the app replaces the query in that line, with the per-call token, by `redacted`.
 
 **Do not attach a phone number until Q1, Q2, and Q3 pass.** `GET /healthz` on `create_captain_app` returns `200`. The body reports snapshot freshness and `"secrets": []`. `status` is `ok` when a snapshot directory is configured and `degraded` when it is not. Render treats any status outside `2xx`/`3xx` as a failed check (five-second budget). Confirm `200` on the commit you are about to serve, then walk the gates below.
 
@@ -34,7 +34,7 @@ Routes that do exist today:
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 - `GET /call` and `GET /webrtc/token` exist only when `WEBRTC_ENABLED` is `1`, `true`, or `yes`. Browser calls use the same Captain, TwiML App, and Conversation Relay as phone calls.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings and `PUBLIC_BASE_URL` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. Phone handoff opens a callback ticket by default.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings, `PUBLIC_BASE_URL` and `PSTN_WELCOME_MENU_NUMBER` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. Phone handoff opens a callback ticket by default.
 
 ## 1. Merge first
 
@@ -80,6 +80,7 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
 | `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
 | `CREW_DIAL_NUMBER` | Optional fixed crew destination in E.164. Leave blank or unset to keep callback notes. An invalid value also keeps callback notes and logs a warning naming the setting only |
+| `PSTN_WELCOME_MENU_NUMBER` | The Twilio number, in E.164, whose callers hear the welcome menu: 1 to chat, 2 for the story. Leave blank or unset for no menu, so every call starts directly. An invalid value also means no menu, and the startup error names the setting only |
 | `TWILIO_SMS_DAILY_CAP` | Daily cap for `TwilioSmsSender` only. The blueprint sets `50`. See [SMS](#sms) |
 | `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
 
@@ -99,7 +100,7 @@ Already set by the blueprint, not secrets:
 
 Before setting `CREW_DIAL_NUMBER` in the web service environment, enable France under **Voice → Settings → Geo Permissions** in the Twilio Console. The Captain uses the Twilio number called as the outbound caller ID and limits the transfer to the time remaining on that call. [Twilio Voice Geo Permissions](https://www.twilio.com/docs/voice/api/dialing-permissions-resources)
 
-`ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` are new `sync: false` keys. A service that already exists does not get a prompt for them: add both on the service by hand, then deploy.
+`ELEVENLABS_VOICE_ID_EN`, `ELEVENLABS_VOICE_ID_FR` and `PSTN_WELCOME_MENU_NUMBER` are new `sync: false` keys. A service that already exists does not get a prompt for them: add them on the service by hand, then deploy.
 
 Do not set `PORT`. Render injects it, and the image reads `$PORT`. Do not set `HARNESS_PROVIDER` on Render. That name is local only and defaults to `fake`.
 
@@ -226,7 +227,7 @@ This repository speaks raw Conversation Relay: the app returns `<Connect><Conver
   ```
 
   Expect `200`, then `403`. `404` on `/healthz` means stop. `200` on unsigned `/twiml` means `TWILIO_AUTH_TOKEN` is unset or the signature check is gone. Stop.
-- [ ] Place one signed call only after the two curls pass. The greeting is "Captain speaking". Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (the app redacts `token=` on its own loggers, and access logs are disabled).
+- [ ] Place one signed call only after the two curls pass. The greeting opens with "Captain speaking. I am an AI, and this call is transcribed." Hang up. Confirm the web logs do not contain the auth token or the `token=` query value (`/ws?redacted` is expected: the app redacts `token=` on its own loggers and on `uvicorn.error`, and access logs are disabled).
 
 ### Q3 — Week 6 and week 7 gate
 

@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from voice_ai.app.language import prompt_language
+
 PAGE = Path(__file__).resolve().parents[2] / "voice_ai" / "webrtc" / "page.html"
 
 # Shown as is in both languages: language codes and names, the clock, story
@@ -414,6 +416,25 @@ def test_marked_markup_is_what_the_language_switch_translates() -> None:
 
 def test_french_entries_are_translations() -> None:
     assert _translation_problems(_page()) == []
+
+
+def test_the_language_suggestion_switches_the_call() -> None:
+    """Saying the page's language chip gets the other language, from either side.
+
+    Speech to text listens in the call's current language, so each suggestion
+    has to be in the language of the page it is shown on.
+    """
+
+    page = _page()
+    chips = re.search(r'<ul class="chips"[^>]*>(.*?)</ul>', page, re.DOTALL)
+    assert chips is not None
+    assert " lang=" not in chips[1], "a suggestion is in another language than the call"
+    english = re.findall(r"<li [^>]*>([^<]+)</li>", chips[1])
+    table = _french_table(_script(page))
+    asks_french = [text for text in english if prompt_language({}, text) == "fr-FR"]
+    asks_english = [table[text] for text in english if prompt_language({}, table[text]) == "en-US"]
+    assert asks_french == ["Can you speak French?"]
+    assert asks_english == ["Pouvez-vous parler anglais\u00a0?"]
 
 
 # --- planted gaps: each must be reported ----------------------------------------------------

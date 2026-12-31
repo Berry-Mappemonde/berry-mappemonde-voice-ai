@@ -16,7 +16,7 @@ stay in the process environment. `.env.example` lists names only.
 |---|---|---|
 | Zero money by voice or DTMF | `voice_ai/persona/guard.py` `refuse_money`; `voice_ai/harness/session.py` `check_money_refusal`; `voice_ai/app/relay.py` drops `dtmf` | `tests/persona/test_guard.py`, `tests/persona/test_prompts.py`, `tests/harness/test_session.py`, `tests/app/test_relay.py`, plus Mission 2 rows below |
 | Deterministic spoken figures | `voice_ai/naviguide_ext/guard.py` `guard_spoken_reply`; `vendor/naviguide/spoken_guard.py` `filter_numbers` | `tests/naviguide_ext/test_guard.py`, `tests/test_spoken_guard.py`, `tests/harness/test_session.py` |
-| Salted SHA-256, PII-free memory | `voice_ai/resilience/caller_hash.py` `hash_caller_id`; `voice_ai/resilience/memory.py` | `tests/resilience/test_memory.py`, `tests/resilience/test_reconnect.py` on `a1d0653` |
+| Memory filed under a salted SHA-256 caller hash | `voice_ai/resilience/caller_hash.py` `hash_caller_id`; `voice_ai/resilience/memory.py` | `tests/resilience/test_memory.py`, `tests/resilience/test_reconnect.py` on `a1d0653` |
 | Anti-fraud circuit breaker | `voice_ai/resilience/antifraud.py` `AntiFraudGuard.inspect` | `tests/resilience/test_antifraud.py` on `a1d0653` |
 | `ai_transparency` flags | `voice_ai/naviguide_ext/transparency.py` `attach_ai_transparency`; vendored `vendor/naviguide/ai_transparency.py` | `tests/naviguide_ext/test_transparency.py`, `tests/naviguide/test_ai_transparency.py`, `tests/harness/test_session.py` |
 | C7 submitted-repo isolation | `voice_ai/worker/snapshot.py` `assert_public_upstream`; local reads everywhere else; `voice_ai/eval/netguard.py` | `tests/worker/test_snapshot.py`, and the Mission 2 isolation tests listed under C7 |
@@ -181,7 +181,12 @@ expects that row to fail.
 | `tests/tools/test_isolation.py::test_every_tool_summary_passes_the_number_guard` | Every Track 1 tool, on `5965720` |
 | `tests/tools/test_isolation.py::test_status_lines_contain_no_figures` | Stale/missing lines have no digits, on `5965720` |
 
-## Salted SHA-256 hashed-caller memory, with no PII
+## Memory filed under a salted SHA-256 caller hash
+
+The raw phone number is not the key and is not in the record. It is not free
+of personal data: the record holds the Captain's last reply, which can repeat
+something the caller said, such as a name. Phone numbers and email addresses
+that the code recognises are removed first; names are not.
 
 Package `voice_ai/resilience/` on `feat/va-11-resilience-memory` at
 `a1d0653` ([PR #11](https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai/pull/11)).
@@ -420,7 +425,7 @@ guardrails above.
 |---|---|---|
 | Twilio signature on `POST /twiml` | `voice_ai/app/signatures.py` `signature_is_valid`; `voice_ai/app/main.py` `_require_twilio_signature` | `tests/app/test_signatures.py` |
 | Per-call WebSocket token, single use, expiry | `voice_ai/app/relay.py` `CallTokenStore` | `tests/app/test_relay.py::test_missing_token_is_rejected`, `test_invalid_token_is_rejected`, `test_spent_token_cannot_open_a_second_socket`, `test_expired_token_is_rejected` |
-| Secret redaction in logs | `voice_ai/app/signatures.py` `redact_secrets` | `tests/app/test_signatures.py::test_redact_secrets_hides_call_tokens` |
+| Secret redaction in logs | `voice_ai/app/signatures.py` `redact_secrets` | `tests/app/test_signatures.py::test_redact_secrets_hides_call_tokens`, `tests/test_server_log.py` |
 | Crew-note and callback redaction | `voice_ai/actions/redact.py` `redact_pii`, `scrub_summary` | `tests/actions/test_handoff.py` on `8616aa8` |
 | SMS allowlist and per-call budget | `voice_ai/actions/sms.py` `ALLOWLISTED_URLS`, `DEFAULT_SMS_PER_CALL = 3` | `tests/actions/test_sms_link.py::test_non_allowlisted_urls_are_rejected`, `test_default_budget_allows_three_messages_per_call` |
 | Barge-in drops ghost tokens | `voice_ai/app/relay.py` interrupt path | `tests/app/test_barge_in_language.py::test_websocket_interrupt_drops_ghost_tokens_and_trims_history`, `tests/app/test_relay.py::test_interrupt_cancels_the_in_flight_stream` |

@@ -55,6 +55,39 @@ _WEATHER = (
     "météo",
     "le vent",
     "la houle",
+    "air pressure",
+    "atmospheric pressure",
+    "barometric pressure",
+    "barometer",
+    "pression atmosphérique",
+    "pression atmospherique",
+    "pression barométrique",
+    "pression barometrique",
+    "pression de l air",
+    "baromètre",
+    "barometre",
+)
+# Asked for inside a weather question. Alone, these words may be figurative.
+_PRESSURE = ("pressure", "barometer", "pression", "baromètre", "barometre")
+# The question must end there: "what is the pressure on the crew" is not about the air.
+_PRESSURE_QUESTIONS = (
+    re.compile(
+        r"(?:(?:and|so|um|uh|ok|okay|yes|thanks|thank you|captain|please) )*"
+        r"(?:(?:(?:can|could) you )?(?:tell|give) me )?"
+        r"(?:(?:what|how)(?: high| low)?(?: is| s| about)? )?"
+        r"(?:the )?(?:current )?pressure(?: is)?"
+        r"(?: (?:like|now|right now|at the moment|today|outside|out there|in hectopascals"
+        r"|captain|please))*"
+    ),
+    re.compile(
+        r"(?:(?:et|alors|euh|ok|oui|merci|capitaine) )*"
+        r"(?:(?:tu peux|vous pouvez|peux-tu|pouvez-vous) me (?:dire|donner) "
+        r"|(?:donne|donnez|dis|dites)[- ]moi )?"
+        r"(?:quel(?:le)? est |c est quoi )?"
+        r"(?:la )?pression(?: actuelle)?"
+        r"(?: (?:maintenant|actuellement|en ce moment|aujourd hui|dehors"
+        r"|capitaine|s il (?:te|vous) pla[iî]t))*"
+    ),
 )
 # Longer phrases first so "la rochelle" does not steal a return call.
 _STOPS = (
@@ -213,15 +246,148 @@ def select_tool(text: str) -> str | None:
         return "get_film_chapter_info"
     if _contains(folded, _EXPEDITION):
         return "get_expedition_facts"
-    if _contains(folded, _WEATHER):
+    if _contains(folded, _WEATHER) or any(
+        question.fullmatch(folded) for question in _PRESSURE_QUESTIONS
+    ):
         return "get_boat_position_and_weather"
     return None
+
+
+def wants_pressure(text: str) -> bool:
+    """True when a weather question also names the air pressure."""
+
+    return _contains(normalize_utterance(text), _PRESSURE)
 
 
 def wants_narration(text: str) -> bool:
     """True when the caller asks the Captain to tell the voyage."""
 
     return _contains(normalize_utterance(text), _NARRATION)
+
+
+# Whole utterances the open PSTN menu treats as digit 2, after accents are
+# folded. The greeting says "the expedition story" and "le récit de
+# l'expédition", so callers repeat both. Longer sentences stay on the normal
+# router.
+_MENU_STORY_UTTERANCES = frozenset(
+    {
+        "story",
+        "the story",
+        "expedition story",
+        "the expedition story",
+        "recit",
+        "le recit",
+        "recit de l expedition",
+        "le recit de l expedition",
+    }
+)
+# Longest first, so "raconte-moi" is not cut down to "raconte".
+# Polite words a caller may put around the menu word. They are matched on
+# whole words after ``_fold_accents(normalize_utterance(...))``.
+_MENU_LEADING = (
+    "tell me",
+    "racontez-moi",
+    "raconte-moi",
+    "racontez moi",
+    "raconte moi",
+    "racontez",
+    "raconte",
+    "yes",
+    "oui",
+    "okay",
+    "ok",
+)
+# Ways to ask for the menu word: "I'd like to hear the story", "Je voudrais
+# écouter le récit". They only count when nothing but the menu word is left.
+_MENU_ASKING = (
+    "i would like",
+    "i d like",
+    "i want",
+    "i ll take",
+    "can i",
+    "could i",
+    "can you",
+    "could you",
+    "let s go with",
+    "let s hear",
+    "to hear",
+    "hear",
+    "have",
+    "give me",
+    "play",
+    "je voudrais",
+    "je veux",
+    "j aimerais",
+    "je prends",
+    "donnez-moi",
+    "donne-moi",
+    "donnez moi",
+    "donne moi",
+    "ecouter",
+    "entendre",
+)
+_MENU_TRAILING = (
+    "s il vous plait",
+    "s il te plait",
+    "thank you",
+    "please",
+    "thanks",
+    "merci",
+)
+# French accents only, so this module keeps its standard-library-light imports.
+_ACCENTS = str.maketrans("àâäçéèêëîïôöùûüÿœ", "aaaceeeeiioouuuyœ")
+
+
+def _fold_accents(text: str) -> str:
+    return text.translate(_ACCENTS)
+
+
+def _strip_words(text: str, phrases: tuple[str, ...], *, leading: bool) -> str:
+    changed = True
+    while changed and text:
+        changed = False
+        for phrase in phrases:
+            if leading and (text == phrase or text.startswith(phrase + " ")):
+                text = text[len(phrase) :].strip()
+                changed = True
+                break
+            if not leading and (text == phrase or text.endswith(" " + phrase)):
+                text = text[: -len(phrase)].strip()
+                changed = True
+                break
+    return text
+
+
+def menu_selects_story(text: str) -> bool:
+    """True when an open PSTN menu should treat ``text`` as pressing 2.
+
+    The menu word is ``story``, ``the story``, ``récit``, or ``le récit``,
+    or its full name in the greeting (``the expedition story``), in any case,
+    with punctuation ignored. A polite word may wrap it:
+    "Story, please", "Tell me the story", "Le récit, s'il vous plaît",
+    "Raconte-moi le récit", "Yes please, the story". So may a plain request:
+    "I'd like the story, please", "Je voudrais écouter le récit". "What's the
+    story with the boat?" and "Tell me the story of the boat" stay on the
+    normal router.
+    """
+
+    if not isinstance(text, str):
+        return False
+    folded = _fold_accents(normalize_utterance(text))
+    # "Yes please, the story": a polite word can come first too.
+    folded = _strip_words(folded, _MENU_LEADING + _MENU_ASKING + _MENU_TRAILING, leading=True)
+    folded = _strip_words(folded, _MENU_TRAILING, leading=False)
+    return bool(folded) and folded in _MENU_STORY_UTTERANCES
+
+
+def menu_names_story(text: str) -> bool:
+    """True when ``text`` holds the menu word, in any sentence.
+
+    That is not always a choice ("What's the story with the boat?"), but the
+    caller may still want the film, so an open menu should stay open.
+    """
+
+    return _contains(_fold_accents(normalize_utterance(text)), ("story", "recit"))
 
 
 def unavailable_topic(text: str) -> bool:

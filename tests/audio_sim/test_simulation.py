@@ -108,7 +108,9 @@ def test_replay_matches_captain_tools(demo: Path) -> None:
     ]
     spoken = " ".join(cue[2] for cue in _parse_srt(_load(demo, "captain.en.srt")))
     french = " ".join(cue[2] for cue in _parse_srt(_load(demo, "captain.fr.srt")))
-    weather = get_boat_position_and_weather(snapshot_dir=default_snapshot_dir())
+    weather = get_boat_position_and_weather(
+        snapshot_dir=default_snapshot_dir(), now="2026-12-02T12:00:00Z"
+    )
     stops = get_next_stops(now="2026-12-02T12:00:00Z")
     facts = get_expedition_facts()
     assert weather.spoken["en"] in spoken
@@ -248,8 +250,11 @@ def test_subtitles_are_monotonic_and_share_a_clock(demo: Path) -> None:
         (start, end) for start, end, _text in fr_vtt
     ]
     assert en_srt[0][0] == 0
-    assert en_srt[0][2] == "Captain speaking"
+    assert en_srt[0][2] == "Captain speaking."
     assert fr_srt[0][2] == "Le capitaine à l'appareil."
+    # The opening cues say that the Captain is an AI and that the call is transcribed.
+    assert "I am an AI, and this call is transcribed." in [text for _s, _e, text in en_srt[:3]]
+    assert "Je suis une IA, et cet appel est transcrit." in [text for _s, _e, text in fr_srt[:3]]
     assert en_srt[-1][1] <= 180_000
     starts = {text: start for start, _end, text in en_srt}
     assert starts["The boat is on passage from Ajaccio to Fort-de-France."] == 15_000

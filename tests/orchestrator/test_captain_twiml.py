@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import compute_signature
+from voice_ai.app.twiml import WELCOME_GREETING
 from voice_ai.cost_guard import unavailable_twiml
 from voice_ai.orchestrator import CaptainOrchestrator
 from voice_ai.orchestrator.app import create_captain_app
@@ -50,8 +51,10 @@ def client(orchestrator: CaptainOrchestrator):
         yield test_client
 
 
-def _relay(client: TestClient) -> tuple[ElementTree.Element, dict[str, dict[str, str]]]:
-    response = client.post("/twiml", data=FORM, headers={"X-Twilio-Signature": SIGNATURE})
+def _relay(client: TestClient, **extra_form: str) -> tuple[ElementTree.Element, dict[str, dict[str, str]]]:
+    form = {**FORM, **extra_form}
+    signature = compute_signature(AUTH_TOKEN, PUBLIC_BASE_URL.rstrip("/") + "/twiml", form)
+    response = client.post("/twiml", data=form, headers={"X-Twilio-Signature": signature})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/xml")
     root = ElementTree.fromstring(response.text)
@@ -67,7 +70,7 @@ def test_twiml_uses_v4_bilingual_voices_nova3_and_hints(
 ) -> None:
     monkeypatch.setenv("ELEVENLABS_VOICE_ID_EN", EN_VOICE)
     monkeypatch.setenv("ELEVENLABS_VOICE_ID_FR", FR_VOICE)
-    relay, languages = _relay(client)
+    relay, languages = _relay(client, mode="chat")
 
     assert relay.attrib["language"] == "en-US"
     assert relay.attrib["ttsProvider"] == "ElevenLabs"
@@ -76,7 +79,7 @@ def test_twiml_uses_v4_bilingual_voices_nova3_and_hints(
     assert relay.attrib["speechModel"] == "nova-3-general"
     assert relay.attrib["hints"] == stt_hints()
     assert relay.attrib["hints"]
-    assert relay.attrib["welcomeGreeting"] == "Captain speaking"
+    assert relay.attrib["welcomeGreeting"] == WELCOME_GREETING
     assert relay.attrib["applicationReconnect"] == "true"
     assert relay.attrib["url"].startswith("wss://voice.example.com/ws?token=")
 

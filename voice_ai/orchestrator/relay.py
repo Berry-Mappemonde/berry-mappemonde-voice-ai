@@ -12,7 +12,22 @@ interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
 sentence that was actually heard, and any chunk still queued is discarded.
 A resume then starts with a short English or French cue.
 
-DTMF is ignored. No payment is taken.
+DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
+absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
+or ``le récit`` starts the film the same way digit 2 does, including a polite
+"please" / "s'il vous plaît", a leading "tell me" / "raconte-moi", or a plain
+request such as "I'd like the story" / "je voudrais le récit". The first
+spoken turn that does not start the film closes the menu, with two exceptions:
+a turn that only switches language, and a turn that names the story without
+choosing it. Those leave the menu open, and the options are repeated in the
+current language. Digits pressed while a turn is still streaming are ignored.
+Every other call ignores DTMF, except over the AI notice below. No payment is
+taken.
+
+The welcome greeting says that the Captain is an AI and that the call is
+transcribed. A caller who cuts that notice off hears it at the start of the
+Captain's next reply, again until it is heard. Film sentences queued behind an
+interrupted greeting were never played, so the film restarts at the first one.
 """
 
 from __future__ import annotations
@@ -38,7 +53,18 @@ from voice_ai.app.language import (
 )
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import install_secret_redaction
-from voice_ai.app.twiml import call_parameters, call_seconds, signed_relay_url
+from voice_ai.app.twiml import (
+    AI_DISCLOSURE_EN,
+    AI_DISCLOSURE_FR,
+    MENU_OPTIONS_EN,
+    MENU_OPTIONS_FR,
+    call_parameters,
+    call_seconds,
+    signed_relay_url,
+    use_pstn_welcome_menu,
+    welcome_greeting,
+)
+from voice_ai.cost_guard.config import FULL_NARRATION_SECONDS
 from voice_ai.cost_guard.twiml import is_e164
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.narration import NarrationState
@@ -50,6 +76,7 @@ from voice_ai.narration.pacing import (
     NarrationChunk,
     PacedNarrationStreamer,
     Sleeper,
+    SystemClock,
     estimate_spoken_seconds,
     match_utterance,
     normalize_spoken,
@@ -57,7 +84,17 @@ from voice_ai.narration.pacing import (
     resume_announcement,
 )
 from voice_ai.naviguide_ext import NO_NUMBER_FILTER, guard_spoken_reply
-from voice_ai.orchestrator.captain import CaptainOrchestrator, redact_stored_text
+from voice_ai.orchestrator.captain import (
+    CaptainOrchestrator,
+    language_only_request,
+    redact_stored_text,
+)
+from voice_ai.orchestrator.routing import (
+    menu_names_story,
+    menu_selects_story,
+    story_duration_preference,
+    wants_narration,
+)
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona.film import SpokenLine
 from voice_ai.security.signatures import signature_is_valid, signatures_required
@@ -66,12 +103,36 @@ from voice_ai.voice.glossary import normalize_lang
 logger = logging.getLogger(__name__)
 install_secret_redaction(logger)
 
+
+def _keeps_menu_open(voice: str) -> bool:
+    """True when an utterance is not a menu choice yet, so 1 and 2 must still work."""
+
+    return language_only_request(voice) or menu_names_story(voice)
+
+
+def _spoken_story_request(voice: str) -> bool:
+    """True when the normal router will start the film for this utterance."""
+
+    if wants_narration(voice):
+        return True
+    return (
+        story_duration_preference(voice, full_film_seconds=FULL_NARRATION_SECONDS)
+        is not None
+    )
+
+
 _UNAUTHORIZED_CLOSE = 1008
 _GUARD_POLL_SECONDS = 0.25
 _RECONNECT_CLOSE_CODES = frozenset({1006, 1011, 1012, 1013})
 _E164 = re.compile(r"\A\+[1-9]\d{7,14}\Z")
 CREW_TRANSFER_REASON = "crew-transfer"
 _CREW_ANNOUNCEMENT_SECONDS = 4.0
+_DISCLOSURES = {"en-US": AI_DISCLOSURE_EN, "fr-FR": AI_DISCLOSURE_FR}
+# Added to the estimated length of an intro: the voice starts late and may be slower.
+_INTRO_SLACK_SECONDS = 3.0
+# Callers talk faster than the Captain. A slower guess would place the start of a
+# long question inside a greeting that they heard to the end.
+_CALLER_WORDS_PER_MINUTE = 230.0
 
 
 @dataclass(frozen=True)
@@ -81,6 +142,7 @@ class RelayReconnect:
     deadline_at: float
     expires_at: float
     started_at: float | None = None
+    disclosure_due: bool = False
 
 
 @dataclass(repr=False, slots=True)
@@ -150,6 +212,15 @@ class CaptainRelaySession:
         self._narrating = False
         self._resume_after_answer = False
         self._resume_cue = False
+        self._welcome_menu = False
+        self._clock = clock if clock is not None else SystemClock()
+        # The greeting, or a repeated notice, until the caller reacts to it.
+        self._intro = ""
+        self._intro_at = 0.0
+        # The caller cut the AI notice off: say it before the next words.
+        self.disclosure_due = reconnect.disclosure_due if reconnect else False
+        # Part of a reply was sent, so the notice waits for the next one.
+        self._mid_reply = False
         self._words_per_minute = float(words_per_minute)
         self._pacer = PacedNarrationStreamer(clock=clock, sleeper=sleeper, window=lookahead)
         self._send_lock = asyncio.Lock()
@@ -216,6 +287,9 @@ class CaptainRelaySession:
             return
         if kind == "dtmf":
             logger.info("conversation relay dtmf received")
+            digit = message.get("digit")
+            if isinstance(digit, str) and digit.strip():
+                await self._on_dtmf(websocket, digit.strip())
             return
         if kind == "error":
             logger.warning("conversation relay session reported an error")
@@ -265,7 +339,18 @@ class CaptainRelaySession:
             initial = canonical_language(self.preferences.get("lang")) or "en-US"
             if restored and self.orchestrator.bcp47 != initial:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
-        if self.preferences.get("mode") == "chat":
+        mode = self.preferences.get("mode")
+        self._welcome_menu = use_pstn_welcome_menu(
+            called=called,
+            caller=self.caller_id,
+            mode=mode,
+            call_type=call_type,
+        )
+        if self._reconnect is None and not _reconnect_requested(message):
+            self._start_intro(
+                welcome_greeting(self.preferences.get("lang"), menu=self._welcome_menu)
+            )
+        if mode == "chat" or self._welcome_menu:
             return
         self._resume_after_answer = False
         self._resume_cue = False
@@ -291,13 +376,27 @@ class CaptainRelaySession:
         voice = message.get("voicePrompt")
         if not isinstance(voice, str) or not voice.strip():
             return
-        resume_film = self._narrating or self._resume_after_answer
+        was_narrating = self._narrating
+        over_intro = self._spoke_over_intro(voice)
+        resume_film = was_narrating or self._resume_after_answer
         self._resume_after_answer = False
         await self._cancel_stream()
+        if over_intro and was_narrating:
+            self._rewind_unheard_film()
         self._reply_unsettled = False
         requested = prompt_language(message, voice)
         if requested is not None:
             await self.switch_language(websocket, requested)
+        if self._welcome_menu and menu_selects_story(voice):
+            await self._begin_menu_story(websocket)
+            return
+        if (
+            self._welcome_menu
+            and not _spoken_story_request(voice)
+            and not _keeps_menu_open(voice)
+        ):
+            # Remember the choice even if the socket drops mid-answer.
+            self._select_menu_chat()
         prior = [dict(turn) for turn in self.orchestrator.history]
         self.orchestrator.history.append(
             {"role": "user", "content": self.orchestrator.stored_user_text(voice)}
@@ -308,6 +407,63 @@ class CaptainRelaySession:
             self._run_turn(websocket, voice, prior, generation, resume_film)
         )
 
+    async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
+        """DTMF 1 stays in chat. DTMF 2 starts the story. Other calls ignore digits.
+
+        On any call, a digit pressed over the AI notice makes it due again.
+        """
+
+        # Twilio documents ``interrupt`` for speech only, so a key is judged by time.
+        if self.notice_unheard():
+            self.disclosure_due = True
+            self._intro = ""
+            if self._narrating:
+                # The key stopped the audio, and the film queued behind it is lost.
+                await self._cancel_stream()
+                self._rewind_unheard_film()
+                # An interrupt may cancel the new task before it has started.
+                self._resume_after_answer = True
+                self._stream_task = asyncio.create_task(
+                    self._narrate(websocket, self._generation)
+                )
+                return
+        if not self._welcome_menu or self.preferences is None:
+            return
+        if self._stream_task is not None and not self._stream_task.done():
+            logger.info("dtmf digit ignored while a turn is in flight")
+            return
+        if digit == "1":
+            self._select_menu_chat()
+            token = (
+                "Je vous écoute. Que puis-je pour vous ?"
+                if self.language == "fr-FR"
+                else "I'm listening. What would you like to know?"
+            )
+            await self._send_text(websocket, self._generation, token, last=True)
+            return
+        if digit == "2":
+            await self._begin_menu_story(websocket)
+            return
+        logger.info("dtmf digit ignored")
+
+    def _select_menu_chat(self) -> None:
+        """Keep chat selected across reconnects for both speech and digit 1."""
+        self._welcome_menu = False
+        if self.preferences is not None:
+            self.preferences["mode"] = "chat"
+
+    async def _begin_menu_story(self, websocket: WebSocket) -> None:
+        """Start the film the way digit 2 does, and close the menu."""
+
+        self._welcome_menu = False
+        if self.preferences is not None:
+            self.preferences["mode"] = "story"
+        self._resume_after_answer = False
+        self._resume_cue = False
+        await self._cancel_stream()
+        generation = self._generation
+        self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+
     async def _on_interrupt(self, message: Mapping[str, object]) -> None:
         was_narrating = self._narrating
         await self._cancel_stream()
@@ -317,8 +473,12 @@ class CaptainRelaySession:
         except Exception:
             logger.debug("speech timing was not logged", exc_info=True)
         self._trim_interrupted_reply(heard)
+        after_intro = self._heard_after_intro(heard)
         if was_narrating:
-            self._rewind_narration(heard)
+            if after_intro is None:
+                self._rewind_unheard_film()
+            else:
+                self._rewind_narration(after_intro)
             self._resume_after_answer = True
             self._resume_cue = True
 
@@ -335,6 +495,7 @@ class CaptainRelaySession:
         deadline_at = self.deadline_at
         crew_transfers = self._crew_transfers
         call_usage = self._call_usage
+        announcement_seconds = self._crew_announcement_seconds()
         crew_transfer_available = (
             crew_transfers is not None
             and call_usage is not None
@@ -342,7 +503,7 @@ class CaptainRelaySession:
             and bool(self._crew_called_number)
             and self.call_id != "call"
             and deadline_at is not None
-            and deadline_at - asyncio.get_running_loop().time() >= _CREW_ANNOUNCEMENT_SECONDS + 1
+            and deadline_at - asyncio.get_running_loop().time() >= announcement_seconds + 1
             and (self._call_block_reason is None or self._call_block_reason() is None)
         )
 
@@ -365,6 +526,17 @@ class CaptainRelaySession:
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
+        menu_kept = (
+            self._welcome_menu
+            and _keeps_menu_open(voice)
+            and turn.story_duration is None
+            and not turn.start_narration
+            and not turn.crew_transfer
+        )
+        if self._welcome_menu and self.preferences is not None and not menu_kept:
+            if turn.story_duration is not None or turn.start_narration:
+                self.preferences["mode"] = "story"
+            self._welcome_menu = False
         self._ensure_current(generation)
         extra: dict[str, object] = (
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}
@@ -372,6 +544,11 @@ class CaptainRelaySession:
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
         if token:
             await self._send_text(websocket, generation, token, **extra)
+        if menu_kept:
+            # Played in another language, or missed: repeat the options. The
+            # caller may talk over them, even after a money refusal.
+            options = MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
+            await self._send_text(websocket, generation, " " + options)
         await self._send_text(websocket, generation, "", last=True, **extra)
         stored = redact_stored_text(turn.text)
         if stored.strip() and self._reply_unsettled:
@@ -382,7 +559,7 @@ class CaptainRelaySession:
         if turn.crew_transfer:
             assert deadline_at is not None and crew_transfers is not None and call_usage is not None
             # ConversationRelay does not report when the announcement finishes playing.
-            await asyncio.sleep(_CREW_ANNOUNCEMENT_SECONDS)
+            await asyncio.sleep(announcement_seconds)
             self._ensure_current(generation)
             if self._call_block_reason is not None and self._call_block_reason() is not None:
                 return
@@ -503,6 +680,93 @@ class CaptainRelaySession:
             history.append({"role": "assistant", "content": redact_stored_text(spoken)})
         self._reply_unsettled = False
 
+    def _start_intro(self, text: str) -> None:
+        self._intro = text
+        self._intro_at = self._clock.now()
+
+    def _intro_age(self) -> float:
+        return self._clock.now() - self._intro_at
+
+    def notice_unheard(self) -> bool:
+        """True while the AI notice in the current intro may still be playing."""
+
+        return bool(self._intro) and self._intro_age() < (
+            _notice_seconds(self._intro) + _INTRO_SLACK_SECONDS
+        )
+
+    def _crew_announcement_seconds(self) -> float:
+        """Time to play the transfer announcement, and the notice when it comes first."""
+
+        if not self.disclosure_due:
+            return _CREW_ANNOUNCEMENT_SECONDS
+        return _CREW_ANNOUNCEMENT_SECONDS + estimate_spoken_seconds(_DISCLOSURES[self.language])
+
+    def _spoke_over_intro(self, voice: str) -> bool:
+        """True when ``voice`` began over an intro that no ``interrupt`` ended.
+
+        Twilio does not document an ``interrupt`` for the welcome greeting. A
+        prompt arrives after the caller stops talking, so the length of what
+        they said is taken off. No slack is added: a caller who waits for the
+        greeting to end must not hear the notice again.
+        """
+
+        intro, self._intro = self._intro, ""
+        if not intro:
+            return False
+        began = self._intro_age() - estimate_spoken_seconds(
+            voice, words_per_minute=_CALLER_WORDS_PER_MINUTE
+        )
+        if began < _notice_seconds(intro):
+            self.disclosure_due = True
+        return began < estimate_spoken_seconds(intro)
+
+    def _heard_after_intro(self, utterance: str) -> str | None:
+        """Return what was heard after the greeting or a repeated notice.
+
+        ``None`` means the caller spoke before anything else was played. When the
+        notice itself was cut off, it becomes due again. The words Twilio reports
+        decide. The clock is used when it reports none, when they match nothing,
+        and to ignore a word or two that merely resemble an old intro.
+        """
+
+        intro, spoken_intro = normalize_spoken(self._intro), self._intro
+        unheard = self.notice_unheard()
+        self._intro = ""
+        heard = normalize_spoken(utterance)
+        if not intro:
+            return utterance
+        if heard.startswith(intro):
+            return heard[len(intro) :].strip() or None
+        playing = self._intro_age() < estimate_spoken_seconds(intro) + _INTRO_SLACK_SECONDS
+        if not heard:
+            if not playing:
+                return utterance
+            self.disclosure_due = self.disclosure_due or unheard
+            return None
+        # Twilio may report the greeting so far, or only its current sentence.
+        start = f" {intro}".find(f" {heard}")
+        in_film = match_utterance(heard, self._pacer.sent) is not None
+        if start < 0:
+            if in_film or self._intro_age() >= _notice_seconds(spoken_intro):
+                return utterance
+            self.disclosure_due = True
+            return None
+        if not playing and (in_film or start > 0 or heard.count(" ") < 2):
+            return utterance
+        before, notice = _notice_in(spoken_intro)
+        if start + len(heard) < len(normalize_spoken(before + notice)):
+            self.disclosure_due = True
+        return None
+
+    def _rewind_unheard_film(self) -> None:
+        """Return to the first film sentence sent since the film last started."""
+
+        narration = self.orchestrator.narration
+        if narration is None or narration.state is NarrationState.PLAYING or not self._pacer.sent:
+            return
+        first = self._pacer.sent[0]
+        narration.rewind(first.chapter_id, first.sentence_index)
+
     def _rewind_narration(self, utterance: str) -> None:
         """Move the film cursor to the sentence ``utterance`` actually reached.
 
@@ -578,6 +842,7 @@ class CaptainRelaySession:
         """Invalidate this turn, cancel the stream task, and wait until it stops."""
 
         self._generation += 1
+        self._mid_reply = False
         task = self._stream_task
         self._stream_task = None
         self._pacer.stop()
@@ -603,7 +868,15 @@ class CaptainRelaySession:
     ) -> None:
         async with self._send_lock:
             self._ensure_current(generation)
+            notice = ""
+            if self.disclosure_due and token.strip() and not self._mid_reply:
+                notice = _DISCLOSURES[self.language]
+                token = f"{notice} {token.lstrip()}"
             await websocket.send_json({"type": "text", "token": token, "last": last, **options})
+            self._mid_reply = not last and (self._mid_reply or bool(token.strip()))
+            if notice:
+                self.disclosure_due = False
+                self._start_intro(notice)
 
     async def _send_json(self, websocket: WebSocket, payload: Mapping[str, object]) -> None:
         async with self._send_lock:
@@ -623,6 +896,22 @@ def _reconnect_requested(message: Mapping[str, object]) -> bool:
     if isinstance(kind, str) and kind.strip().casefold() == "reconnect":
         return True
     return message.get("reconnect") is True
+
+
+def _notice_in(intro: str) -> tuple[str, str]:
+    """Split off what ``intro`` says before the AI notice, and the notice itself."""
+
+    for notice in _DISCLOSURES.values():
+        before, found, _after = intro.partition(notice)
+        if found:
+            return before, notice
+    return "", ""
+
+
+def _notice_seconds(intro: str) -> float:
+    """Estimated time from the start of ``intro`` to the end of its AI notice."""
+
+    return estimate_spoken_seconds("".join(_notice_in(intro)))
 
 
 def _spoken_until_interrupt(message: Mapping[str, object]) -> str:
@@ -713,6 +1002,7 @@ async def handle_captain_relay(
     call_usage: CallUsage | None,
     reconnects: dict[str, RelayReconnect],
     crew_transfers: dict[str, CrewTransfer] | None = None,
+    app_state: object | None = None,
 ) -> None:
     """Run a fresh, time-limited call for an authorised relay socket."""
 
@@ -744,44 +1034,43 @@ async def handle_captain_relay(
     session = None
     try:
         call = orchestrator.fork_call()
-        app = websocket.scope.get("app")
-        calls_list = getattr(getattr(app, "state", None), "calls", None)
-        calls_dict = getattr(getattr(app, "state", None), "_calls_by_session", None)
-        if isinstance(calls_list, list):
+        if app_state is None:
+            app_state = getattr(websocket.scope.get("app"), "state", None)
+        calls_list = getattr(app_state, "calls", None)
+        calls_dict = getattr(app_state, "_calls_by_session", None)
+        if not isinstance(calls_list, list):
+            calls_list = None
+        if not isinstance(calls_dict, dict):
+            calls_dict = None
+        if calls_list is not None:
             calls_list.append(call)
-        if isinstance(calls_dict, dict):
-            # Register with a temporary key; will be updated to call_sid in _on_setup
-            temp_key = f"pending-{id(call)}"
-            calls_dict[temp_key] = call
-        session = CaptainRelaySession(
-            call,
-            reconnect=reconnect,
-            crew_transfers=crew_transfers,
-            call_block_reason=call_block_reason,
-            call_usage=call_usage,
-            calls_registry=calls_dict if isinstance(calls_dict, dict) else None,
-        )
+        if calls_dict is not None:
+            # A temporary key until _on_setup re-keys the call by its callSid.
+            calls_dict[f"pending-{id(call)}"] = call
         interrupted = False
         try:
+            session = CaptainRelaySession(
+                call,
+                reconnect=reconnect,
+                crew_transfers=crew_transfers,
+                call_block_reason=call_block_reason,
+                call_usage=call_usage,
+                calls_registry=calls_dict,
+            )
             await websocket.accept()
             await _run_call(websocket, session, max_call_seconds, call_block_reason, call_usage)
         except WebSocketDisconnect as exc:
             interrupted = enforce_signatures and exc.code in _RECONNECT_CLOSE_CODES
             logger.info("conversation relay socket closed")
         finally:
-            await session.aclose()
-            # Forget this call. A viewer who asks for it after this gets a 404.
-            app = websocket.scope.get("app")
-            calls_list = getattr(getattr(app, "state", None), "calls", None)
-            if isinstance(calls_list, list):
-                for i, orch in enumerate(calls_list):
-                    if orch is session.orchestrator:
-                        calls_list.pop(i)
-                        break
-            if session._calls_registry is not None:
-                for key, orch in list(session._calls_registry.items()):
-                    if orch is session.orchestrator:
-                        del session._calls_registry[key]
+            try:
+                if session is not None:
+                    await session.aclose()
+                else:
+                    await call.aclose()
+            finally:
+                # An ended call leaves both registries even if closing it failed.
+                _unregister_call(call, calls_list, calls_dict)
         if (
             interrupted and not session.transfer_sent
             and session.preferences is not None and session.call_id != "call"
@@ -797,10 +1086,25 @@ async def handle_captain_relay(
                 session.deadline_at,
                 expires_at,
                 session.started_at,
+                session.disclosure_due or session.notice_unheard(),
             )
     finally:
         if session is None or not session.transfer_sent:
             call_usage.finish()
+
+
+def _unregister_call(
+    call: CaptainOrchestrator,
+    calls_list: list[CaptainOrchestrator] | None,
+    calls_dict: dict[str, CaptainOrchestrator] | None,
+) -> None:
+    """Drop ``call`` from ``app.state.calls`` and ``app.state._calls_by_session``."""
+
+    if calls_list is not None:
+        calls_list[:] = [entry for entry in calls_list if entry is not call]
+    if calls_dict is not None:
+        for key in [key for key, entry in calls_dict.items() if entry is call]:
+            del calls_dict[key]
 
 
 async def _run_call(

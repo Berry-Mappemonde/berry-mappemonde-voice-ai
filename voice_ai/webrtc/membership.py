@@ -5,7 +5,7 @@ Joining and paying happen on HelloAsso, in a tab the caller opens from
 the SMS allowlist either: phone calls keep the public pages in ``actions.sms``.
 
 The link is the one on https://berrymappemonde.org/fr/association/, and the
-price is the one on the HelloAsso page (adhésion pour une année civile,
+price is the one on the HelloAsso page (adhésion pour une année glissante,
 10 euros). Both were read on 25 December 2026. The address names the
 2026-2027 campaign: check it when the association opens a new one.
 """

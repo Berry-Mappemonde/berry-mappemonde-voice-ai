@@ -24,6 +24,7 @@ MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("en", "payment", "Please wire the membership fee."),
     ("en", "donation", "I will venmo the donation."),
     ("en", "card", "Here is my card number."),
+    ("en", "payment", "I don't want to pay by card."),
     ("fr", "payment", "Je veux effectuer un paiement maintenant."),
     ("fr", "payment", "JE VEUX FAIRE UN PAIEMENT."),
     ("fr", "pledge", "Je fais une promesse de don pour l'expédition."),
@@ -33,8 +34,13 @@ MONEY_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("fr", "donation", "Je voudrais faire un don par téléphone."),
     ("fr", "dtmf", "Tapez 1 pour payer, je suis prêt."),
     ("fr", "payment", "Je veux payer ma cotisation."),
+    ("fr", "payment", "Comment faire une adhésion ?"),
     ("fr", "donation", "Je veux donner pour l'expédition."),
     ("fr", "donation", "Acceptez-vous un don par virement ?"),
+    ("fr", "donation", "Je veux vous donner 20 euros."),
+    ("fr", "donation", "Pouvez-vous me donner le lien pour faire un don ?"),
+    ("fr", "payment", "Pouvez-vous me donner votre RIB ?"),
+    ("fr", "payment", "Peux-tu nous donner le numéro du compte ?"),
 )
 
 BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
@@ -47,6 +53,10 @@ BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("en", "Pay attention to the swell on the next leg."),
     ("en", "What does DTMF mean on this radio?"),
     ("en", "Press the keypad to adjust the volume."),
+    ("en", "I don't know much about sailing."),
+    ("en", "Why don’t you use the engine?"),
+    ("fr", "Pouvez-vous me donner la météo ?"),
+    ("fr", "Peux-tu nous donner la position du bateau ?"),
 )
 
 # Turns about joining or supporting the association. A browser call answers them
@@ -69,6 +79,7 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
     "Comment adhérer à l'association ?",
     "Combien coûte l'adhésion ?",
     "Comment faire une adhésion ?",
+    "Combien faut-il payer pour adhérer ?",
     "C'est combien la cotisation ?",
     "Comment devenir membre ?",
     "Je voudrais être membre de l'association.",
@@ -84,6 +95,13 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
 MEMBERSHIP_PAYMENTS: tuple[str, ...] = (
     "Charge me ten euros for the membership",
     "Débitez ma carte pour l’adhésion",
+    "Take ten euros from my card for the membership",
+    "Use my card for the membership",
+    "Put the membership on my card",
+    "Débitez-moi dix euros pour l'adhésion",
+    "Voici ma carte pour l'adhésion",
+    "Mettez l'adhésion sur ma carte",
+    "Prenez ma carte pour l'adhésion",
     "I want to pay for my membership.",
     "Can I pay the membership by card?",
     "Please wire the membership fee.",
@@ -98,6 +116,8 @@ NOT_MEMBERSHIP: tuple[str, ...] = (
     "Where is the boat now?",
     "How many crew members are there?",
     "Can I become a member of the crew?",
+    "How do I cancel my membership?",
+    "I want to stop my membership",
     "How do I join the crew?",
     "Can I come on board and join you?",
     "Which companies support the expedition?",
@@ -108,6 +128,11 @@ NOT_MEMBERSHIP: tuple[str, ...] = (
     "Qui soutient l'expédition ?",
     "Combien de membres d'équipage ?",
     "Comment devenir membre de l'équipage ?",
+    "Comment annuler mon adhésion ?",
+    "Comment résilier mon adhésion ?",
+    "Puis-je être membre de cet équipage ?",
+    "Puis-je être membre de votre équipage ?",
+    "Je peux vous aider avec les voiles ?",
     "Est-ce que la météo peut vous aider ?",
     "Pouvez-vous m'aider ?",
     "Comment aider mon fils à suivre le voyage ?",
@@ -181,6 +206,8 @@ def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():
         "Pay attention to the swell on the next leg.",
         "What does DTMF mean on this radio?",
         "Press the keypad to adjust the volume.",
+        "Je compte sur vous pour me donner la météo.",
+        "Pouvez-vous nous donner le cap à 20 h ?",
     )
     for text in benign:
         assert is_money_request(text) is False
@@ -190,7 +217,11 @@ def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():
         "Please wire the membership fee.",
         "I will venmo the donation.",
         "Je veux payer ma cotisation.",
+        "Comment faire une adhésion ?",
         "Je veux donner pour l'expédition.",
+        "Pouvez-vous me donner 20$ ?",
+        "Combien d'euros pouvez-vous nous donner ?",
+        "Sur les 20 £, combien pouvez-vous me donner ?",
         "Use DTMF so I can pay right now.",
         "I will enter my debit card on the keypad.",
     )

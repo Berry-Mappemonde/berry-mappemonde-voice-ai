@@ -91,7 +91,7 @@ A denied host, a subdomain of one, or a URL that contains one is refused with `U
 
 ## Offline checker
 
-`SnapshotIntegrityChecker` reads only `sea_state.json` and `grib_summary.json`. It does not create the directory and it does not write. `ok` is true only when both files are fresh: the `stale` flag is false, `fetched_at` is younger than the budget (default 6 hours, strictly less than the budget), provenance matches the allowlist, and every number is inside the table below.
+`SnapshotIntegrityChecker` reads only `sea_state.json` and `grib_summary.json`. It does not create the directory and it does not write. `ok` is true only when both files are fresh: the `stale` flag is false, `fetched_at` is younger than the budget (default 6 hours, strictly less than the budget), provenance matches the allowlist, and every number is inside the table below. This checker is an offline tool. On a call, the Captain uses `MAX_REPORT_AGE` in `voice_ai/tools/weather.py` (6 hours 15 minutes), which leaves the worker time to replace a report at the end of its cycle.
 
 | Field | Minimum | Maximum |
 | --- | --- | --- |

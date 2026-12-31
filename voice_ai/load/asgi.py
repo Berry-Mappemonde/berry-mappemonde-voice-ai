@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Self
 from urllib.parse import quote
 
+from voice_ai.app.twiml import WELCOME_GREETING
 from voice_ai.narration.events import decode_sse
 
 FRAME_TIMEOUT_S = 5.0
@@ -132,18 +133,26 @@ class InProcessSocket:
         self.frames.append(payload)
         return payload
 
+    def hear_greeting(self) -> None:
+        """Let the welcome greeting finish, then start to talk."""
+
+        self.send_json({"type": "interrupt", "utteranceUntilInterrupt": WELCOME_GREETING})
+
     async def play_until(self, sentences: int) -> None:
-        """Hear ``sentences`` film lines, then freeze the cursor."""
+        """Hear the greeting and ``sentences`` film lines, then talk over the film."""
 
         if sentences < 1:
             raise ValueError("sentences must be positive")
+        heard = [WELCOME_GREETING]
         seen = 0
         while seen < sentences:
             frame = await self.next_frame()
-            if frame.get("type") == "text" and frame.get("last") is True:
-                seen += 1
+            if frame.get("type") == "text":
+                heard.append(str(frame.get("token") or ""))
+                if frame.get("last") is True:
+                    seen += 1
             if seen >= sentences:
-                await self.interrupt_held("")
+                await self.interrupt_held(" ".join(heard))
                 return
             self.release()
 
