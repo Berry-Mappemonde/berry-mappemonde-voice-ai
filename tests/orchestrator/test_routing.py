@@ -110,3 +110,131 @@ def test_an_ordinary_weather_question_does_not_ask_for_pressure(text: str) -> No
 )
 def test_figurative_pressure_does_not_open_the_weather_tool(text: str) -> None:
     assert select_tool(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Where’s the boat now?",
+        "Wheres the boat",
+        "Where's the ship right now, please?",
+        "Where is your boat?",
+        "Hi Captain, um, where's your boat at the moment?",
+        "Can you tell me where the boat is?",
+        "Do you know where your boat is now?",
+        "Where exactly is the boat?",
+        "Where is the catamaran?",
+        "What's the boat's position?",
+        "What is the boat's current location?",
+        "The boat's position, please.",
+        "I'd like to know where the boat is.",
+        "Good morning, Captain. Where's your boat?",
+        "What's the current position of the yacht?",
+        "Can you give me the position of your boat?",
+        "Où se trouve le bateau ?",
+        "Où se trouve actuellement votre bateau ?",
+        "Où est votre bateau ?",
+        "Où est ton bateau en ce moment ?",
+        "Où est-ce que se trouve le bateau ?",
+        "Où est-ce que le bateau se trouve ?",
+        "Il est où, le bateau ?",
+        "Le bateau est où maintenant ?",
+        "Bonjour capitaine, pouvez-vous me dire où se trouve le bateau, s'il vous plaît ?",
+        "Quelle est la position actuelle du bateau ?",
+        "Quelle est la position de votre bateau ?",
+        "Je voudrais savoir où se trouve le bateau.",
+        "Est-ce que vous pouvez me dire où se trouve le bateau ?",
+        "Dites-moi où votre bateau se trouve.",
+        "C'est où, le bateau ?",
+        "C'est quoi la position de votre bateau ?",
+        "Bonsoir, où est le voilier ?",
+    ],
+)
+def test_another_way_to_ask_for_the_position(text: str) -> None:
+    assert select_tool(text) == "get_boat_position_and_weather"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What's the next port?",
+        "Next port?",
+        "What is your next port of call, Captain?",
+        "And the next port?",
+        "Can you tell me what the next port is?",
+        "What are the next ports?",
+        "Which port is next?",
+        "What's the next stopover?",
+        "What's your next destination?",
+        "How about the next port?",
+        "What's the next harbour?",
+        "Quelle est la prochaine étape ?",
+        "La prochaine étape, s'il vous plaît.",
+        "C'est quoi, la prochaine étape ?",
+        "Quelles sont les prochaines étapes du voyage ?",
+        "Quelle est l'étape suivante ?",
+        "Donnez-moi la prochaine étape.",
+        "Et la prochaine étape ?",
+        "Quel est le prochain port ?",
+        "Quel est le prochain arrêt ?",
+        "Quelle est votre prochaine destination ?",
+        "La prochaine étape, c'est où ?",
+        "La prochaine étape c'est quoi ?",
+    ],
+)
+def test_another_way_to_ask_for_the_next_stop(text: str) -> None:
+    assert select_tool(text) == "get_next_stops"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Another question about the boat.
+        "Where's the boat from?",
+        "Where's the boat... going after that?",
+        "My dad asked, where's the boat, and I didn't know.",
+        "Where's the boat going after that?",
+        "Where is your boat registered?",
+        "Where's your boat's engine?",
+        "What time is it where the boat is?",
+        "Are there sharks where the boat is?",
+        "The boat's position, how do you measure it?",
+        "Où se trouve le bateau de secours ?",
+        "Quelle heure est-il là où se trouve le bateau ?",
+        "Où est votre bateau, en hiver ?",
+        # Another "next", or another "étape".
+        "What will you do at the next port?",
+        "Do I need a visa for the next port?",
+        "What's the next step?",
+        "Quelle est la prochaine étape du projet ?",
+        "Quelle est la prochaine étape pour adhérer ?",
+        "Quelle est la prochaine étape, pour adhérer ?",
+        "J'ai rempli le formulaire. Quelle est la prochaine étape ?",
+        "Que ferez-vous à la prochaine étape ?",
+        "Combien de temps dure la prochaine étape ?",
+        "La prochaine étape, vous la redoutez ?",
+        # The Captain is an AI: where he is has no answer here yet.
+        "Where are you now?",
+        "Where are you?",
+        "Où êtes-vous ?",
+        "Où es-tu maintenant ?",
+        "What is your position?",
+    ],
+)
+def test_a_close_wording_leaves_other_questions_alone(text: str) -> None:
+    assert select_tool(text) is None
+
+
+def test_a_close_wording_takes_nothing_from_another_answer() -> None:
+    for text in (
+        "Where's the boat? I want to speak to the crew.",
+        "Where's your boat? I want to talk to someone from the crew.",
+        "What's the next port? And what's the ETA?",
+        "Where's your boat? Send me the link.",
+        "Où se trouve le bateau ? Envoyez-moi le lien.",
+        "Quelle est la prochaine étape ? Raconte-moi le voyage.",
+        "What's the next port? Tell me the story in 3 minutes.",
+        "What's the next port? Speak French please.",
+    ):
+        assert select_tool(text) is None, text
+    assert select_tool("What's the next port? Is it Halifax?") == "get_stop_details"

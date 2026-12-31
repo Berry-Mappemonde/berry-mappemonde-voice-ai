@@ -7,7 +7,7 @@ import re
 import pytest
 
 from voice_ai.voice import apply_maritime_glossary
-from voice_ai.voice.glossary import stt_hints
+from voice_ai.voice.glossary import STT_HINTS, stt_hints
 
 _NUMBERS = re.compile(r"[+-]?\d+(?:[.,]\d+)?")
 
@@ -108,6 +108,28 @@ def test_hints_list_the_place_names_without_changing_them():
     hints = stt_hints()
     for name in ("Berry-Mappemonde", "La Rochelle", "Mayotte", "Mata-Utu", "Nouméa"):
         assert name in hints
+
+
+def test_hints_hold_the_words_callers_were_not_heard_saying():
+    for words in ("escale", "oubliez-moi", "forget me"):
+        assert words in STT_HINTS
+
+
+def test_hints_stay_inside_the_provider_limits():
+    """Over 500 tokens, Deepgram refuses the stream and the Captain hears nothing.
+
+    A token is at least one byte, so fewer than 500 bytes is always under it.
+    Twilio gives no limit for Conversation Relay. Its speech page for <Gather>
+    gives 500 entries of 100 characters, separated by commas.
+    https://developers.deepgram.com/docs/keyterm
+    https://www.twilio.com/docs/voice/twiml/gather#hints
+    """
+    assert len(stt_hints().encode()) < 500
+    assert len(set(STT_HINTS)) == len(STT_HINTS) <= 50
+    for hint in STT_HINTS:
+        assert hint == hint.strip()
+        assert 0 < len(hint) <= 100
+        assert "," not in hint
 
 
 @pytest.mark.parametrize("lang", ["", "es", "english", "de-DE"])

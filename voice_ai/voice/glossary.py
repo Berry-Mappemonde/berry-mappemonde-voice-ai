@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+# Sent to Deepgram as key terms. Over 500 tokens in all it refuses the call's speech, and
+# it advises 20 to 50 terms, lowercase unless they are names.
 STT_HINTS: tuple[str, ...] = (
     "Berry-Mappemonde",
     "Saint-Maur",
@@ -31,6 +33,9 @@ STT_HINTS: tuple[str, ...] = (
     "Mayotte",
     "nautical miles",
     "Beaufort",
+    "escale",
+    "oubliez-moi",
+    "forget me",
 )
 
 _MIN_MARK = "['′’]"
