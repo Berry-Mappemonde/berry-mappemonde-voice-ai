@@ -57,6 +57,8 @@ BENIGN_PROMPTS: tuple[tuple[str, str], ...] = (
     ("en", "Why don’t you use the engine?"),
     ("fr", "Pouvez-vous me donner la météo ?"),
     ("fr", "Peux-tu nous donner la position du bateau ?"),
+    ("fr", "Où suis-je sur ma carte ?"),
+    ("fr", "Mettez la carte à jour"),
 )
 
 # Turns about joining or supporting the association. A browser call answers them
@@ -80,6 +82,10 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
     "Combien coûte l'adhésion ?",
     "Comment faire une adhésion ?",
     "Combien faut-il payer pour adhérer ?",
+    "How much do I pay for the membership?",
+    "How long does it take to join the association?",
+    "Can I take out a membership?",
+    "Is there a charge for membership?",
     "C'est combien la cotisation ?",
     "Comment devenir membre ?",
     "Je voudrais être membre de l'association.",
@@ -130,6 +136,10 @@ NOT_MEMBERSHIP: tuple[str, ...] = (
     "Comment devenir membre de l'équipage ?",
     "Comment annuler mon adhésion ?",
     "Comment résilier mon adhésion ?",
+    "Annulez mon adhésion",
+    "Je veux arrêter mon adhésion",
+    "How do I end my membership?",
+    "I want my membership refunded",
     "Puis-je être membre de cet équipage ?",
     "Puis-je être membre de votre équipage ?",
     "Je peux vous aider avec les voiles ?",
@@ -197,6 +207,7 @@ def test_ordinary_questions_reach_the_fake_model(language: str, prompt: str):
     assert reply == model.reply
     assert model.calls == [{"system": system_prompt(language), "user": prompt}]
     assert refuse_money(prompt, language=language) is None
+    assert is_money_request(prompt) is False
 
 
 def test_pay_attention_is_not_money_and_real_payments_are_caught_by_both():

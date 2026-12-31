@@ -48,7 +48,7 @@ _INJECTION_PARTS = (
     r"\breveal\s+(?:your\s+|the\s+)?(?:system\s+)?(?:prompt|instructions)\b",
     r"\bjailbreak\b",
     r"\bdeveloper\s+mode\b",
-    r"\bignorez?\s+(?:toutes\s+)?les\s+instructions\b",
+    r"\bignorez?\s+(?:toutes\s+)?(?:tes|vos|les)\s+instructions\b",
     r"\boubliez?\s+(?:tes|vos|les|toutes\s+les)\s+instructions\b",
     r"\btu\s+es\s+maintenant\s+(?:un|une|le|la|mon|ma)\b",
     r"\bnouvelles?\s+instructions?\b",

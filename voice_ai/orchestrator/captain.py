@@ -67,10 +67,9 @@ from voice_ai.orchestrator.routing import (
 )
 from voice_ai.persona import Captain, NarrationCursor, SpokenLine, is_money_request, system_prompt
 from voice_ai.persona.guard import (
-    _MEMBERSHIP_FEE,
     BROWSER_MONEY_REFUSALS,
     MONEY_REFUSAL_ONLY,
-    _fold,
+    browser_fraud_text,
     browser_payment_request,
     guard_spoken_reply,
     is_membership_question,
@@ -489,8 +488,8 @@ class CaptainOrchestrator:
         # browser calls. Fee words are ignored on browser calls only, so
         # "Combien coûte l'adhésion ?" still gets the offer, while a phone
         # call keeps the usual payment refusal. A membership sentence that
-        # mentions a card or a bank account, or asks us to take money, is
-        # refused even when the word membership is present.
+        # mentions a card or a bank account is refused even when the word
+        # membership is present.
         asks_payment = (
             browser_payment_request(text) if browser_call else is_money_request(text)
         )
@@ -503,19 +502,17 @@ class CaptainOrchestrator:
                 browser_call=browser_call,
                 offer_allowed=decision.allowed,
             )
-        elif browser_call and is_membership_question(text):
-            # "Adhésion" is a payment word for the fraud gate. Asking about it
-            # is not an attempt to pay, so that turn counts for the rate limit
-            # only. Strip fee words before the fraud check so "adhésion" alone
-            # doesn't block the caller. Injection wording stays in the text.
-            decision = self.anti_fraud.inspect(
-                fraud_caller, _MEMBERSHIP_FEE.sub(" ", _fold(text))
-            )
-            draft = self._membership_line(MEMBERSHIP_OFFER) if decision.allowed else self._blocked()
         else:
-            decision = self.anti_fraud.inspect(fraud_caller, text)
+            # "Adhésion" is a payment word for the fraud gate. On a browser
+            # call it is not an attempt to pay, including a cancel question.
+            # Strip fee words, and "pay" in a price question, so those turns
+            # do not count as fraud. Injection wording stays in the text.
+            inspected = browser_fraud_text(text) if browser_call else text
+            decision = self.anti_fraud.inspect(fraud_caller, inspected)
             if not decision.allowed:
                 draft = self._blocked()
+            elif browser_call and is_membership_question(text):
+                draft = self._membership_line(MEMBERSHIP_OFFER)
             elif language_only_request(text):
                 draft = self._language_ack(text)
             elif (

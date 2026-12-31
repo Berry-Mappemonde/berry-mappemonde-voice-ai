@@ -20,12 +20,14 @@ MEMBERSHIP_PRICE_EUR = 10
 # Spoken on a browser call. ``/call`` always shows the link, so "on this page" holds.
 MEMBERSHIP_OFFER: dict[str, str] = {
     "en": (
-        "With pleasure. You can join the association on HelloAsso, "
-        f"for {MEMBERSHIP_PRICE_EUR} euros a year. The link is on this page."
+        "You can join the association on HelloAsso, "
+        f"for {MEMBERSHIP_PRICE_EUR} euros a year. The link is on this page. "
+        "I can't take any payment on this call."
     ),
     "fr": (
-        "Avec plaisir. Vous pouvez adhérer à l'association sur HelloAsso, "
-        f"pour {MEMBERSHIP_PRICE_EUR} euros par an. Le lien est sur cette page."
+        "Vous pouvez adhérer à l'association sur HelloAsso, "
+        f"pour {MEMBERSHIP_PRICE_EUR} euros par an. Le lien est sur cette page. "
+        "Je ne prends aucun paiement pendant cet appel."
     ),
 }
 # "Send me the link" on a browser call, which has no phone number to text.
