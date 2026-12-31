@@ -231,7 +231,14 @@ class BackgroundJsonMemoryStore(JsonMemoryStore):
 
     ``load`` and ``forget`` still use the disk in the calling thread. ``load``
     sees a record that is waiting. ``forget`` drops it, then deletes on disk
-    after any write in progress, so a late write cannot bring a caller back.
+    after any write in progress. A save that arrives during that delete is
+    dropped too, so a late write cannot bring a caller back.
+
+    A failed write is not put back in the waiting map. Retrying at once would
+    spin while the disk stays full, and ``close`` would wait on that loop. The
+    next successful save writes the newest record. If the call ends on the
+    failed answer, that last record is lost, as it was when the write ran on
+    the call loop.
     """
 
     def __init__(
@@ -261,6 +268,14 @@ class BackgroundJsonMemoryStore(JsonMemoryStore):
         with self._waiting_lock:
             self._waiting.pop(digest, None)
         super().forget(digest)
+
+    def _delete(self, caller_hash: str) -> None:
+        try:
+            super()._delete(caller_hash)
+        finally:
+            # Still under ``_lock``: a save that came during the deletion goes too.
+            with self._waiting_lock:
+                self._waiting.pop(caller_hash, None)
 
     def close(self) -> None:
         """Write the waiting records, for at most ``_CLOSE_SECONDS``."""
@@ -305,6 +320,7 @@ class BackgroundJsonMemoryStore(JsonMemoryStore):
                         }
                     )
                 except Exception as exc:  # noqa: BLE001 - the error text can contain the path
+                    # The batch is left out of ``_waiting`` on purpose: see the class docstring.
                     logger.error("conversation memory not saved (%s)", type(exc).__name__)
                 else:
                     logger.info("conversation memory saved")

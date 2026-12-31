@@ -105,6 +105,22 @@ def test_a_forgotten_caller_does_not_come_back(
     assert _on_disk(store, ada) is None
     assert _on_disk(store, bob) == "Also waiting."
 
+    # A save that arrives while forget is deleting on disk must not restore the caller.
+    _save(store, ada, "Saved again.")
+    store.close()
+    assert _on_disk(store, ada) == "Saved again."
+    disk.stall()
+    forgetting = threading.Thread(target=store.forget, args=(ada,))
+    forgetting.start()
+    assert disk.writing.wait(timeout=5)
+    _save(store, ada, "During the delete.")
+    disk.answer()
+    forgetting.join(timeout=5)
+    assert not forgetting.is_alive()
+    store.close()
+    assert store.load(ada) is None
+    assert _on_disk(store, ada) is None
+
 
 def test_forget_raises_when_the_disk_fails(
     store: BackgroundJsonMemoryStore, disk: MemoryDisk, ada: str
