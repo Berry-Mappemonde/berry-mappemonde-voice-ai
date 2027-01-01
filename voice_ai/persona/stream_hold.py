@@ -63,7 +63,10 @@ def _open_figure_start(text: str) -> int | None:
 
 
 def _sentence_start(text: str, index: int) -> int:
-    """Start of the sentence that contains ``index``. ``38.7`` and ``Aug. 19`` are not splits."""
+    """Start of the sentence that contains ``index``.
+
+    ``38.7``, ``15. 05`` and ``Aug. 19`` are not splits.
+    """
 
     boundary = 0
     cursor = 0
@@ -71,13 +74,7 @@ def _sentence_start(text: str, index: int) -> int:
     while cursor < limit:
         char = text[cursor]
         if char in ".!?…":
-            decimal = (
-                char == "."
-                and cursor > 0
-                and cursor + 1 < len(text)
-                and text[cursor - 1].isdigit()
-                and text[cursor + 1].isdigit()
-            )
+            decimal = char == "." and _figures_around_point(text, cursor)
             if not decimal and not closes_a_short_month(text, cursor):
                 nxt = cursor + 1
                 while nxt < len(text) and text[nxt].isspace():
@@ -88,3 +85,18 @@ def _sentence_start(text: str, index: int) -> int:
                 continue
         cursor += 1
     return boundary
+
+
+def _figures_around_point(text: str, index: int) -> bool:
+    """True when a figure sits on both sides of the point, with or without a space.
+
+    A point after a figure, with nothing but space after it, can still become
+    ``15.5`` or ``15. 05``. The sentence stays open until the next token arrives.
+    """
+
+    if index == 0 or not text[index - 1].isdigit():
+        return False
+    cursor = index + 1
+    while cursor < len(text) and text[cursor].isspace():
+        cursor += 1
+    return cursor == len(text) or text[cursor].isdigit()

@@ -79,13 +79,18 @@ _LATER_YEAR = re.compile(r"20(?:2[7-9]|[3-9]\d)")
 _DISTANCE = re.compile(r"(?:nautical|miles?|milles?|nm|km|kilomet\w*|met\w*|m)")
 # "from 14 to 17 July", "le 14 ou le 15 juillet", "July the 14th"
 _BETWEEN_DAYS = {"of", "the", "to", "and", "or", "le", "du", "au", "et", "ou"}
-# A year may be written, or left out. The separator may be a slash or a dash,
-# and a preposition is not required: "15/05", "15-05" and "05/15" are dates.
+# A year may be written, or left out. Spaces may sit around the separator, and
+# the separator may be a slash, a dash, or one of their Unicode forms.
+# "15/05", "15 - 05", "15–05" and "05/15" are dates. A point is a date only
+# when a space follows it, as in "15. 05": "15.05" stays a figure.
+_FIGURE_SEP = r"[-/\u2010-\u2015\u2212\u2044\uff0f]"
+_YEAR_SEP = r"[-/.\u2010-\u2015\u2212\u2044\uff0f]"
 _IN_FIGURES = re.compile(
     r"(?<!\d)(?:"
-    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|"
-    r"\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|"
-    r"\d{1,2}[-/]\d{1,2}"
+    rf"\d{{4}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}|"
+    rf"\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{4}}|"
+    rf"\d{{1,2}}\s*{_FIGURE_SEP}\s*\d{{1,2}}|"
+    r"\d{1,2}\.\s+\d{1,2}"
     r")(?!\d)"
 )
 _RECORDED = re.compile(r'"(\d{4}-\d\d-\d\d)"')

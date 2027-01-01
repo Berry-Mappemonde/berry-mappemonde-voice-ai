@@ -136,8 +136,9 @@ keeps "19 August 2027". `gives_unrecorded_date` in `voice_ai/persona/dates.py`
 reads the date whole, in English and in French. A month, a date in figures,
 or a year from 2027 on is kept only when a fact of the answer records that
 date as `YYYY-MM-DD`. A date in figures is read with or without the year,
-with a slash or a dash, and with or without a preposition: `15/05`, `15-05`
-and `05/15` are dates. The planned departure date is recorded too, but only
+with a slash or a dash, with or without spaces, and with or without a
+preposition: `15/05`, `15-05`, `15 / 05`, `15–05` and `05/15` are dates.
+`15. 05` is a date as well. The planned departure date is recorded too, but only
 the approved conditional sentences may give it. A refused date takes its
 sentence with it. If nothing else is left, the caller hears:
 
