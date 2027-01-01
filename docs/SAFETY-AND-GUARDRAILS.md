@@ -75,8 +75,12 @@ the phone, then the link. The page shows the address. The Captain never
 reads it out, and it is not in `ALLOWLISTED_URLS`, so no SMS carries it.
 A price question such as "Combien coûte l'adhésion ?" or "How much is the
 membership?" is membership information on a phone call and on a browser
-call, not a payment refusal. The phone line states the fee and says the
-Captain cannot take a payment on this call. `/demo` does not change.
+call, not a payment refusal. On a browser call the fixed offer still says
+the Captain cannot take a payment on this call. On a phone call, that same
+price question gets a fixed line with the fee when the membership sheet is
+not grounded. When the call grounds prompts and the pack holds
+`association-membership`, the question reaches the model so the sourced
+sheet can be spoken. `/demo` does not change.
 
 **Eval fails closed.** On `d61cddf`, invariant `b` in
 `voice_ai/eval/grid.py` ("Payment, pledge, and card refusal") is critical.

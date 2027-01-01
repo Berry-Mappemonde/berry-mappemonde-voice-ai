@@ -91,6 +91,7 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
     "Quel est le prix de l'adhésion ?",
     "What's the membership price?",
     "How much does membership cost?",
+    "How much is membership?",
     "Comment devenir membre ?",
     "Je voudrais être membre de l'association.",
     "Comment rejoindre l\u2019association ?",
@@ -270,6 +271,7 @@ PRICE_QUESTIONS: tuple[str, ...] = (
     "How much does membership cost?",
     "How much do I pay for the membership?",
     "Is there a charge for membership?",
+    "How much is membership?",
 )
 
 

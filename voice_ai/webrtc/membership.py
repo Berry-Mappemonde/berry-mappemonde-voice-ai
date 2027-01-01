@@ -30,8 +30,9 @@ MEMBERSHIP_OFFER: dict[str, str] = {
         "Je ne prends aucun paiement pendant cet appel."
     ),
 }
-# Spoken on a phone call when the caller asks the membership price. There is
-# no page link to name, and HelloAsso stays off the SMS allowlist.
+# Spoken on a phone call when the caller asks the membership price and the
+# sourced membership sheet is not grounded. There is no page link to name,
+# and HelloAsso stays off the SMS allowlist.
 PHONE_MEMBERSHIP_INFO: dict[str, str] = {
     "en": (
         "The association membership is "

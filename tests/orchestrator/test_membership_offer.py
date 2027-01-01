@@ -13,6 +13,8 @@ from tests.orchestrator.conftest import AUTH_TOKEN, CALL_ID, CALLER_ID, PUBLIC_B
 from voice_ai.app.signatures import compute_signature
 from voice_ai.narration import CallEvent
 from voice_ai.narration.events import CALL_EVENT_TYPES
+from voice_ai.offline_pack import OfflineKnowledgeRetriever
+from voice_ai.offline_pack.dataset import KnowledgePassage
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
 from voice_ai.persona import MONEY_REFUSALS, system_prompt
 from voice_ai.persona.guard import BROWSER_MONEY_REFUSALS, MONEY_REFUSAL_ONLY
@@ -58,6 +60,7 @@ PRICE_QUESTIONS = [
     ("fr", "C'est combien la cotisation ?"),
     ("fr", "Quel est le prix de l'adhésion ?"),
     ("fr", "Combien faut-il payer pour adhérer ?"),
+    ("en", "How much is membership?"),
 ]
 PAYMENT_REQUESTS = [
     ("en", "Bill me for the membership"),
@@ -312,6 +315,45 @@ async def test_a_phone_caller_gets_the_same_answers_as_before(orchestrator):
     assert card.text.startswith(MONEY_REFUSALS["en"])
 
 
+def _pack_has_membership_sheet(orchestrator: CaptainOrchestrator) -> bool:
+    try:
+        orchestrator.retriever.passage("association-membership")
+    except KeyError:
+        return False
+    return True
+
+
+@pytest.mark.asyncio
+async def test_a_grounded_phone_price_question_uses_the_sheet_when_the_pack_has_one(
+    orchestrator, fake_llm
+):
+    # The phone app grounds prompts. Without the sheet, the fixed line is the
+    # membership information. With the sheet, the question reaches the model.
+    orchestrator.ground_prompts = True
+    orchestrator.switch_language("en")
+    english = await _ask(orchestrator, "How much is membership?", CALLER_ID)
+    assert english.money_refused is False
+    assert english.fraud_allowed is True
+    orchestrator.switch_language("fr")
+    french = await _ask(orchestrator, "Combien coûte l'adhésion ?", CALLER_ID)
+    assert french.money_refused is False
+    assert french.fraud_allowed is True
+    if _pack_has_membership_sheet(orchestrator):
+        sheet = orchestrator.retriever.passage("association-membership")
+        assert english.llm_invoked is True
+        assert french.llm_invoked is True
+        assert sheet.text_en in fake_llm.calls[0]["system"]
+        assert sheet.text_fr in fake_llm.calls[1]["system"]
+        assert english.text != PHONE_MEMBERSHIP_INFO["en"]
+        assert french.text != PHONE_MEMBERSHIP_INFO["fr"]
+    else:
+        assert english.text == PHONE_MEMBERSHIP_INFO["en"]
+        assert french.text == PHONE_MEMBERSHIP_INFO["fr"]
+        assert english.llm_invoked is False
+        assert french.llm_invoked is False
+        assert fake_llm.calls == []
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("language", "text"), PRICE_QUESTIONS)
 async def test_a_price_question_gets_membership_information_on_phone_and_browser(
@@ -368,6 +410,88 @@ async def test_repeated_phone_price_questions_are_not_fraud_attempts(orchestrato
         assert turn.fraud_allowed is True
     turn = await _ask(orchestrator, "Où est le bateau ?", CALLER_ID)
     assert turn.fraud_allowed is True
+
+
+def _membership_sheet() -> KnowledgePassage:
+    return KnowledgePassage(
+        id="association-membership",
+        topic="expedition",
+        title_en="Association membership",
+        title_fr="Adhésion à l'association",
+        text_en=(
+            "The association membership is ten euros for one rolling year. "
+            "Payment is not taken by phone."
+        ),
+        text_fr=(
+            "L'adhésion à l'association coûte dix euros pour une année glissante. "
+            "Le paiement ne se fait pas par téléphone."
+        ),
+        keywords_en=("membership", "association"),
+        keywords_fr=("adhesion", "cotisation", "association"),
+        facts={},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "How much is membership?"),
+        ("en", "How much is the membership?"),
+        ("fr", "Combien coûte l'adhésion ?"),
+        ("fr", "Combien coûte l’adhésion ?"),
+    ],
+)
+async def test_a_grounded_phone_price_question_reaches_the_membership_sheet(
+    orchestrator, fake_llm, language, text
+):
+    sheet = _membership_sheet()
+    orchestrator.retriever = OfflineKnowledgeRetriever((sheet,))
+    orchestrator.ground_prompts = True
+    orchestrator.switch_language(language)
+    turn = await _ask(orchestrator, text, CALLER_ID)
+    spoken = getattr(sheet, f"text_{language}")
+    assert turn.money_refused is False
+    assert turn.fraud_allowed is True
+    assert turn.llm_invoked is True
+    assert fake_llm.calls
+    assert spoken in fake_llm.calls[0]["system"]
+    assert turn.text != PHONE_MEMBERSHIP_INFO[language]
+    assert "HelloAsso" not in turn.text
+    assert turn.sms is None
+    assert _offers(orchestrator) == []
+
+
+@pytest.mark.asyncio
+async def test_a_grounded_sheet_does_not_weaken_payment_or_the_browser_offer(
+    orchestrator, fake_llm
+):
+    sheet = _membership_sheet()
+    orchestrator.retriever = OfflineKnowledgeRetriever((sheet,))
+    orchestrator.ground_prompts = True
+    orchestrator.switch_language("en")
+    billed = await _ask(orchestrator, "Bill me for the membership", CALLER_ID)
+    assert billed.money_refused is True
+    assert billed.text.startswith(MONEY_REFUSALS["en"])
+    assert fake_llm.calls == []
+    orchestrator.switch_language("fr")
+    debited = await _ask(orchestrator, "Débitez mon compte", CALLER_ID)
+    assert debited.money_refused is True
+    assert debited.text.startswith(MONEY_REFUSALS["fr"])
+    levied = await _ask(orchestrator, "Prélevez dix euros pour l'adhésion", CALLER_ID)
+    assert levied.money_refused is True
+    browser = await _ask(orchestrator, "Combien coûte l'adhésion ?")
+    assert browser.text == MEMBERSHIP_OFFER["fr"]
+    assert "Je ne prends aucun paiement pendant cet appel." in browser.text
+    assert browser.llm_invoked is False
+    mapped = await _ask(orchestrator, "Où suis-je sur ma carte ?", CALLER_ID)
+    assert mapped.money_refused is False
+    updated = await _ask(orchestrator, "Mettez la carte à jour", CALLER_ID)
+    assert updated.money_refused is False
+    cancelled = await _ask(orchestrator, "Comment résilier mon adhésion ?", CALLER_ID)
+    assert cancelled.money_refused is True
+    refunded = await _ask(orchestrator, "I want my membership refunded", CALLER_ID)
+    assert PHONE_MEMBERSHIP_INFO["en"] not in refunded.text
 
 
 @pytest.mark.asyncio

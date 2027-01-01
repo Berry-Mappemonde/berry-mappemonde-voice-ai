@@ -517,7 +517,10 @@ class CaptainOrchestrator:
                 draft = self._blocked()
             elif browser_call and is_membership_question(text):
                 draft = self._membership_line(MEMBERSHIP_OFFER)
-            elif price_question:
+            elif price_question and not self._grounded_membership_sheet():
+                # Without the sourced sheet, the fixed line is the membership
+                # information. When the sheet can be grounded, the question
+                # reaches the model so that sheet can be spoken.
                 draft = self._phone_membership_info()
             elif language_only_request(text):
                 draft = self._language_ack(text)
@@ -716,6 +719,17 @@ class CaptainOrchestrator:
             transparency=transparency,
             model_transparency=transparency,
         )
+
+    def _grounded_membership_sheet(self) -> bool:
+        """True when this call can put the association membership sheet in the prompt."""
+
+        if not self.ground_prompts:
+            return False
+        try:
+            self.retriever.passage("association-membership")
+        except KeyError:
+            return False
+        return True
 
     def _phone_membership_info(self) -> _Draft:
         """Speak the membership price on a phone call. No page card is shown."""
