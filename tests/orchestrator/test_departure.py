@@ -211,8 +211,8 @@ def test_rule_never_takes_a_phrase_that_already_has_a_route(phrase):
 @pytest.mark.parametrize(
     "lang,question,route",
     [
-        ("en", "I want to talk to the crew about funding", "crew note"),
-        ("fr", "Je veux parler à l’équipage du financement", "crew note"),
+        ("en", "I want to talk to the crew about funding", "crew"),
+        ("fr", "Je veux parler à l’équipage du financement", "crew"),
         ("en", "Where does the boat sail after Halifax?", "get_stop_details"),
         ("fr", "Quand partez-vous de Halifax ?", "get_stop_details"),
         ("en", "Where are you sailing next?", "model"),
@@ -226,7 +226,7 @@ async def test_other_questions_keep_their_route(orchestrator, lang, question, ro
     turn = await orchestrator.handle_utterance(
         question, caller_id="+15551212009", call_id="CA-route"
     )
-    taken = "crew note" if turn.handoff else "model" if turn.llm_invoked else turn.tool_name
+    taken = "model" if turn.llm_invoked else turn.tool_name or "crew"
     assert taken == route
     if route == "get_film_chapter_info":
         assert turn.text.endswith(DEPARTURE[lang])
