@@ -65,7 +65,7 @@ def _open_figure_start(text: str) -> int | None:
 def _sentence_start(text: str, index: int) -> int:
     """Start of the sentence that contains ``index``.
 
-    ``38.7``, ``15. 05`` and ``Aug. 19`` are not splits.
+    ``38.7``, ``15. 05``, ``15 . 05`` and ``Aug. 19`` are not splits.
     """
 
     boundary = 0
@@ -88,13 +88,17 @@ def _sentence_start(text: str, index: int) -> int:
 
 
 def _figures_around_point(text: str, index: int) -> bool:
-    """True when a figure sits on both sides of the point, with or without a space.
+    """True when a figure sits on both sides of the point, with or without spaces.
 
     A point after a figure, with nothing but space after it, can still become
-    ``15.5`` or ``15. 05``. The sentence stays open until the next token arrives.
+    ``15.5``, ``15. 05`` or ``15 . 05``. The sentence stays open until the next
+    token arrives.
     """
 
-    if index == 0 or not text[index - 1].isdigit():
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isspace():
+        cursor -= 1
+    if cursor < 0 or not text[cursor].isdigit():
         return False
     cursor = index + 1
     while cursor < len(text) and text[cursor].isspace():

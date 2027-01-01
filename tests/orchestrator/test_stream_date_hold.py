@@ -49,7 +49,14 @@ YEARLESS_FIGURES = (
     ("en", "We leave 15⁄05."),
     ("en", "We leave 15／05."),
     ("en", "We leave 15. 05."),
+    ("en", "We leave 15 . 05."),
+    ("en", "We leave on 15 . 05."),
+    ("en", "We leave 15 .05."),
     ("fr", "Nous partons 15. 05."),
+    ("fr", "Nous partons 15 . 05."),
+    ("fr", "Nous partons le 15 . 05."),
+    ("fr", "Nous partons 15 .05."),
+    ("en", "We leave 15∕05."),
     ("en", "We leave 15\u00a0/\u00a005."),
 )
 WHEN = {"en": "When will you be in Nova Scotia?", "fr": "Quand serez-vous en Nouvelle-Écosse ?"}
@@ -67,6 +74,8 @@ def test_an_open_date_holds_its_sentence() -> None:
     assert releasable_prefix("Hello. We arrive on Aug. ") == "Hello. "
     assert releasable_prefix("We leave 15. ", whole_sentences=True) == ""
     assert releasable_prefix("We leave 15. 05.", whole_sentences=True) == ""
+    assert releasable_prefix("We leave 15 . ", whole_sentences=True) == ""
+    assert releasable_prefix("We leave 15 . 05.", whole_sentences=True) == ""
     assert releasable_prefix("We march to the harbour ") == "We march to the harbour "
     assert releasable_prefix("There are 19 stopovers ") == "There are 19 stopovers "
     assert releasable_prefix("We sail on", whole_sentences=True) == ""
@@ -91,7 +100,7 @@ async def test_a_yearless_numeric_date_is_refused_in_the_turn_text(lang, reply) 
     assert turn.llm_invoked
     assert turn.guard.text == DATE_REFUSAL[lang]
     assert reply not in turn.text
-    for written in ("15/05", "15-05", "05/15", "15 / 05", "15 - 05", "15. 05"):
+    for written in ("15/05", "15-05", "05/15", "15 / 05", "15 - 05", "15. 05", "15 . 05", "15 .05"):
         assert written not in turn.text
 
 
@@ -102,7 +111,7 @@ async def test_a_yearless_numeric_date_is_refused_in_the_stream(lang, reply, pie
     tokens = re.findall(pieces, reply)
     spoken = "".join(await _speak(OTHER[lang], tokens, lang))
     assert not _PART_OF_A_DATE.search(spoken)
-    for written in ("15/05", "15-05", "05/15", "15 / 05", "15 - 05", "15. 05"):
+    for written in ("15/05", "15-05", "05/15", "15 / 05", "15 - 05", "15. 05", "15 . 05", "15 .05"):
         assert written not in spoken
     # After a question about time, the caller hears a whole sentence.
     assert await _speak(WHEN[lang], tokens, lang) == [DATE_REFUSAL[lang]]

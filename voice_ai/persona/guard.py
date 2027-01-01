@@ -629,7 +629,7 @@ def _drop_misframed(text: str) -> tuple[str, int]:
 def _spoken_sentences(text: str) -> list[str]:
     """Split on sentence punctuation.
 
-    A point between figures is not a split, even with a space, nor the one in "Aug. 19".
+    A point between figures is not a split, even with spaces around it, nor the one in "Aug. 19".
     """
 
     parts: list[str] = []
@@ -665,9 +665,12 @@ def _spoken_sentences(text: str) -> list[str]:
 
 
 def _decimal_point(text: str, index: int) -> bool:
-    """True when a figure sits on both sides of the point, with or without a space."""
+    """True when a figure sits on both sides of the point, with or without spaces."""
 
-    if index == 0 or not text[index - 1].isdigit():
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isspace():
+        cursor -= 1
+    if cursor < 0 or not text[cursor].isdigit():
         return False
     cursor = index + 1
     while cursor < len(text) and text[cursor].isspace():

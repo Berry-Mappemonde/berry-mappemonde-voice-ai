@@ -81,16 +81,17 @@ _DISTANCE = re.compile(r"(?:nautical|miles?|milles?|nm|km|kilomet\w*|met\w*|m)")
 _BETWEEN_DAYS = {"of", "the", "to", "and", "or", "le", "du", "au", "et", "ou"}
 # A year may be written, or left out. Spaces may sit around the separator, and
 # the separator may be a slash, a dash, or one of their Unicode forms.
-# "15/05", "15 - 05", "15–05" and "05/15" are dates. A point is a date only
-# when a space follows it, as in "15. 05": "15.05" stays a figure.
-_FIGURE_SEP = r"[-/\u2010-\u2015\u2212\u2044\uff0f]"
-_YEAR_SEP = r"[-/.\u2010-\u2015\u2212\u2044\uff0f]"
+# "15/05", "15 - 05", "15–05" and "05/15" are dates. A point is a date when a
+# space sits on either side, as in "15. 05", "15 .05" and "15 . 05".
+# "15.05" stays a figure.
+_FIGURE_SEP = r"[-/\u2010-\u2015\u2212\u2044\u2215\uff0f]"
+_YEAR_SEP = r"[-/.\u2010-\u2015\u2212\u2044\u2215\uff0f]"
 _IN_FIGURES = re.compile(
     r"(?<!\d)(?:"
     rf"\d{{4}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}|"
     rf"\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{4}}|"
     rf"\d{{1,2}}\s*{_FIGURE_SEP}\s*\d{{1,2}}|"
-    r"\d{1,2}\.\s+\d{1,2}"
+    r"\d{1,2}(?:\.\s+|\s+\.\s*)\d{1,2}"
     r")(?!\d)"
 )
 _RECORDED = re.compile(r'"(\d{4}-\d\d-\d\d)"')
