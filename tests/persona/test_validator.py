@@ -4,7 +4,11 @@ import pytest
 
 from voice_ai.persona.guard import BROWSER_MONEY_REFUSALS, MONEY_REFUSALS
 from voice_ai.persona.validator import PersonaConsistencyValidator, spoken_numbers
-from voice_ai.webrtc.membership import MEMBERSHIP_OFFER, NO_SMS_LINK_ON_PAGE
+from voice_ai.webrtc.membership import (
+    MEMBERSHIP_OFFER,
+    NO_SMS_LINK_ON_PAGE,
+    PHONE_MEMBERSHIP_INFO,
+)
 
 VALID = PersonaConsistencyValidator()
 
@@ -115,7 +119,10 @@ def test_money_refusal_passes_the_payment_category(language: str):
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])
-@pytest.mark.parametrize("lines", [BROWSER_MONEY_REFUSALS, MEMBERSHIP_OFFER, NO_SMS_LINK_ON_PAGE])
+@pytest.mark.parametrize(
+    "lines",
+    [BROWSER_MONEY_REFUSALS, MEMBERSHIP_OFFER, NO_SMS_LINK_ON_PAGE, PHONE_MEMBERSHIP_INFO],
+)
 def test_browser_lines_stay_in_character_and_never_take_money(
     lines: dict[str, str], language: str
 ):

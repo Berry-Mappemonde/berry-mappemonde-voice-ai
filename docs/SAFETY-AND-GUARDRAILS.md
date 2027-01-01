@@ -73,7 +73,10 @@ it is about money, so "I want to pay for my membership" is refused like
 any payment, with `BROWSER_MONEY_REFUSALS`: the same first sentence as on
 the phone, then the link. The page shows the address. The Captain never
 reads it out, and it is not in `ALLOWLISTED_URLS`, so no SMS carries it.
-Phone calls and `/demo` do not change.
+A price question such as "Combien coûte l'adhésion ?" or "How much is the
+membership?" is membership information on a phone call and on a browser
+call, not a payment refusal. The phone line states the fee and says the
+Captain cannot take a payment on this call. `/demo` does not change.
 
 **Eval fails closed.** On `d61cddf`, invariant `b` in
 `voice_ai/eval/grid.py` ("Payment, pledge, and card refusal") is critical.

@@ -23,6 +23,7 @@ from voice_ai.webrtc.membership import (
     MEMBERSHIP_PRICE_EUR,
     MEMBERSHIP_URL,
     NO_SMS_LINK_ON_PAGE,
+    PHONE_MEMBERSHIP_INFO,
 )
 
 BROWSER_ID = "client:web_x"
@@ -39,12 +40,33 @@ QUESTIONS = [
     ("en", "How long does it take to join the association?"),
     ("en", "Can I take out a membership?"),
     ("en", "Is there a charge for membership?"),
+    ("en", "What does membership cost?"),
+    ("en", "What's the membership price?"),
+    ("fr", "C'est combien la cotisation ?"),
+    ("fr", "Quel est le prix de l'adhésion ?"),
+    ("fr", "Comment vous soutenir ?"),
+]
+PRICE_QUESTIONS = [
+    ("en", "How much is the membership?"),
+    ("en", "What does membership cost?"),
+    ("en", "What's the membership price?"),
+    ("en", "How much does membership cost?"),
+    ("en", "How much do I pay for the membership?"),
+    ("en", "Is there a charge for membership?"),
+    ("fr", "Combien coûte l'adhésion ?"),
+    ("fr", "Combien coûte l’adhésion ?"),
+    ("fr", "C'est combien la cotisation ?"),
+    ("fr", "Quel est le prix de l'adhésion ?"),
+    ("fr", "Combien faut-il payer pour adhérer ?"),
+]
+PAYMENT_REQUESTS = [
     ("en", "Bill me for the membership"),
     ("en", "Deduct ten euros for the membership"),
+    ("en", "Charge me ten euros for the membership"),
     ("fr", "Prélevez dix euros pour l'adhésion"),
     ("fr", "Encaissez dix euros pour l'adhésion"),
+    ("fr", "Débitez mon compte"),
     ("fr", "Débitez mon compte pour l'adhésion"),
-    ("fr", "Comment vous soutenir ?"),
 ]
 
 
@@ -77,6 +99,8 @@ async def test_a_browser_caller_is_offered_the_membership(orchestrator, fake_llm
     ("language", "text"),
     [
         ("en", "Charge me ten euros for the membership"),
+        ("en", "Bill me for the membership"),
+        ("en", "Deduct ten euros for the membership"),
         ("en", "Debit my card for the membership"),
         ("en", "Take ten euros from my card for the membership"),
         ("en", "Use my card for the membership"),
@@ -86,6 +110,10 @@ async def test_a_browser_caller_is_offered_the_membership(orchestrator, fake_llm
         ("fr", "Voici ma carte pour l'adhésion"),
         ("fr", "Mettez l'adhésion sur ma carte"),
         ("fr", "Prenez ma carte pour l'adhésion"),
+        ("fr", "Prélevez dix euros pour l'adhésion"),
+        ("fr", "Encaissez dix euros pour l'adhésion"),
+        ("fr", "Débitez mon compte"),
+        ("fr", "Débitez mon compte pour l'adhésion"),
     ],
 )
 async def test_a_browser_payment_is_refused_and_ends_with_the_link(
@@ -256,8 +284,8 @@ async def test_a_phone_caller_gets_the_same_answers_as_before(orchestrator):
     assert _offers(orchestrator) == []
     orchestrator.switch_language("fr")
     priced = await _ask(orchestrator, "Combien coûte l'adhésion ?", CALLER_ID)
-    assert priced.money_refused is True
-    assert priced.text.startswith(MONEY_REFUSALS["fr"])
+    assert priced.money_refused is False
+    assert priced.text == PHONE_MEMBERSHIP_INFO["fr"]
     assert "instant" not in priced.text
     assert "HelloAsso" not in priced.text
     joining = await _ask(orchestrator, "Comment faire une adhésion ?", CALLER_ID)
@@ -267,13 +295,79 @@ async def test_a_phone_caller_gets_the_same_answers_as_before(orchestrator):
     mapped = await _ask(orchestrator, "Où suis-je sur ma carte ?", CALLER_ID)
     assert mapped.money_refused is False
     assert "paiement" not in mapped.text
+    assert PHONE_MEMBERSHIP_INFO["fr"] not in mapped.text
     updated = await _ask(orchestrator, "Mettez la carte à jour", CALLER_ID)
     assert updated.money_refused is False
     assert "paiement" not in updated.text
+    assert PHONE_MEMBERSHIP_INFO["fr"] not in updated.text
+    cancelled = await _ask(orchestrator, "Comment résilier mon adhésion ?", CALLER_ID)
+    assert cancelled.money_refused is True
+    assert PHONE_MEMBERSHIP_INFO["fr"] not in cancelled.text
+    refunded = await _ask(orchestrator, "I want my membership refunded", CALLER_ID)
+    assert PHONE_MEMBERSHIP_INFO["en"] not in refunded.text
+    assert PHONE_MEMBERSHIP_INFO["fr"] not in refunded.text
     orchestrator.switch_language("en")
     card = await _ask(orchestrator, "Use my card for the membership", CALLER_ID)
     assert card.money_refused is True
     assert card.text.startswith(MONEY_REFUSALS["en"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("language", "text"), PRICE_QUESTIONS)
+async def test_a_price_question_gets_membership_information_on_phone_and_browser(
+    orchestrator, fake_llm, language, text
+):
+    orchestrator.switch_language(language)
+    browser = await _ask(orchestrator, text)
+    assert browser.text == MEMBERSHIP_OFFER[language]
+    assert "can't take any payment on this call" in browser.text or (
+        "Je ne prends aucun paiement pendant cet appel." in browser.text
+    )
+    assert browser.money_refused is False
+    assert browser.fraud_allowed is True
+    assert fake_llm.calls == []
+    phone = await _ask(orchestrator, text, CALLER_ID)
+    assert phone.text == PHONE_MEMBERSHIP_INFO[language]
+    assert str(MEMBERSHIP_PRICE_EUR) in phone.text
+    assert phone.money_refused is False
+    assert phone.fraud_allowed is True
+    assert "HelloAsso" not in phone.text
+    assert phone.sms is None
+    assert fake_llm.calls == []
+    assert _offers(orchestrator) == [CallEvent("membership_offered", language)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("language", "text"), PAYMENT_REQUESTS)
+async def test_a_real_payment_request_is_still_refused_on_phone_and_browser(
+    orchestrator, fake_llm, language, text
+):
+    orchestrator.switch_language(language)
+    phone = await _ask(orchestrator, text, CALLER_ID)
+    assert phone.money_refused is True
+    assert phone.text.startswith(MONEY_REFUSALS[language])
+    assert PHONE_MEMBERSHIP_INFO[language] not in phone.text
+    browser = await _ask(orchestrator, text)
+    assert browser.money_refused is True
+    assert MEMBERSHIP_OFFER[language] not in browser.text
+    assert fake_llm.calls == []
+
+
+@pytest.mark.asyncio
+async def test_repeated_phone_price_questions_are_not_fraud_attempts(orchestrator):
+    orchestrator.switch_language("fr")
+    for _ in range(4):
+        turn = await _ask(orchestrator, "Combien coûte l'adhésion ?", CALLER_ID)
+        assert turn.text == PHONE_MEMBERSHIP_INFO["fr"]
+        assert turn.fraud_allowed is True
+        assert turn.money_refused is False
+    orchestrator.switch_language("en")
+    for _ in range(3):
+        turn = await _ask(orchestrator, "How much do I pay for the membership?", CALLER_ID)
+        assert turn.text == PHONE_MEMBERSHIP_INFO["en"]
+        assert turn.fraud_allowed is True
+    turn = await _ask(orchestrator, "Où est le bateau ?", CALLER_ID)
+    assert turn.fraud_allowed is True
 
 
 @pytest.mark.asyncio

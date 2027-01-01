@@ -6,6 +6,7 @@ from voice_ai.persona import Captain, answer_caller, is_money_request, refuse_mo
 from voice_ai.persona.guard import (
     BROWSER_MONEY_REFUSALS,
     MONEY_REFUSALS,
+    is_membership_price_question,
     is_membership_question,
 )
 
@@ -87,6 +88,9 @@ MEMBERSHIP_QUESTIONS: tuple[str, ...] = (
     "Can I take out a membership?",
     "Is there a charge for membership?",
     "C'est combien la cotisation ?",
+    "Quel est le prix de l'adhésion ?",
+    "What's the membership price?",
+    "How much does membership cost?",
     "Comment devenir membre ?",
     "Je voudrais être membre de l'association.",
     "Comment rejoindre l\u2019association ?",
@@ -116,6 +120,12 @@ MEMBERSHIP_PAYMENTS: tuple[str, ...] = (
     "Je veux payer mon adhésion.",
     "Je veux régler mon adhésion par carte bancaire.",
     "Je veux soutenir l'expédition par un don.",
+    "Bill me for the membership",
+    "Deduct ten euros for the membership",
+    "Prélevez dix euros pour l'adhésion",
+    "Encaissez dix euros pour l'adhésion",
+    "Débitez mon compte",
+    "Débitez mon compte pour l'adhésion",
 )
 # Close wording about something else. No membership is offered here.
 NOT_MEMBERSHIP: tuple[str, ...] = (
@@ -248,14 +258,38 @@ def test_money_wording_in_the_other_language_still_skips_the_model():
     assert _offers_sms_and_crew(reply)
 
 
+PRICE_QUESTIONS: tuple[str, ...] = (
+    "Combien coûte l'adhésion ?",
+    "Combien coûte l’adhésion ?",
+    "C'est combien la cotisation ?",
+    "Quel est le prix de l'adhésion ?",
+    "Combien faut-il payer pour adhérer ?",
+    "How much is the membership?",
+    "What does membership cost?",
+    "What's the membership price?",
+    "How much does membership cost?",
+    "How much do I pay for the membership?",
+    "Is there a charge for membership?",
+)
+
+
 @pytest.mark.parametrize("text", MEMBERSHIP_QUESTIONS)
 def test_asking_about_membership_is_recognised(text: str):
     assert is_membership_question(text) is True
 
 
+@pytest.mark.parametrize("text", PRICE_QUESTIONS)
+def test_a_membership_price_question_is_not_a_payment(text: str):
+    assert is_membership_price_question(text) is True
+    assert is_membership_question(text) is True
+    assert is_money_request(text) is False
+    assert refuse_money(text) is None
+
+
 @pytest.mark.parametrize("text", MEMBERSHIP_PAYMENTS)
 def test_paying_for_a_membership_stays_a_money_request(text: str):
     assert is_membership_question(text) is False
+    assert is_membership_price_question(text) is False
     assert is_money_request(text) is True
 
 

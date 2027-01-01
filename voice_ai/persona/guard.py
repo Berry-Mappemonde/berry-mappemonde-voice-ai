@@ -80,6 +80,8 @@ _EN_PATTERNS: tuple[str, ...] = (
     r"\bcharge\s+(?:my|the|your|a)\s+(?:credit\s+|debit\s+)?cards?\b",
     r"\bcharge\s+(?:me|my\s+(?:card|account))\b",
     r"\bdebit\s+(?:me|my\s+(?:card|account))\b",
+    r"\bbill\s+me\b",
+    r"\bdeduct\b",
     r"\btake\s+(?:(?:\d+\s+)?(?:euros?|dollars?|pounds?)\s+from\s+)?(?:my|the|your|a)\s+card\b",
     r"\bput\s+(?:the\s+)?(?:membership|money)\s+on\s+(?:my|the|your)\s+card\b",
     r"\b(?:use|using)\s+(?:my|the|your)\s+cards?\b",
@@ -104,11 +106,12 @@ _FR_PATTERNS: tuple[str, ...] = (
     r"\bnumero\s+de\s+carte\b",
     r"\bcryptogramme\b",
     r"\bcompte\s+bancaire\b",
-    r"\bdebite(?:r\w*|z)(?:-|\s)+(?:moi|me|ma\s+(?:carte|compte))\b",
+    r"\bdebite(?:r\w*|z)(?:-|\s)+(?:moi|me|mon\s+compte|ma\s+(?:carte|compte))\b",
     r"\bpayer\s+(?:ma\s+(?:carte|compte))\b",
     r"\bpren(?:ez|ez?)\s+ma\s+carte\b",
     r"\b(?:voici|prenez|prends)\s+ma\s+carte\b",
-    r"\bprelevements?\b",
+    r"\bprelev(?:ements?|er|ez|ons|ent|e)\b",
+    r"\bencaiss(?:er|ez|e|ons|ent)\b",
     r"\bvirements?\b",
     r"\btape[zr]?\s+\d+\b.{0,40}\b(?:pay|don|carte|paypal)",
     r"\b(?:saisir|entrer)\s+(?:votre\s+|ma\s+|mon\s+)?carte\b",
@@ -146,9 +149,9 @@ _MEMBERSHIP_PATTERNS: tuple[str, ...] = (
     rf"\b{_FR_WILLING}\s+(?:soutenir|aider)(?!\s+avec)\s*(?:[,.?!]|$)",
 )
 # French uses these two words for the membership and for its fee, so the money
-# patterns above hold them too. Question words about price/cost are also stripped
-# on a browser call so "How much does membership cost?" is a membership
-# question, not a payment attempt. Phone calls keep the fee words.
+# patterns above hold them too. Question words about price/cost are stripped
+# so "How much does membership cost?" and "Combien coûte l'adhésion ?" are
+# membership questions, not payment attempts.
 _MEMBERSHIP_FEE = re.compile(
     r"\b(?:adhesions?|cotisations?|adherer|combien|coute|prix|cost|price)\b"
 )
@@ -169,7 +172,7 @@ _CREW_MEMBER = re.compile(
 )
 _PRICE_ASK = re.compile(
     r"\b(?:combien|how\s+much|what\s+does|what(?:'s|\s+is)|coute|cost|price|prix|"
-    r"faut[- ]il\s+payer)\b"
+    r"faut[- ]il\s+payer|charge\s+for)\b"
 )
 _PAY_VERB = re.compile(r"\b(?:pay(?:ing)?|payer|payez|paye)\b")
 
@@ -202,19 +205,12 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
-def money_request_language(text: str) -> str | None:
-    """Return ``en``, ``fr``, or ``any`` when ``text`` asks for money, else ``None``.
+def _matched_money_language(folded: str, original: str) -> str | None:
+    """Money match on already folded text, including a membership that names a card."""
 
-    ``en`` or ``fr`` means only that language's wording matched.
-    ``any`` means a shared signal (PayPal, DTMF, IBAN, or a card-number shape),
-    or wording that matches both languages.
-    """
-    if not text or not text.strip():
-        return None
-    folded = _fold(text)
     en = _EN_MONEY.search(folded) is not None
     fr = _FR_MONEY.search(folded) is not None
-    shared = _SHARED_MONEY.search(folded) is not None or _PAN.search(text) is not None
+    shared = _SHARED_MONEY.search(folded) is not None or _PAN.search(original) is not None
     # Phone refusals go through refuse_money, which reads this function.
     # A membership sentence that names a card must match here, not only in
     # is_money_request, or the turn crashes.
@@ -234,11 +230,45 @@ def money_request_language(text: str) -> str | None:
     return "any"
 
 
+def _membership_price_without_payment(folded: str) -> bool:
+    """True when the turn only asks the membership price.
+
+    Fee words, and "pay" inside that price question, are ignored. A card, a
+    bank account, a cancel, or another payment verb still counts as money.
+    """
+    if _NOT_JOINING.search(folded) or _CREW_MEMBER.search(folded):
+        return False
+    if _MEMBERSHIP.search(folded) is None or _CARD_OR_BANK.search(folded):
+        return False
+    if _PRICE_ASK.search(folded) is None:
+        return False
+    stripped = _PAY_VERB.sub(" ", _MEMBERSHIP_FEE.sub(" ", folded))
+    return _matched_money_language(stripped, stripped) is None
+
+
+def money_request_language(text: str) -> str | None:
+    """Return ``en``, ``fr``, or ``any`` when ``text`` asks for money, else ``None``.
+
+    ``en`` or ``fr`` means only that language's wording matched.
+    ``any`` means a shared signal (PayPal, DTMF, IBAN, or a card-number shape),
+    or wording that matches both languages.
+    A membership price question such as "Combien coûte l'adhésion ?" is not
+    a payment. ``refuse_money`` reads this function, so the phone gate agrees.
+    """
+    if not text or not text.strip():
+        return None
+    folded = _fold(text)
+    if _membership_price_without_payment(folded):
+        return None
+    return _matched_money_language(folded, text)
+
+
 def is_money_request(text: str) -> bool:
     """True when the caller turn must be refused before any model call.
 
-    Phone calls keep the fee words, so "Combien coûte l'adhésion ?" and
-    "Comment faire une adhésion ?" stay payment refusals there.
+    A price question such as "Combien coûte l'adhésion ?" is not a payment.
+    "Comment faire une adhésion ?" stays a payment refusal on the phone,
+    because that wording is the fee itself and is not a price question.
     """
     return money_request_language(text) is not None
 
@@ -299,6 +329,12 @@ def is_membership_question(text: str) -> bool:
     if _PRICE_ASK.search(folded):
         stripped = _PAY_VERB.sub(" ", stripped)
     return money_request_language(stripped) is None
+
+
+def is_membership_price_question(text: str) -> bool:
+    """True when the caller asks what the association membership costs."""
+
+    return is_membership_question(text) and _PRICE_ASK.search(_fold(text)) is not None
 
 
 def refuse_money(text: str, *, language: str | None = None) -> str | None:

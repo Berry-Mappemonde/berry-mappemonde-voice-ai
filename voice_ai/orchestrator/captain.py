@@ -72,6 +72,7 @@ from voice_ai.persona.guard import (
     browser_fraud_text,
     browser_payment_request,
     guard_spoken_reply,
+    is_membership_price_question,
     is_membership_question,
     verified_expedition_facts,
 )
@@ -94,6 +95,7 @@ from voice_ai.webrtc.membership import (
     MEMBERSHIP_OFFER,
     MEMBERSHIP_PRICE_EUR,
     NO_SMS_LINK_ON_PAGE,
+    PHONE_MEMBERSHIP_INFO,
 )
 
 logger = logging.getLogger(__name__)
@@ -485,11 +487,10 @@ class CaptainOrchestrator:
             sms_to = None
         fraud_caller = self._limit_key or caller_id
         # Money requests are refused before any membership offer, even on
-        # browser calls. Fee words are ignored on browser calls only, so
-        # "Combien coûte l'adhésion ?" still gets the offer, while a phone
-        # call keeps the usual payment refusal. A membership sentence that
-        # mentions a card or a bank account is refused even when the word
-        # membership is present.
+        # browser calls. A price question such as "Combien coûte l'adhésion ?"
+        # is membership information, on the phone and in the browser. A
+        # membership sentence that mentions a card or a bank account, or asks
+        # to be billed, is refused even when the word membership is present.
         asks_payment = (
             browser_payment_request(text) if browser_call else is_money_request(text)
         )
@@ -503,16 +504,21 @@ class CaptainOrchestrator:
                 offer_allowed=decision.allowed,
             )
         else:
-            # "Adhésion" is a payment word for the fraud gate. On a browser
-            # call it is not an attempt to pay, including a cancel question.
-            # Strip fee words, and "pay" in a price question, so those turns
-            # do not count as fraud. Injection wording stays in the text.
-            inspected = browser_fraud_text(text) if browser_call else text
+            # "Adhésion" is a payment word for the fraud gate. A price
+            # question is not an attempt to pay. Strip fee words, and "pay"
+            # in a price question, so those turns do not count as fraud.
+            # Injection wording stays in the text.
+            price_question = is_membership_price_question(text)
+            inspected = (
+                browser_fraud_text(text) if browser_call or price_question else text
+            )
             decision = self.anti_fraud.inspect(fraud_caller, inspected)
             if not decision.allowed:
                 draft = self._blocked()
             elif browser_call and is_membership_question(text):
                 draft = self._membership_line(MEMBERSHIP_OFFER)
+            elif price_question:
+                draft = self._phone_membership_info()
             elif language_only_request(text):
                 draft = self._language_ack(text)
             elif (
@@ -704,6 +710,23 @@ class CaptainOrchestrator:
         transparency = _mark(guard.text, source="membership", model=None, engine="membership")
         logger.info("membership link offered language=%s", self.language)
         self._show_membership_link()
+        return _Draft(
+            text=guard.text,
+            guard=guard,
+            transparency=transparency,
+            model_transparency=transparency,
+        )
+
+    def _phone_membership_info(self) -> _Draft:
+        """Speak the membership price on a phone call. No page card is shown."""
+
+        guard = guard_spoken_reply(
+            PHONE_MEMBERSHIP_INFO[self.language],
+            verified_expedition_facts({"membership_price_eur": MEMBERSHIP_PRICE_EUR}),
+            lang=self.language,
+        )
+        transparency = _mark(guard.text, source="membership", model=None, engine="membership")
+        logger.info("membership price answered language=%s", self.language)
         return _Draft(
             text=guard.text,
             guard=guard,

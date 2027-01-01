@@ -30,6 +30,22 @@ MEMBERSHIP_OFFER: dict[str, str] = {
         "Je ne prends aucun paiement pendant cet appel."
     ),
 }
+# Spoken on a phone call when the caller asks the membership price. There is
+# no page link to name, and HelloAsso stays off the SMS allowlist.
+PHONE_MEMBERSHIP_INFO: dict[str, str] = {
+    "en": (
+        "The association membership is "
+        f"{MEMBERSHIP_PRICE_EUR} euros a year. "
+        "I can't take any payment on this call. "
+        "I can send a public link by SMS, or hand you to the crew."
+    ),
+    "fr": (
+        "L'adhésion à l'association coûte "
+        f"{MEMBERSHIP_PRICE_EUR} euros par an. "
+        "Je ne prends aucun paiement pendant cet appel. "
+        "Je peux envoyer un lien public par SMS, ou vous passer l'équipage."
+    ),
+}
 # "Send me the link" on a browser call, which has no phone number to text.
 NO_SMS_LINK_ON_PAGE: dict[str, str] = {
     "en": (
