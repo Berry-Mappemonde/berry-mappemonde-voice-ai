@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from voice_ai.submission.facts import (
     CREW_PHRASE,
+    DEPARTURE_SENTENCE,
     FILM_SENTENCE,
     OFFICIAL_DEPARTURE_EN,
     OFFICIAL_DEPARTURE_ISO,
@@ -218,8 +219,7 @@ def judge_body() -> str:
                 f"{PUBLIC_SMS_FR}."
             ),
             (
-                f"The official departure is {OFFICIAL_DEPARTURE_EN} "
-                f"({OFFICIAL_DEPARTURE_ISO}). The official route is {ROUTE_PROSE} "
+                f"{DEPARTURE_SENTENCE} The official route is {ROUTE_PROSE} "
                 f"nautical miles ({OFFICIAL_ROUTE_NM}). There is a {CREW_PHRASE}. "
                 f"{SEPARATION_SENTENCE} {FILM_SENTENCE}"
             ),
@@ -284,14 +284,17 @@ def field_rows() -> tuple[tuple[str, str], ...]:
 def fact_rows() -> tuple[tuple[str, str], ...]:
     """Official figures, with the simulation sum kept separate."""
 
-    departure = f"{OFFICIAL_DEPARTURE_EN} ({OFFICIAL_DEPARTURE_ISO})"
+    departure = (
+        f"Envisaged from {OFFICIAL_DEPARTURE_EN} ({OFFICIAL_DEPARTURE_ISO}), "
+        "once the boat is financed"
+    )
     route = f"{ROUTE_PROSE} nautical miles ({OFFICIAL_ROUTE_NM})"
     simulated = (
         f"{SIMULATED_PROSE} nautical miles ({OFFICIAL_SIMULATED_APPROACH_NM}). "
         f"{SEPARATION_SENTENCE}"
     )
     return (
-        ("Official departure", departure),
+        ("Departure", departure),
         ("Official route", route),
         ("Crew", CREW_PHRASE),
         ("2026 film", FILM_SENTENCE),
@@ -328,9 +331,8 @@ def transparency_rows() -> tuple[TransparencyRow, ...]:
             "Official expedition facts",
             STATUS_EXISTED,
             (
-                f"Public plan: departure {OFFICIAL_DEPARTURE_EN} "
-                f"({OFFICIAL_DEPARTURE_ISO}), route {ROUTE_PROSE} nautical miles "
-                f"({OFFICIAL_ROUTE_NM}), {CREW_PHRASE}."
+                f"Public plan: route {ROUTE_PROSE} nautical miles "
+                f"({OFFICIAL_ROUTE_NM}), {CREW_PHRASE}. {DEPARTURE_SENTENCE}"
             ),
             (
                 "Catalog, prompts, and this pack quote those figures. "
@@ -451,7 +453,7 @@ def video_beats() -> tuple[VideoBeat, ...]:
             JUDGE_LINES[0],
             (
                 "Film sentence framed as the 2026 virtual simulation. "
-                f"Official departure remains {OFFICIAL_DEPARTURE_EN}."
+                f"{DEPARTURE_SENTENCE}"
             ),
         ),
         VideoBeat(
@@ -497,8 +499,8 @@ def video_beats() -> tuple[VideoBeat, ...]:
 
 def _inspiration() -> str:
     return (
-        f"Berry-Mappemonde leaves on {OFFICIAL_DEPARTURE_EN} "
-        f"(`{OFFICIAL_DEPARTURE_ISO}`). The official route is {ROUTE_PROSE} "
+        "Berry-Mappemonde is a sailing expedition. "
+        f"{DEPARTURE_SENTENCE} The official route is {ROUTE_PROSE} "
         f"nautical miles ({OFFICIAL_ROUTE_NM}). There is a {CREW_PHRASE}. "
         "The public story already exists as a film, a route, and that crew. "
         "We wanted a person to phone the expedition and hear it from the Captain, "
@@ -545,8 +547,8 @@ def _how_we_built_it() -> str:
 def _challenges() -> str:
     return (
         "The film and the official voyage disagree on purpose. The embedded "
-        f"chapters talk about {OFFICIAL_SIMULATION_YEAR}. The official departure "
-        f"is {OFFICIAL_DEPARTURE_EN}. We kept the chapter files intact and framed "
+        f"chapters talk about {OFFICIAL_SIMULATION_YEAR}. {DEPARTURE_SENTENCE} "
+        "We kept the chapter files intact and framed "
         "each spoken sentence. The route length and the simulation sum are easy "
         "to mix, so tool speech says which number is which. The system prompt "
         "tells the model to refuse money. That sentence is not the gate. The gate "

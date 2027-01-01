@@ -92,3 +92,50 @@ def test_the_draft_cites_its_source_for_what_each_provider_keeps() -> None:
     azure, nebius = section.split("- **Nebius is only a reserve", 1)
     assert "https://learn.microsoft.com/" in azure
     assert "https://docs.tokenfactory.nebius.com/" in nebius
+
+
+_CONDITIONAL_DATE = re.compile(
+    r"[Ee]nvisaged from 15 May 2027(?: \(`?2027-05-15`?\))?, once the boat is financed"
+)
+_CONDITIONAL_DATE_FR = re.compile(
+    r"[Ee]nvisagé à partir du 15 mai 2027, lorsque le bateau sera financé"
+)
+_FIRM_DATE = re.compile(r"15 May 2027|15 mai 2027|2027-05-15|May 15, 2027")
+_PUBLIC_TEXTS = (DRAFT, PACK, GUIDE)
+
+
+def _without_departure_condition(text: str) -> str:
+    stripped, _english = _CONDITIONAL_DATE.subn("", text)
+    stripped, _french = _CONDITIONAL_DATE_FR.subn("", stripped)
+    return stripped
+
+
+def _assert_no_firm_departure_date(text: str, label: str) -> None:
+    leftover = _without_departure_condition(text)
+    match = _FIRM_DATE.search(leftover)
+    assert match is None, f"{label} gives {match.group(0)!r} without the financing condition"
+
+
+@pytest.mark.parametrize("name", _PUBLIC_TEXTS)
+def test_the_public_texts_give_the_departure_date_only_with_its_financing_condition(
+    name: str,
+) -> None:
+    text = _read(name)
+    assert _CONDITIONAL_DATE.search(text), name
+    _assert_no_firm_departure_date(text, name)
+
+
+@pytest.mark.parametrize(
+    "firm",
+    (
+        "Berry-Mappemonde leaves on 15 May 2027.",
+        "The official departure is 15 May 2027.",
+        "Official departure remains 15 May 2027.",
+        "L'expédition officielle part le 15 mai 2027.",
+        "Le départ officiel est le 15 mai 2027.",
+        "The official expedition departs on 15 May 2027, dated 2027-05-15.",
+    ),
+)
+def test_a_firm_departure_date_in_the_public_text_is_refused(firm: str) -> None:
+    with pytest.raises(AssertionError, match="without the financing condition"):
+        _assert_no_firm_departure_date(firm, "mutated-public-text")

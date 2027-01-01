@@ -19,7 +19,7 @@ Related notes already in the tree: [ARCHITECTURE.md](ARCHITECTURE.md), [SAFETY-A
 
 ## Inspiration
 
-Berry-Mappemonde is a sailing expedition that leaves on 15 May 2027 with a crew of 6, on an official route of 38,747 nautical miles. Its story already exists as a film, a route and a logbook. We wanted anyone to be able to ring the expedition and hear that story from the Captain himself, then cut in with a real question: where is the boat, what is the wind doing, where is the next stop. He should answer from the log he actually holds, in English or in French, and then pick the story up where he left off.
+Berry-Mappemonde is a sailing expedition with a crew of 6, on an official route of 38,747 nautical miles. Departure is envisaged from 15 May 2027, once the boat is financed. Its story already exists as a film, a route and a logbook. We wanted anyone to be able to ring the expedition and hear that story from the Captain himself, then cut in with a real question: where is the boat, what is the wind doing, where is the next stop. He should answer from the log he actually holds, in English or in French, and then pick the story up where he left off.
 
 Two things worried us from the start. A phone line is a poor place to handle money, and a voice model is very good at saying a confident number it has just made up. For a voyage with a fixed official route, a fluent sentence with an invented distance is a false log entry. So we set two rules before anything else: the Captain never takes a payment, and he never speaks a figure that is not in the expedition's verified facts.
 
@@ -59,7 +59,7 @@ Whatever the fixed rules and the local tools do not answer goes to DeepSeek V4 F
 
 ## Challenges we ran into
 
-The film and the real voyage disagree on purpose. The story talks about 2026, and one line puts the boat in La Rochelle "today". The official departure is 15 May 2027. We kept the film text untouched and framed each sentence as it is spoken, so the original stays intact and the caller hears the simulation described as a simulation.
+The film and the real voyage disagree on purpose. The story talks about 2026, and one line puts the boat in La Rochelle "today". Departure is envisaged from 15 May 2027, once the boat is financed. We kept the film text untouched and framed each sentence as it is spoken, so the original stays intact and the caller hears the simulation described as a simulation.
 
 Two route figures are easy to confuse. The official route is 38,747 nautical miles. The legs of the simulation add up to a larger total. A model that "helpfully" rounds either one fails the number guard, because the rounded figure is not in the facts. Shortening the story carried the same risk, which is why the shorter versions only ever remove sentences.
 
@@ -145,7 +145,7 @@ These figures are the official expedition. They are the only ones the draft uses
 
 | Fact | Value |
 |---|---|
-| Official departure | 15 May 2027 (`2027-05-15`) |
+| Departure | Envisaged from 15 May 2027 (`2027-05-15`), once the boat is financed |
 | Official route | 38,747 nautical miles |
 | Crew | crew of 6 |
 | 2026 NAVIGUIDE film | the 2026 virtual simulation |
