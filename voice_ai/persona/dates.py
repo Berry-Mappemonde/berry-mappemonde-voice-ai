@@ -83,7 +83,9 @@ _BETWEEN_DAYS = {"of", "the", "to", "and", "or", "le", "du", "au", "et", "ou"}
 # the separator may be a slash, a dash, or one of their Unicode forms.
 # "15/05", "15 - 05", "15–05" and "05/15" are dates. A point is a date when a
 # space sits on either side, as in "15. 05", "15 .05" and "15 . 05".
-# "15.05" stays a figure.
+# "15.05" stays a figure. A bare space, including a no-break space, and a
+# comma with a space, are dates too: "15 05", "15, 05" and "15 , 05".
+# "38,747" stays a grouped figure, because no space follows that comma.
 _FIGURE_SEP = r"[-/\u2010-\u2015\u2212\u2044\u2215\uff0f]"
 _YEAR_SEP = r"[-/.\u2010-\u2015\u2212\u2044\u2215\uff0f]"
 _IN_FIGURES = re.compile(
@@ -91,9 +93,29 @@ _IN_FIGURES = re.compile(
     rf"\d{{4}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}|"
     rf"\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{1,2}}\s*{_YEAR_SEP}\s*\d{{4}}|"
     rf"\d{{1,2}}\s*{_FIGURE_SEP}\s*\d{{1,2}}|"
-    r"\d{1,2}(?:\.\s+|\s+\.\s*)\d{1,2}"
+    r"\d{1,2}(?:\.\s+|\s+\.\s*)\d{1,2}|"
+    r"\d{1,2}(?:\s+|,\s+|\s+,\s*)\d{1,2}"
     r")(?!\d)"
 )
+# Spoken day and month, with no month name: "fifteen oh five", "fifteen 05",
+# "the fifteenth of the fifth", "quinze du cinq". A compound such as
+# "twenty-six" or "quatre-vingt" stays one number.
+_ONES = {
+    "zero": 0, "zéro": 0, "oh": 0, "o": 0,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+    "nineteen": 19,
+    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5,
+    "sept": 7, "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12,
+    "treize": 13, "quatorze": 14, "quinze": 15, "seize": 16,
+}
+_TEENS_FR = {
+    "dix": 10, "onze": 11, "douze": 12, "treize": 13, "quatorze": 14,
+    "quinze": 15, "seize": 16,
+}
+_ZERO_MARK = {"oh", "o", "zero", "zéro", "0"}
+_MONTH_TAIL = {"of", "the", "du", "de"}
 _RECORDED = re.compile(r'"(\d{4}-\d\d-\d\d)"')
 _ASKS_WHEN = re.compile(
     r"\b(?:when|time|dates?|days?|weeks?|months?|years?|seasons?|spring|summer|autumn|winter|"
@@ -117,13 +139,15 @@ def gives_unrecorded_date(sentence: str, facts: Mapping[str, Any]) -> bool:
     in_figures = [
         written for written in _IN_FIGURES.findall(sentence) if _figures_name_a_date(written)
     ]
-    if not (months or years or in_figures) or fold_text(sentence) in _APPROVED:
+    spoken = _spoken_day_months(sentence)
+    if not (months or years or in_figures or spoken) or fold_text(sentence) in _APPROVED:
         return False
     recorded = _recorded_dates(facts)
     return (
         not all(_month_is_recorded(words, index, recorded) for index in months)
         or not years <= {year for year, _, _ in recorded}
         or not all(_figures_are_recorded(written, recorded) for written in in_figures)
+        or not all(_day_month_is_recorded(day, month, recorded) for day, month in spoken)
     )
 
 
@@ -146,7 +170,15 @@ def date_is_open(sentence: str) -> bool:
     while words and words[-1] in _BETWEEN_DAYS:
         words.pop()
     # The number words leave "neuf" alone, because it also means new.
-    return bool(words) and (words[-1][0].isdigit() or words[-1] == "neuf")
+    if words and (words[-1][0].isdigit() or words[-1] == "neuf"):
+        return True
+    # "fifteen oh" and "quinze zéro" can still become a day and a month.
+    spoken = _spoken_tokens(sentence)
+    return (
+        len(spoken) >= 2
+        and spoken[-1] in _ZERO_MARK
+        and _day_value(spoken[-2]) is not None
+    )
 
 
 def closes_a_short_month(text: str, index: int) -> bool:
@@ -244,6 +276,123 @@ def _figures_are_recorded(written: str, recorded: set[tuple[int, int, int]]) -> 
 
     figures = sorted(int(part) for part in re.split(r"\D", written) if part)
     return any(figures == sorted(date[-len(figures) :]) for date in recorded)
+
+
+def _day_month_is_recorded(
+    day: int, month: int, recorded: set[tuple[int, int, int]]
+) -> bool:
+    """True when this day and month, in either order, is a recorded date."""
+
+    figures = sorted((day, month))
+    return any(figures == sorted(date[-2:]) for date in recorded)
+
+
+def _spoken_day_months(sentence: str) -> list[tuple[int, int]]:
+    """Day and month named without a month name, in figures or in words."""
+
+    tokens = _spoken_tokens(sentence)
+    found: list[tuple[int, int]] = []
+    index = 0
+    while index < len(tokens):
+        day, width = _read_day(tokens, index)
+        if day is None:
+            index += 1
+            continue
+        cursor = index + width
+        month_at = _month_after_day(tokens, cursor)
+        if month_at is not None:
+            month, end = month_at
+            if _figures_name_a_date(f"{day} {month}") and not _count_follows(tokens, end):
+                found.append((day, month))
+        index += width
+    return found
+
+
+def _month_after_day(tokens: list[str], cursor: int) -> tuple[int, int] | None:
+    """Month that follows a day, or ``None`` when the next tokens are not a month."""
+
+    marked = False
+    if cursor < len(tokens) and tokens[cursor] in _ZERO_MARK:
+        cursor += 1
+        marked = True
+    elif tokens[cursor : cursor + 2] == ["of", "the"]:
+        cursor += 2
+        marked = True
+    elif cursor < len(tokens) and tokens[cursor] in {"of", "du"}:
+        cursor += 1
+        marked = True
+    month, width = _read_day(tokens, cursor)
+    if month is None or width == 0 or not 1 <= month <= 31:
+        return None
+    # Two bare figures, as in "15 05", are already read by ``_IN_FIGURES``.
+    if (
+        not marked
+        and cursor > 0
+        and tokens[cursor - 1].isdigit()
+        and tokens[cursor].isdigit()
+    ):
+        return None
+    return month, cursor + width
+
+
+def _count_follows(tokens: list[str], index: int) -> bool:
+    """True when a noun after the month makes it a count, as in "the 6 crew"."""
+
+    if index >= len(tokens):
+        return False
+    word = tokens[index]
+    return word.isalpha() and word not in _MONTH_TAIL and word not in _ZERO_MARK
+
+
+def _read_day(tokens: list[str], index: int) -> tuple[int | None, int]:
+    """Day or month at ``index``, and how many tokens it uses."""
+
+    if index >= len(tokens):
+        return None, 0
+    token = tokens[index]
+    if token in {"twenty", "thirty", "vingt", "trente"} and index + 1 < len(tokens):
+        unit = _ONES.get(tokens[index + 1])
+        if unit is not None and 1 <= unit <= 9:
+            base = {"twenty": 20, "thirty": 30, "vingt": 20, "trente": 30}[token]
+            return base + unit, 2
+    if token == "quatre" and tokens[index + 1 : index + 2] == ["vingt"]:
+        return 80, 2
+    return _day_value(token), 1
+
+
+def _day_value(token: str) -> int | None:
+    """Numeric day or month, or ``None`` when ``token`` is not one."""
+
+    if token.isdigit():
+        value = int(token)
+        return value if 0 <= value <= 31 else None
+    if "-" in token:
+        left, _, right = token.partition("-")
+        if left in {"twenty", "thirty", "vingt", "trente"} and right in _ONES:
+            unit = _ONES[right]
+            if 1 <= unit <= 9:
+                base = {"twenty": 20, "thirty": 30, "vingt": 20, "trente": 30}[left]
+                return base + unit
+        if left == "dix" and right in _ONES and 7 <= _ONES[right] <= 9:
+            return 10 + _ONES[right]
+    return _ONES.get(token)
+
+
+def _spoken_tokens(text: str) -> list[str]:
+    """Words and figures, with ordinals turned into digits and hyphens kept."""
+
+    plain = "".join(
+        char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char)
+    )
+    plain = _SEPT.sub("september", plain)
+    plain = _ORDINAL.sub(
+        lambda match: str(
+            {"twenty": 20, "thirty": 30}.get((match[1] or "").casefold(), 0)
+            + _ORDINALS[match[2].casefold()]
+        ),
+        plain,
+    )
+    return [token.casefold() for token in re.findall(r"\d+|[^\W\d_]+(?:-[^\W\d_]+)*", plain)]
 
 
 def _recorded_dates(facts: Mapping[str, Any]) -> set[tuple[int, int, int]]:

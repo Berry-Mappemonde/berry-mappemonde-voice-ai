@@ -58,6 +58,28 @@ YEARLESS_FIGURES = (
     ("fr", "Nous partons 15 .05."),
     ("en", "We leave 15∕05."),
     ("en", "We leave 15\u00a0/\u00a005."),
+    ("en", "We leave 15 05."),
+    ("en", "We leave 15 5."),
+    ("en", "We leave 5 15."),
+    ("en", "We leave 05 15."),
+    ("en", "We leave on 15 05."),
+    ("en", "Departure 15 05."),
+    ("en", "We sail on 15 05 from La Rochelle."),
+    ("en", "We leave 15, 05."),
+    ("en", "We leave 15 , 05."),
+    ("en", "We leave 15\u00a005."),
+    ("en", "We leave 15\u202f05."),
+    ("en", "We leave 15\u200905."),
+    ("en", "We leave fifteen oh five."),
+    ("en", "We leave fifteen zero five."),
+    ("en", "We leave fifteen 05."),
+    ("en", "We leave the fifteenth of the fifth."),
+    ("fr", "Nous partons 15 05."),
+    ("fr", "Nous partons le 15 05."),
+    ("fr", "Nous partons le 05 15."),
+    ("fr", "Nous partons le 15, 05."),
+    ("fr", "Nous partons le quinze zéro cinq."),
+    ("fr", "Nous partons le quinze du cinq."),
 )
 WHEN = {"en": "When will you be in Nova Scotia?", "fr": "Quand serez-vous en Nouvelle-Écosse ?"}
 OTHER = {"en": "Tell me about life on board.", "fr": "Parlez-moi de la vie à bord."}
@@ -76,6 +98,9 @@ def test_an_open_date_holds_its_sentence() -> None:
     assert releasable_prefix("We leave 15. 05.", whole_sentences=True) == ""
     assert releasable_prefix("We leave 15 . ", whole_sentences=True) == ""
     assert releasable_prefix("We leave 15 . 05.", whole_sentences=True) == ""
+    assert releasable_prefix("We leave 15 ") == ""
+    assert releasable_prefix("We leave 15, ") == ""
+    assert releasable_prefix("We leave fifteen oh ") == ""
     assert releasable_prefix("We march to the harbour ") == "We march to the harbour "
     assert releasable_prefix("There are 19 stopovers ") == "There are 19 stopovers "
     assert releasable_prefix("We sail on", whole_sentences=True) == ""
