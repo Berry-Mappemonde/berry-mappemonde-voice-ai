@@ -985,13 +985,23 @@ def _minute_language(match: re.Match[str], text: str) -> DurationLanguage | None
     return _utterance_language(text)
 
 
+_FR_QUESTION_STARTS = {
+    "pourquoi", "comment", "combien", "quel", "quelle", "quoi", "qui", "où", "êtes",
+}
+
+
 def opens_in_french(text: str) -> bool:
-    """Recover clear French when the first transcription has no tag or echoes English."""
+    """Recover clear French when a transcription has no tag or echoes English."""
     words = normalize_utterance(text).replace("-", " ").split()
     if not words:
         return False
     if words[0] in {"bonjour", "bonsoir", "salut", "français", "francais", "récit", "recit"}:
         return True
+    if words[:2] in (["c", "est"], ["est", "ce"]):
+        return True
+    if words[0] in _FR_QUESTION_STARTS:
+        # "Comment on the project" is English.
+        return words[0] != "comment" or _utterance_language(" ".join(words)) != "en"
     # A single French article or place name in an English question is not enough.
     return sum(word in _FR_CUES for word in words) >= 2 and _utterance_language(
         " ".join(words)

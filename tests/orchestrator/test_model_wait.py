@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 import pytest
 
@@ -13,6 +14,15 @@ from voice_ai.orchestrator.holding import CONTINUATION, INTRODUCTIONS
 from voice_ai.orchestrator.relay import CaptainRelaySession
 from voice_ai.orchestrator.speech import SpeechBuffer
 from voice_ai.resilience import canned_captain_reply
+
+
+@pytest.mark.parametrize("lang", ["en", "fr"])
+def test_holding_passages_describe_the_expedition(lang):
+    assert "Saint-Maur" in CONTINUATION[lang]
+    for line in (*INTRODUCTIONS[lang], CONTINUATION[lang]):
+        assert not re.search(r"school|class|exchange|[ée]cole|[ée]change", line, re.IGNORECASE)
+        if lang == "fr":
+            assert "territoires d'outre-mer" in line
 
 
 class Playback:

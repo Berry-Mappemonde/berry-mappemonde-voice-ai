@@ -75,7 +75,9 @@ def language_intent(voice: str) -> str | None:
     """Return the language a caller asked to switch to, if the request is unambiguous."""
     if not voice.strip():
         return None
-    folded = voice.casefold()
+    folded = voice.casefold().strip(" \t\n.!?,")
+    if folded in {"français", "francais", "english"}:
+        return canonical_language(folded)
     found: list[str] = []
     for phrase, code in _INTENT_PHRASES:
         if phrase.casefold() in folded and code not in found:

@@ -46,11 +46,12 @@ INTRODUCTIONS = {
 CONTINUATION = {
     "en": (
         "Our association is based in Saint-Maur, in central France. "
-        "One of our aims is to connect schools in Berry with schools overseas."
+        "The Berry-Mappemonde sailing expedition aims to link Berry with the "
+        "French overseas territories."
     ),
     "fr": (
         "Notre association est basée à Saint-Maur, dans l'Indre. "
-        "Elle souhaite mettre en relation des classes du Berry et des territoires d'outre-mer."
+        "L'expédition à la voile Berry-Mappemonde veut relier le Berry aux territoires d'outre-mer."
     ),
 }
 

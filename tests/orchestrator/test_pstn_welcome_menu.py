@@ -21,8 +21,9 @@ from voice_ai.app.twiml import (
 )
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
+from voice_ai.orchestrator.holding import INTRODUCTIONS
 from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer, RelayReconnect
-from voice_ai.orchestrator.routing import menu_names_story, menu_selects_story
+from voice_ai.orchestrator.routing import menu_names_story, menu_selects_story, opens_in_french
 
 _CALLER = "+15550001111"
 _MENU_NUMBER = "+15550003333"
@@ -859,6 +860,9 @@ async def test_three_switches_voice_and_keeps_both_choices(orchestrator, fake_ll
         assert session.language == "fr-FR"
         if choice == "1":
             assert "Je vous écoute" in _spoken(socket.sent)
+            before = list(socket.sent)
+            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
+            assert socket.sent == before
             await _say(session, socket, "Pourquoi ce projet ?", "en-US")
             assert fake_llm.calls[0]["language"] == "fr-FR"
             await _say(session, socket, "Please speak English", "fr-FR")
@@ -871,24 +875,41 @@ async def test_three_switches_voice_and_keeps_both_choices(orchestrator, fake_ll
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tag", ["fr", "en-US", ""])
-async def test_french_opening_reaches_model_in_french(orchestrator, fake_llm, tag):
-    question = "Bonjour Captain. Explique-moi en deux phrases le but de votre association."
+@pytest.mark.parametrize(
+    ("question", "tag"),
+    [
+        ("Bonjour Captain. Explique-moi en deux phrases le but de votre association.", tag)
+        for tag in ("fr", "en-US", "")
+    ] + [
+        ("Pourquoi ce projet ?", "en-US"),
+        ("Quel temps fait-il ?", "en-US"),
+        ("C'est quoi le projet ?", "en-US"),
+        ("Qui êtes-vous ?", "en-US"),
+    ],
+)
+async def test_french_opening_reaches_model_in_french(orchestrator, fake_llm, question, tag):
     session = CaptainRelaySession(orchestrator)
     socket = _ListSocket()
     try:
         await session.on_message(socket, _pstn_setup())
         await _say(session, socket, question, tag)
         assert socket.sent[0]["ttsLanguage"] == socket.sent[0]["transcriptionLanguage"] == "fr-FR"
-        assert fake_llm.calls[0]["user"] == question
-        assert fake_llm.calls[0]["language"] == "fr-FR"
-        assert "Tu es le capitaine" in fake_llm.calls[0]["system"]
+        if question == "Quel temps fait-il ?":
+            # Weather is answered locally. Check the next model turn below.
+            assert not fake_llm.calls
+            assert "Les vagues" in _spoken(socket.sent)
+        else:
+            assert fake_llm.calls[0]["user"] == question
+            assert fake_llm.calls[0]["language"] == "fr-FR"
         assert session.preferences["mode"] == "chat"
         await _say(session, socket, "Et le bateau ?", "en-US")
         assert session.language == "fr-FR"
-        assert fake_llm.calls[1]["language"] == "fr-FR"
-        await _say(session, socket, "Please speak English", "en-US")
-        assert session.language == "en-US"
+        assert fake_llm.calls[-1]["user"] == "Et le bateau ?"
+        assert fake_llm.calls[-1]["language"] == "fr-FR"
+        assert "Tu es le capitaine" in fake_llm.calls[0]["system"]
+        await _say(session, socket, "Please speak English", "fr-FR")
+        await _say(session, socket, "Why this project?", "fr-FR")
+        assert session.language == fake_llm.calls[-1]["language"] == "en-US"
     finally:
         await session.aclose()
 
@@ -911,5 +932,197 @@ async def test_exact_january_french_question_reaches_the_model(orchestrator, fak
         assert "territoires d'outre-mer" in spoken
         assert "ultramarins" not in spoken
         assert session.history[0]["role"] == "user"
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.parametrize("opening", [
+    "Why this project?", "What's the weather like?", "What is the project?",
+    "Who are you?", "Comment on the project.", "How far is Saint-Maur?",
+])
+def test_english_questions_do_not_select_french(opening):
+    assert not opens_in_french(opening)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("english", [False, True])
+async def test_single_language_word_selects_menu_voice_and_reply(orchestrator, fake_llm, english):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "français", "en-US")
+        assert _spoken(socket.sent).endswith(f"Bienvenue à bord. {MENU_OPTIONS_FR}")
+        assert socket.sent[0]["ttsLanguage"] == socket.sent[0]["transcriptionLanguage"] == "fr-FR"
+        if english:
+            socket.sent.clear()
+            await _say(session, socket, "english", "fr-FR")
+            assert _spoken(socket.sent).endswith(f"Welcome aboard. {MENU_OPTIONS_EN}")
+            assert socket.sent[0]["ttsLanguage"] == socket.sent[0]["transcriptionLanguage"] == "en-US"
+        assert session._welcome_menu and not fake_llm.calls
+        socket.sent.clear()
+        lang, stale = ("en-US", "fr-FR") if english else ("fr-FR", "en-US")
+        reply = "Here is the project." if english else "Voici le projet."
+        fake_llm.tokens = [reply]
+        await _say(session, socket, "Why this project?" if english else "Et ce projet ?", stale)
+        assert session.language == fake_llm.calls[0]["language"] == lang
+        assert any(line in _spoken(socket.sent) for line in INTRODUCTIONS[lang[:2]])
+        assert _spoken(socket.sent).endswith(reply)
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_spoken_choice_beats_stale_tag_in_both_directions(orchestrator, fake_llm):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "Parlez français.", "en-US")
+        assert session.chosen_language == "fr-FR"
+        await _say(session, socket, "Pourquoi ce projet ?", "en-US")
+        assert fake_llm.calls[-1]["language"] == "fr-FR"
+        await _say(session, socket, "english", "fr-FR")
+        await _say(session, socket, "Tell me more.", "fr-FR")
+        assert fake_llm.calls[-1]["language"] == "en-US"
+        await _say(session, socket, "Qui êtes-vous ?", "en-US")
+        assert fake_llm.calls[-1]["language"] == "fr-FR"
+    finally:
+        await session.aclose()
+
+
+def test_language_choice_survives_socket_reconnect(client, monkeypatch):
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "true")
+    path = _ws_url_from_twiml(client)
+    headers = {"X-Twilio-Signature": compute_signature(AUTH_TOKEN, "wss://voice.example.com" + path)}
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_text(_pstn_setup())
+        socket.send_json({"type": "dtmf", "digit": "3"})
+        assert socket.receive_json()["ttsLanguage"] == "fr-FR"
+        assert MENU_OPTIONS_FR in socket.receive_json()["token"]
+        socket.close(code=1006)
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_text(_pstn_setup(connectionType="reconnect"))
+        assert socket.receive_json()["ttsLanguage"] == "fr-FR"
+        socket.send_json({"type": "prompt", "voicePrompt": "Et ce projet ?", "lang": "en-US"})
+        assert "territoires d'outre-mer" in socket.receive_json()["token"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang, stale", [("en-US", "fr-FR"), ("fr-FR", "en-US")])
+async def test_directive_locks_even_the_current_language(orchestrator, lang, stale):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(socket, json.dumps({"type": "directive", "language": lang}))
+        await _say(session, socket, "Tell me more.", stale)
+        assert session.language == lang
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_story_switches_back_by_voice_only(orchestrator):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        for digit in ("3", "3", "2"):
+            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": digit}))
+            assert session.language == "fr-FR"
+        assert session.preferences["mode"] == "story"
+        await asyncio.sleep(0)
+        for text, lang in [
+            ("Please speak English", "en-US"), ("Tell me more.", "en-US"),
+            ("Parlez français", "fr-FR"),
+        ]:
+            await session.on_message(socket, json.dumps({
+                "type": "prompt", "voicePrompt": text, "lang": "fr-FR", "last": True,
+            }))
+            assert session.language == lang
+            assert orchestrator.narration.language == lang[:2]
+            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
+            assert session.language == lang
+            await asyncio.sleep(0)
+    finally:
+        await session.aclose()
+
+
+@pytest.fixture
+def quick_reprompt(monkeypatch):
+    monkeypatch.setattr("voice_ai.orchestrator.relay._INPUT_TIMEOUT_S", 0.02)
+    monkeypatch.setattr("voice_ai.orchestrator.relay.estimate_spoken_seconds", lambda *a, **kw: 0)
+
+
+_REPEAT_EN = "I didn't catch that. Please repeat your question."
+_REPEAT_FR = "Je n'ai pas entendu votre question. Pouvez-vous la répéter ?"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path, expected", [
+    ("menu", _REPEAT_EN + " Pour le français, tapez 3."),
+    ("3", _REPEAT_FR),
+    ("1", _REPEAT_EN),
+    ("chat", _REPEAT_EN),
+])
+async def test_reprompt_once_without_final_transcript(orchestrator, quick_reprompt, path, expected):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        params = {"mode": "chat"} if path == "chat" else {}
+        await session.on_message(socket, _pstn_setup(customParameters=params))
+        if path in {"1", "3"}:
+            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": path}))
+            socket.sent.clear()
+        await asyncio.wait_for(session._input_timer, 1)
+        await asyncio.sleep(0.05)
+        assert _spoken(socket.sent) == expected
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question, expected", [
+    ("Why this project?", _REPEAT_EN), ("Pourquoi ce projet ?", _REPEAT_FR),
+])
+async def test_final_cancels_timer_and_reply_rearms_once(
+    orchestrator, quick_reprompt, question, expected,
+):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        first = session._input_timer
+        await _say(session, socket, question, "en-US")
+        assert first.cancelled()
+        assert expected not in _spoken(socket.sent)
+        socket.sent.clear()
+        await asyncio.wait_for(session._input_timer, 1)
+        await asyncio.sleep(0.05)
+        assert _spoken(socket.sent) == expected
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_reprompt_waits_for_queued_intro_and_answer(orchestrator, fake_llm, monkeypatch):
+    from voice_ai.narration.pacing import ManualClock
+
+    clock = ManualClock()
+    session = CaptainRelaySession(orchestrator, clock=clock)
+    socket = _ListSocket()
+    fake_llm.tokens = ["Here is the project."]
+    monkeypatch.setattr("voice_ai.orchestrator.relay._INPUT_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(
+        "voice_ai.orchestrator.relay.estimate_spoken_seconds",
+        lambda text, **kw: 0.05 if text.strip() else 0,
+    )
+    try:
+        await _say(session, socket, "Why this project?", "en-US")
+        await asyncio.sleep(0.075)
+        assert _REPEAT_EN not in _spoken(socket.sent)
+        await asyncio.wait_for(session._input_timer, 1)
+        assert _spoken(socket.sent).endswith(_REPEAT_EN)
     finally:
         await session.aclose()
