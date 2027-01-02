@@ -2,7 +2,9 @@
 
 ``TieredRouter.stream`` tries each provider in order until one yields a first
 token within ``first_token_timeout_s``. After that token the reply belongs to
-that provider: a later error ends the reply and is not retried elsewhere.
+that provider: a later error, or a silence as long as that timeout, ends the reply
+and is not retried elsewhere. Only a reply that kept coming counts as a success for
+the circuit breaker.
 
 Each attempt logs one info line with the provider label, model id, elapsed
 milliseconds, and an outcome. Prompts, replies, keys, and bodies are never
@@ -41,12 +43,27 @@ class ProviderUnavailable(LLMResponseError):
     """Every provider in the chain was skipped or failed before a first token."""
 
 
+class UnavailableProvider:
+    """Fails at once, so the caller hears the safe reply and no other model is used."""
+
+    source = "unavailable"
+    model = "unavailable"
+
+    async def stream(self, **_: object) -> AsyncIterator[str]:
+        raise ProviderUnavailable("no live LLM provider is configured")
+        yield ""  # makes this an async generator
+
+
 class CircuitBreaker:
     """Closed → open after ``threshold`` consecutive failures → half-open after ``cooldown_s``.
 
     Half-open lets one trial request through. A trial success closes the
     breaker; a trial failure opens it for another ``cooldown_s``. A
     ``Retry-After`` block is tracked separately and always wins while it lasts.
+
+    A caller notes ``openings`` after ``acquire`` and passes it back with the
+    result. A request sent before the breaker last opened is old news: its result
+    is ignored, so only the trial decides.
     """
 
     def __init__(
@@ -60,6 +77,7 @@ class CircuitBreaker:
         self.cooldown_s = cooldown_s
         self._clock = clock
         self.failures = 0
+        self.openings = 0
         self._open_until: float | None = None
         self._trial_in_flight = False
         self._blocked_until: float | None = None
@@ -93,20 +111,26 @@ class CircuitBreaker:
             self._trial_in_flight = True
         return None
 
-    def record_success(self) -> None:
+    def record_success(self, openings: int) -> None:
+        if openings != self.openings:
+            return
         self.failures = 0
         self._open_until = None
         self._trial_in_flight = False
 
-    def record_failure(self) -> None:
+    def record_failure(self, openings: int) -> None:
+        if openings != self.openings:
+            return
         self.failures += 1
         if self._trial_in_flight or self.failures >= self.threshold:
             self._open_until = self._clock() + self.cooldown_s
+            self.openings += 1
         self._trial_in_flight = False
 
-    def release(self) -> None:
+    def release(self, openings: int) -> None:
         """Give back a half-open trial slot without counting a result."""
-        self._trial_in_flight = False
+        if openings == self.openings:
+            self._trial_in_flight = False
 
     def block_for(self, seconds: float) -> None:
         """Skip the provider for ``seconds`` (``Retry-After``), capped at five minutes."""
@@ -207,13 +231,14 @@ class TieredRouter:
             if skip is not None:
                 _log_attempt(slot, 0.0, skip)
                 continue
+            openings = slot.breaker.openings
             started = self._elapsed_clock()
             try:
                 agen = slot.provider.stream(
                     system=system, user=user, history=history, language=language
                 )
             except Exception as exc:  # noqa: BLE001 - a provider that cannot start fails over
-                slot.breaker.record_failure()
+                slot.breaker.record_failure(openings)
                 _log_attempt(slot, self._ms_since(started), _failure_outcome(exc))
                 continue
             try:
@@ -221,18 +246,21 @@ class TieredRouter:
                     _first_token(agen), self.first_token_timeout_s
                 )
             except asyncio.CancelledError:
-                # Barge-in: the caller is gone, the provider did nothing wrong.
-                slot.breaker.release()
+                # Barge-in or hang-up. A quick one says nothing about the provider.
+                if self._too_long(started):
+                    slot.breaker.record_failure(openings)
+                else:
+                    slot.breaker.release(openings)
                 _log_attempt(slot, self._ms_since(started), "cancelled")
                 await _close(agen)
                 raise
             except TimeoutError:
-                slot.breaker.record_failure()
+                slot.breaker.record_failure(openings)
                 _log_attempt(slot, self._ms_since(started), "timeout")
                 await _close(agen)
                 continue
             except Exception as exc:  # noqa: BLE001 - any pre-token failure fails over
-                slot.breaker.record_failure()
+                slot.breaker.record_failure(openings)
                 if (
                     isinstance(exc, ProviderHTTPError)
                     and exc.status_code == 429
@@ -243,48 +271,73 @@ class TieredRouter:
                 await _close(agen)
                 continue
             if first is None:
-                slot.breaker.record_failure()
+                slot.breaker.record_failure(openings)
                 _log_attempt(slot, self._ms_since(started), "empty")
                 await _close(agen)
                 continue
 
-            slot.breaker.record_success()
             _log_attempt(slot, self._ms_since(started), "ok")
             routed.answered_by = (slot.source, slot.model)
+            waiting_since: float | None = None
             try:
                 yield first
-                async for token in agen:
+                while True:
+                    waiting_since = self._elapsed_clock()
+                    try:
+                        token = await asyncio.wait_for(
+                            agen.__anext__(), self.first_token_timeout_s
+                        )
+                    except StopAsyncIteration:
+                        break
+                    waiting_since = None
                     if token:
                         yield token
+                slot.breaker.record_success(openings)
             except (GeneratorExit, asyncio.CancelledError):
+                if waiting_since is not None and self._too_long(waiting_since):
+                    slot.breaker.record_failure(openings)
+                else:
+                    slot.breaker.release(openings)
                 raise
             except Exception as exc:
-                slot.breaker.record_failure()
+                slot.breaker.record_failure(openings)
                 logger.warning(
                     "llm stream ended early provider=%s model=%s outcome=%s",
                     slot.source,
                     slot.model,
                     _failure_outcome(exc),
                 )
+                if isinstance(exc, TimeoutError):
+                    raise LLMResponseError("the reply stalled") from exc
                 raise
             finally:
                 await _close(agen)
             return
         raise ProviderUnavailable("no LLM provider answered")
 
+    def _too_long(self, since: float) -> bool:
+        """Whether a cancelled wait was already long enough to blame the provider."""
+        return self._elapsed_clock() - since >= self.first_token_timeout_s / 2
+
     def _ms_since(self, started: float) -> float:
         return (self._elapsed_clock() - started) * 1000.0
 
 
 async def _first_token(agen: AsyncIterator[str]) -> str | None:
-    """First non-empty piece, or ``None`` when the stream ends without one."""
+    """First piece with a visible character, or ``None`` when the stream ends without one.
+
+    Blank text before it is kept in front. On its own it is not an answer, so it
+    must not stop the failover.
+    """
+    blank = ""
     while True:
         try:
             token = await agen.__anext__()
         except StopAsyncIteration:
             return None
-        if token:
-            return token
+        if token.strip():
+            return blank + token
+        blank += token
 
 
 async def _close(agen: AsyncIterator[str]) -> None:
@@ -303,7 +356,7 @@ def _failure_outcome(exc: BaseException) -> str:
         return f"http_{exc.status_code}"
     cause: BaseException | None = exc
     while cause is not None:
-        if isinstance(cause, httpx.TimeoutException):
+        if isinstance(cause, (TimeoutError, httpx.TimeoutException)):
             return "timeout"
         if isinstance(cause, httpx.TransportError):
             return "connect_error"

@@ -253,14 +253,14 @@ def test_half_open_admits_one_trial_at_a_time(clock: Clock):
     breaker = CircuitBreaker(clock=clock)
     for _ in range(3):
         assert breaker.acquire() is None
-        breaker.record_failure()
+        breaker.record_failure(breaker.openings)
     assert breaker.acquire() == "skipped_breaker"
     clock.now += 60
     assert breaker.acquire() is None
     assert breaker.acquire() == "skipped_breaker"
-    breaker.release()
+    breaker.release(breaker.openings)
     assert breaker.acquire() is None
-    breaker.record_success()
+    breaker.record_success(breaker.openings)
     assert breaker.state == "closed"
 
 
@@ -320,7 +320,7 @@ async def test_barge_in_on_a_half_open_trial_gives_the_slot_back(clock: Clock):
     router, client = await make_router(upstream, clock, timeout=5.0)
     breaker = router.slots[0].breaker
     for _ in range(3):
-        breaker.record_failure()
+        breaker.record_failure(breaker.openings)
     clock.now += 60
     async with client:
         stream = router.stream(system="s", user=USER_TEXT)
@@ -333,6 +333,150 @@ async def test_barge_in_on_a_half_open_trial_gives_the_slot_back(clock: Clock):
     assert breaker.state == "half_open"
     assert breaker.failures == 3
     assert breaker.acquire() is None  # the trial slot is free again
+
+
+@pytest.mark.asyncio
+async def test_barge_in_after_the_first_word_of_a_trial_gives_the_slot_back(clock: Clock):
+    upstream = Upstream(ok(gemini_sse("Aye, ", "more")), ok(nim_sse("Reserve.")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    for _ in range(3):
+        breaker.record_failure(breaker.openings)
+    clock.now += 60
+    async with client:
+        stream = router.stream(system="s", user=USER_TEXT)
+        assert await stream.__anext__() == "Aye, "
+        await stream.aclose()
+        assert breaker.state == "half_open"
+        assert await ask(router) == (["Aye, ", "more"], ("gemini", GEMINI_MODEL))
+    assert breaker.state == "closed"
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_stalls_mid_reply_ends_the_reply_and_opens_the_breaker(
+    clock: Clock,
+):
+    upstream = Upstream(
+        lambda r: httpx.Response(200, stream=Body(gemini_sse("Aye, ", "x"), stall_before=1)),
+        ok(nim_sse("Reserve.")),
+    )
+    router, client = await make_router(upstream, clock, timeout=0.05)
+    async with client:
+        for _ in range(3):
+            async with asyncio.timeout(1):
+                with pytest.raises(LLMResponseError):
+                    await ask(router)
+        assert await ask(router) == (["Reserve."], ("nim", NIM_MODEL))
+    assert upstream.calls["gemini"] == 3
+
+
+@pytest.mark.parametrize("stall_before", [0, 1], ids=["no-word", "after-first-word"])
+@pytest.mark.asyncio
+async def test_callers_who_speak_into_a_long_silence_still_open_the_breaker(
+    clock: Clock, stall_before: int
+):
+    upstream = Upstream(
+        lambda r: httpx.Response(
+            200, stream=Body(gemini_sse("Aye, ", "x"), stall_before=stall_before)
+        ),
+        ok(nim_sse("Reserve.")),
+    )
+    router, client = await make_router(upstream, clock, timeout=0.4)
+    async with client:
+        for _ in range(3):
+            turn = asyncio.create_task(ask(router))
+            await asyncio.sleep(0.3)
+            turn.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+        assert router.slots[0].breaker.state == "open"
+
+
+def test_an_older_reply_ending_well_does_not_close_an_open_breaker(clock: Clock):
+    breaker = CircuitBreaker(clock=clock)
+    openings = breaker.openings
+    for _ in range(3):
+        breaker.record_failure(openings)
+    breaker.record_success(openings)
+    assert breaker.state == "open"
+    clock.now += 60
+    assert breaker.acquire() is None
+    breaker.record_success(breaker.openings)
+    assert breaker.state == "closed"
+
+
+@pytest.mark.parametrize("ending", ["well", "with-an-error", "hang-up"])
+@pytest.mark.asyncio
+async def test_an_older_reply_does_not_decide_for_the_half_open_trial(clock: Clock, ending: str):
+    fail_before = 2 if ending == "with-an-error" else None
+    older = Body(gemini_sse("Old, ", "reply", "."), fail_before=fail_before)
+    trial = Body(gemini_sse("Trial, ", "reply"))
+    replies = [
+        httpx.Response(200, stream=older),
+        *(httpx.Response(500) for _ in range(3)),
+        httpx.Response(200, stream=trial),
+    ]
+    upstream = Upstream(lambda request: replies.pop(0), ok(nim_sse("Reserve.")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    async with client:
+        older_stream = router.stream(system="s", user=USER_TEXT)
+        assert await older_stream.__anext__() == "Old, "
+        for _ in range(3):
+            await ask(router)
+        clock.now += 60
+        trial_stream = router.stream(system="s", user=USER_TEXT)
+        assert await trial_stream.__anext__() == "Trial, "
+
+        if ending == "hang-up":
+            await older_stream.aclose()
+        elif ending == "with-an-error":
+            with pytest.raises(LLMResponseError):
+                [token async for token in older_stream]
+        else:
+            assert [token async for token in older_stream] == ["reply", "."]
+
+        assert breaker.state == "half_open"
+        assert await ask(router) == (["Reserve."], ("nim", NIM_MODEL))  # one trial at a time
+        assert [token async for token in trial_stream] == ["reply"]
+        assert breaker.state == "closed"
+
+
+@pytest.mark.asyncio
+async def test_an_older_reply_ending_well_does_not_replace_the_trial(clock: Clock):
+    replies = [
+        httpx.Response(200, stream=Body(gemini_sse("Old, ", "reply"))),
+        *(httpx.Response(500) for _ in range(4)),
+    ]
+    upstream = Upstream(lambda request: replies.pop(0), ok(nim_sse("Reserve.")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    async with client:
+        older_stream = router.stream(system="s", user=USER_TEXT)
+        await older_stream.__anext__()
+        for _ in range(3):
+            await ask(router)
+        clock.now += 60
+        assert [token async for token in older_stream] == ["reply"]
+        assert breaker.state == "half_open"
+        await ask(router)  # the trial fails, so one failure is enough to open it again
+        assert breaker.state == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_quick_barge_in_after_the_first_word_keeps_the_failure_count(clock: Clock):
+    upstream = Upstream(ok(gemini_sse("Aye, ", "more")), ok(nim_sse("no")))
+    router, client = await make_router(upstream, clock)
+    breaker = router.slots[0].breaker
+    breaker.record_failure(breaker.openings)
+    breaker.record_failure(breaker.openings)
+    async with client:
+        stream = router.stream(system="s", user=USER_TEXT)
+        await stream.__anext__()
+        await stream.aclose()
+        assert breaker.failures == 2
+        await ask(router)
+        assert breaker.failures == 0
 
 
 @pytest.mark.asyncio

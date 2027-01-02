@@ -1,4 +1,4 @@
-"""Tiered LLM routing: Gemini first, OpenAI-compatible (NVIDIA NIM) fallback.
+"""Tiered LLM routing: Azure then Nebius for callers, Gemini and NVIDIA NIM for development.
 
 ``build_llm_from_env`` is the entry point for the live app. See
 ``docs/DEPLOYMENT.md`` for ``LLM_CHAIN`` and the related settings.
@@ -18,6 +18,7 @@ from voice_ai.llm.router import (
     RoutedStream,
     RouteSlot,
     TieredRouter,
+    UnavailableProvider,
 )
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "RouteSlot",
     "RoutedStream",
     "TieredRouter",
+    "UnavailableProvider",
     "build_llm_from_env",
     "outer_timeout_seconds",
     "parse_chain",

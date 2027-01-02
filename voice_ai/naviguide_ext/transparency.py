@@ -41,13 +41,16 @@ def _is_frozen_film_narration(source: str | None) -> bool:
     return mentions_film and descriptive
 
 
+_LIVE_SOURCES = frozenset({"azure", "nebius"})
+
+
 def _is_gemini_source(source: str | None) -> bool:
     lowered = str(source or "").strip().lower()
     return lowered == "gemini" or lowered.startswith("gemini-")
 
 
 def is_ai_generated_source(source: str | None) -> bool:
-    """Vendored source check, plus ``gemini`` and ``gemini-*``.
+    """Vendored source check, plus ``gemini``, ``gemini-*``, ``azure`` and ``nebius``.
 
     Comparison is case-insensitive. A ``+local`` suffix and frozen film
     narration stay non-AI, matching the vendored rules for local fallbacks.
@@ -57,7 +60,7 @@ def is_ai_generated_source(source: str | None) -> bool:
     lowered = str(source or "").strip().lower()
     if not lowered or lowered.endswith("+local"):
         return False
-    if _is_gemini_source(lowered):
+    if _is_gemini_source(lowered) or lowered in _LIVE_SOURCES:
         return True
     return _vendor_is_ai_generated_source(source)
 
@@ -105,7 +108,7 @@ def _model_name(payload: dict[str, Any]) -> str:
     explicit = str(payload.get("model") or "").strip()
     source = str(payload.get("source") or "").strip()
     inner = _unwrap_engine(payload.get("engine"))
-    if explicit and is_ai_generated_source(explicit):
+    if explicit and (is_ai_generated_source(explicit) or source.lower() in _LIVE_SOURCES):
         return explicit
     # OpenRouter keeps its own id (gpt-4o-mini), the same way NIM keeps gpt-oss.
     if explicit and (

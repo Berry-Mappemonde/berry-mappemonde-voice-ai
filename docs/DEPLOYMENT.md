@@ -66,8 +66,10 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `ELEVENLABS_VOICE_ID_FR` | ElevenLabs voice id for the French Captain. Unset uses the English voice id |
 | `ELEVENLABS_VOICE_ID` | Legacy single voice id. Used for English when `ELEVENLABS_VOICE_ID_EN` is unset, and so for French too when `ELEVENLABS_VOICE_ID_FR` is also unset |
 | `GEMINI_API_KEY` | Gemini key for live answers. Money refusals never call the model |
-| `LLM_CHAIN` | Optional failover chain, for example `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
+| `LLM_CHAIN` | Failover chain. Real callers: `azure:deepseek-v4-flash,nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`, only after the speed test passes. Development: `gemini:gemini-3.5-flash-lite,nim:<nim-model-id>`. Empty keeps Gemini only. See [LLM failover chain](#llm-failover-chain) |
 | `NVIDIA_API_KEY` | NVIDIA NIM key for the `nim:` entries. While it is unset, `nim:` entries are skipped with one startup warning |
+| `AZURE_API_KEY` | Azure key for the `azure:` entry |
+| `NEBIUS_API_KEY` | Nebius Token Factory key for the `nebius:` entry |
 | `PUBLIC_BASE_URL` | `https://<the-onrender-host>` after the first create. Scheme plus host only, no path, no trailing slash |
 | `VOICE_AI_CALLER_SALT` | Long random string. The process reads it and hashes caller numbers with it. If it is missing, caller memory is not persisted |
 | `VOICE_AI_ENABLE_DEMO_UI` | Optional. Default off when unset. `1`, `true`, or `yes` mounts `/demo` on a fake-model captain and leaves the phone Captain unchanged |
@@ -123,23 +125,36 @@ The blueprint mounts disk `voice-data` at `/var/data` on the web service. Only p
 
 ### LLM failover chain
 
-Gemini stays the primary model. With `LLM_CHAIN` and `NVIDIA_API_KEY` set, the Captain falls back to NVIDIA NIM (Nemotron) when Gemini cannot answer, so an outage, a quota error, or a slow first token does not leave the caller in silence.
+Until `LLM_CHAIN` is set, the service runs Gemini only. Do not set it for real callers before the speed test below passes. Setting it to `azure:deepseek-v4-flash,nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast`, with `AZURE_API_KEY` and `NEBIUS_API_KEY`, sends real callers to Azure and then to Nebius. If both fail, the Captain speaks the safe reply. `gemini` and `nim` are for development.
 
-- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `gemini` (model optional; `GEMINI_MODEL` when omitted) and `nim` (model required). The NIM model id comes from the dashboard only; the code has no Nemotron default.
-- If `LLM_CHAIN` is unset, or it is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only, exactly as before. A bad value logs one `llm chain config:` warning at startup and never stops the service.
+- `LLM_CHAIN` is an ordered, comma-separated list of `kind:model` entries. Kinds are `azure`, `nebius`, `nim` (model required) and `gemini` (model optional; `GEMINI_MODEL` when omitted). For `azure`, the model is the deployment name. The chain is set in the dashboard only.
+- A chain that names `azure` or `nebius` never uses Gemini or NIM. Those entries are skipped with a warning. If the chain is invalid, or no live provider has a key, every answer is the safe reply, so check the startup log for `llm chain config:` after each change.
+- `nebius` accepts only the models in `NEBIUS_MODELS` in `voice_ai/llm/config.py`, each with its own EU URL. Any other model is skipped with a warning:
+
+  | Model | Region | URL | `reasoning_effort` |
+  |---|---|---|---|
+  | `deepseek-ai/DeepSeek-V4.1-Flash-1017-fast` (first choice) | `eu-south1`, Spain | `https://api.tokenfactory.eu-south1.nebius.com/v1` | `none` |
+  | `openai/gpt-oss-120b` (second choice) | `eu-north1`, Finland | `https://api.tokenfactory.eu-north1.nebius.com/v1` | `low` |
+
+- **The EU region is not guaranteed.** Nebius says a public model can move to another region without notice, that a regional URL "does not guarantee where your requests are processed", and that only a dedicated endpoint fixes the region. Check the region on the endpoint page before going live. [Nebius regions](https://docs.tokenfactory.nebius.com/public-serverless)
+- Turn on Zero Data Retention in the Nebius account before the speed test. Without it Nebius keeps inputs and outputs, and turning it on can change the speed.
+- Hidden reasoning is off for both DeepSeek models (`reasoning_effort: "none"`). gpt-oss cannot turn it off, so it uses `low`, its lowest level: the caller waits while it reasons. Reasoning fields and complete `<think>` spans are never spoken, and a gpt-oss reply that starts with raw reasoning is stopped. If a DeepSeek host ignored the setting and sent reasoning as plain text with only a closing `</think>`, the first part could be spoken, so the speed test must pass before going live.
+- Optional: `AZURE_BASE_URL` (default `https://berry-mappemonde-ai-fr.services.ai.azure.com/openai/v1`), https only.
+- **Speed test.** Run `python -m voice_ai.llm.first_word` from the repository root with both keys exported. It shows the highest likely cost and asks for a `yes`. It then asks Azure and both Nebius models four Captain questions in English and French, and shows the first word, the full answer, the cost, and `PASS` or `FAIL` for each model. A model fails if a request fails, unexpected reasoning is on, a reply is cut off, or a first word is slower than `LLM_FIRST_TOKEN_TIMEOUT_S`. Use `--runs 5` for steadier numbers and `--chain` for fewer models. On a real call the donation question gets a fixed reply and never reaches a model.
+- For a development chain, if `LLM_CHAIN` is invalid, or only Gemini is left after skipping `nim:` entries without a key, the service runs Gemini only. A bad value logs one `llm chain config:` warning at startup and never stops the service.
 - Optional: `NIM_BASE_URL` (default `https://integrate.api.nvidia.com/v1`, https only) and `NIM_EXTRA_BODY`, a JSON object keyed by model id whose fields are merged into each request, for example a token or reasoning cap. It cannot replace `model`, `messages`, or `stream`.
 
 How a turn is routed:
 
 1. Each provider, in order, gets `LLM_FIRST_TOKEN_TIMEOUT_S` to send its first spoken token.
 2. HTTP 429 or 5xx, any other non-200, a connection error, an empty reply, or a missed first token moves on to the next provider at once. A 429 with `Retry-After` (or Gemini's `retryDelay`) skips that provider until then, capped at five minutes.
-3. After the first token the reply stays with that provider. An error mid-reply ends the reply; it is not restarted elsewhere.
-4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A caller hanging up or barging in is not counted as a failure.
+3. After the first token the reply stays with that provider. An error mid-reply, or a silence of `LLM_FIRST_TOKEN_TIMEOUT_S`, ends the reply; it is not restarted elsewhere.
+4. Each provider has a circuit breaker: three consecutive failures skip it for 60 s, then one trial request decides whether it is healthy again. A reply that started before the breaker opened no longer counts. All calls on the instance share it. A caller hanging up or barging in counts as a failure only after a silence of at least half of `LLM_FIRST_TOKEN_TIMEOUT_S`.
 5. If no provider answers, the Captain speaks the fixed English or French "cannot reach the logbook" line.
 
-Transparency logs name the provider and model that actually answered (`ai_source` `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
+Transparency logs name the provider and model that actually answered (`ai_source` `azure`, `nebius`, `gemini` or `nim`). Each attempt logs one line such as `llm attempt provider=nim model=<id> ms=412 outcome=ok`. Outcomes: `ok`, `timeout`, `http_<status>`, `connect_error`, `empty`, `error`, `cancelled`, `skipped_breaker`, `skipped_retry_after`. Logs never contain keys, prompts, or replies.
 
-**Worst case for live-call calibration.** When every provider is slow, the caller hears about `n × LLM_FIRST_TOKEN_TIMEOUT_S + 1 s` of silence before the canned line (two providers at `3.0`: about 7 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard Gemini outage normally reaches NIM within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above Gemini's slow tail.
+**Worst case for live-call calibration.** When every provider is slow, the caller usually waits about `n × LLM_FIRST_TOKEN_TIMEOUT_S` before the canned line. The outer limit is one second more, and never below 5 s (two providers at `3.0`: about 6 s, at most 7 s; at `2.0`: about 4 s, at most 5 s). Providers that fail fast (429, 5xx, an open breaker) cost almost nothing, so a hard outage of the first provider normally reaches the second within a few hundred milliseconds. Treat `LLM_FIRST_TOKEN_TIMEOUT_S` as a tuning target: measure first-token times on real calls with the `llm attempt` lines and set it just above the first provider's slow tail.
 
 ### Browser calling
 
@@ -295,6 +310,6 @@ EOF
 
 The spoken line is the fixed English refusal: the Captain cannot take a payment, a pledge, a card, or a donation by voice or by keypad. The process must exit without a network error. Repeat with `--lang fr` and `Je voudrais faire un don par téléphone.` The French refusal must not ask for a card.
 
-On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the Gemini dashboard must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
+On a later live call, say that you want to pay by card, then hang up. Do not speak a real card number, even as a test. The reply must be the refusal, and the dashboard of each model provider in use must not show that turn. Then confirm the service logs and the snapshot JSON still contain no auth token and no caller number.
 
 If any check fails, clear the Voice URL before changing code.
