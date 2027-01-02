@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
+from voice_ai.actions.callback_notes import CallbackNotes
 from voice_ai.actions.sms import sms_sender_from_env
 from voice_ai.app.llm import LLMProvider
 from voice_ai.app.relay import CallTokenStore
@@ -74,6 +75,9 @@ install_secret_redaction(logging.getLogger("uvicorn.error"))
 
 _DEFAULT_MAX_CALL_SECONDS = DEFAULT_CALL_FLOOR_SECONDS
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
+# A deletion waits up to 3 seconds for a text being sent, then up to 3 seconds
+# for a callback note. Twilio gives up on a webhook after 15 seconds.
+_FORGET_REPLY_WAIT_S = 8.0
 
 
 def create_captain_app(
@@ -115,7 +119,7 @@ def create_captain_app(
     _log_twiml_problems()
     crew_dial_enabled = configured_crew_dial_number() is not None
     if not crew_dial_enabled and os.environ.get(CREW_DIAL_NUMBER_ENV):
-        logger.warning("%s must be E.164; crew calls will use callback notes", CREW_DIAL_NUMBER_ENV)
+        logger.warning("%s must be E.164; crew calls will not be transferred", CREW_DIAL_NUMBER_ENV)
 
     if orchestrator is None:
         provider = llm if llm is not None else build_llm_from_env()
@@ -123,6 +127,7 @@ def create_captain_app(
             snapshot_dir=snapshot_dir,
             llm=provider,
             sms=sms_sender_from_env(),
+            notes=CallbackNotes.from_env(),
             retriever=OfflineKnowledgeRetriever(),
             ground_prompts=True,
         )
@@ -133,11 +138,16 @@ def create_captain_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        if cost_guard is not None:
+            cost_guard.start_watching()
         yield
+        if cost_guard is not None:
+            cost_guard.stop_watching()
         for call_sid in list(crew_transfers):
             finish_transfer(call_sid)
         for call in list(application.state.calls):
             await call.aclose()
+        await captain.notes.wait()
         demo = getattr(application.state, "demo_orchestrator", None)
         if demo is not None:
             await demo.aclose()
@@ -300,18 +310,22 @@ def create_captain_app(
         if transfer.expires_at <= asyncio.get_running_loop().time():
             finish_transfer(call_sid)
             return None
-        if form.get("To") != transfer.called_number or form.get("From") != transfer.caller:
+        if form.get("To") != transfer.called_number:
+            return None
+        if transfer.caller is not None and form.get("From") != transfer.caller:
             return None
         return call_sid, transfer
 
-    def crew_callback(call_sid: str, transfer: CrewTransfer) -> Response:
-        captain.open_crew_callback(
-            call_id=call_sid,
-            language=transfer.language,
-            summary=transfer.summary,
-            callback_number=transfer.callback_number,
-        )
-        return Response(content=build_crew_hangup_twiml(callback=True), media_type="text/xml")
+    async def forgotten_goodbye(transfer: CrewTransfer) -> Response:
+        """Say whether the deletion worked, once it has ended, and hang up.
+
+        ``goodbye`` is empty when the caller asked in another call and heard the answer there.
+        """
+        if transfer.deletion_ended is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(transfer.deletion_ended.wait(), _FORGET_REPLY_WAIT_S)
+        xml = build_crew_hangup_twiml(goodbye=transfer.goodbye, language=transfer.language)
+        return Response(content=xml, media_type="text/xml")
 
     @application.post(CREW_TRANSFER_ACTION)
     async def crew_transfer_endpoint(request: Request) -> Response:
@@ -324,6 +338,11 @@ def create_captain_app(
         if match is None or match[1].dial_started:
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
         call_sid, transfer = match
+        if transfer.caller is None:
+            # Forgotten before the crew was called. The deletion may still be running.
+            response = await forgotten_goodbye(transfer)
+            finish_transfer(call_sid)
+            return response
         if form.get("SessionStatus") != "ended" or not _is_crew_handoff(form.get("HandoffData")):
             finish_transfer(call_sid)
             return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
@@ -338,7 +357,9 @@ def create_captain_app(
             xml = None
         if xml is None:
             finish_transfer(call_sid)
-            return crew_callback(call_sid, transfer)
+            return Response(
+                content=build_crew_hangup_twiml(unavailable=True), media_type="text/xml"
+            )
         transfer.dial_started = True
         return Response(content=xml, media_type="text/xml")
 
@@ -347,10 +368,14 @@ def create_captain_app(
         form = await _require_twilio_signature(request)
         match = find_crew_transfer(form)
         if match is not None and match[1].dial_started:
-            call_sid, transfer = match
-            finish_transfer(call_sid)
+            finish_transfer(match[0])
             if form.get("DialCallStatus") in ("no-answer", "busy", "failed", "canceled"):
-                return crew_callback(call_sid, transfer)
+                if match[1].deletion_ended is not None:
+                    # The caller asked to be forgotten while the crew's phone rang.
+                    return await forgotten_goodbye(match[1])
+                # The Captain is gone, so nobody can ask for a yes: leave no note.
+                xml = build_crew_hangup_twiml(unavailable=True)
+                return Response(content=xml, media_type="text/xml")
         return Response(content=build_crew_hangup_twiml(), media_type="text/xml")
 
     @application.websocket("/ws")

@@ -60,7 +60,7 @@ def test_spoken_defaults_state_the_official_expedition_and_the_simulation() -> N
     assert en_say is not None and fr_say is not None
     for text in (en_relay.attrib["welcomeGreeting"], en_say.text or ""):
         assert "This is an AI voice" in text
-        assert "15 May 2027" in text
+        assert "Departure is envisaged from 15 May 2027, once the boat is financed." in text
         assert "38747 nautical miles" in text
         assert "crew of 6" in text
         assert "2026" in text
@@ -69,7 +69,7 @@ def test_spoken_defaults_state_the_official_expedition_and_the_simulation() -> N
         assert "NAVIGUIDE" in text
     for text in (fr_relay.attrib["welcomeGreeting"], fr_say.text or ""):
         assert "voix artificielle" in text
-        assert "15 mai 2027" in text
+        assert "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé." in text
         assert "38747 milles nautiques" in text
         assert "équipage de 6" in text
         assert "2026" in text

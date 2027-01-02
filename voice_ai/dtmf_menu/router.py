@@ -19,7 +19,6 @@ from typing import Any
 from voice_ai.dtmf_menu.facts import (
     BRIEFING_FACTS,
     CREW_COUNT,
-    DEPARTURE_DATE,
     DEPARTURE_EN,
     DEPARTURE_FR,
     FILM_CHAPTER,
@@ -31,6 +30,7 @@ from voice_ai.dtmf_menu.facts import (
     STOPS,
 )
 from voice_ai.dtmf_menu.language import normalize_language
+from voice_ai.offline_pack.facts import MARITIME_DEPARTURE
 
 logger = logging.getLogger("voice_ai.dtmf_menu")
 
@@ -56,21 +56,19 @@ MENU_ACTIONS: dict[str, str] = {key: action for key, action in MENU}
 _STOP_IDS: tuple[str, ...] = tuple(stop_id for stop_id, _en, _fr in STOPS)
 _STOP_NAMES_EN = " and ".join(name for _stop_id, name, _fr in STOPS[1:])
 _STOP_NAMES_FR = " et ".join(name for _stop_id, _en, name in STOPS[1:])
-_DEPARTURE_NAME_EN = STOPS[0][1]
-_DEPARTURE_NAME_FR = STOPS[0][2]
 
 _PROMPTS: dict[str, dict[str, str]] = {
     ACTION_BRIEFING: {
         "en": (
             "Expedition briefing. "
-            f"The official departure is {DEPARTURE_EN} ({DEPARTURE_DATE}). "
+            f"{DEPARTURE_EN} "
             f"The route covers {ROUTE_NM} nautical miles ({ROUTE_DISPLAY_EN} NM). "
             f"The crew is {CREW_COUNT}. "
             f"The embedded film is the {FILM_FRAMING_EN}."
         ),
         "fr": (
             "Briefing de l'expédition. "
-            f"Le départ officiel est le {DEPARTURE_FR} ({DEPARTURE_DATE}). "
+            f"{DEPARTURE_FR} "
             f"La route couvre {ROUTE_NM} milles nautiques ({ROUTE_DISPLAY_FR} milles). "
             f"L'équipage compte {CREW_COUNT} personnes. "
             f"Le film intégré est la {FILM_FRAMING_FR}."
@@ -80,25 +78,25 @@ _PROMPTS: dict[str, dict[str, str]] = {
         "en": (
             "Film narration. "
             f"This is the {FILM_FRAMING_EN}, not the live voyage. "
-            f"The official departure remains {DEPARTURE_EN}. "
+            f"{DEPARTURE_EN} "
             f"The opening chapter is {FILM_CHAPTER}."
         ),
         "fr": (
             "Narration du film. "
             f"Ceci est la {FILM_FRAMING_FR}, pas le voyage réel. "
-            f"Le départ officiel reste le {DEPARTURE_FR}. "
+            f"{DEPARTURE_FR} "
             f"Le chapitre d'ouverture est {FILM_CHAPTER}."
         ),
     },
     ACTION_STOPS: {
         "en": (
             "Stops and milestones. "
-            f"The route leaves {_DEPARTURE_NAME_EN} on {DEPARTURE_EN}. "
+            f"{MARITIME_DEPARTURE['en']} "
             f"Later calls include {_STOP_NAMES_EN}."
         ),
         "fr": (
             "Escales et jalons. "
-            f"La route part de {_DEPARTURE_NAME_FR} le {DEPARTURE_FR}. "
+            f"{MARITIME_DEPARTURE['fr']} "
             f"Les escales suivantes incluent {_STOP_NAMES_FR}."
         ),
     },

@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 from voice_ai.demo_ui.app import create_demo_app, packaged_snapshot_dir
 from voice_ai.narration.anchors import condense_chapters, ms, sentence_starts, sentences
 from voice_ai.narrative.calendar import OFFICIAL_LEG_COUNT, official_legs
+from voice_ai.offline_pack.facts import DEPARTURE
 from voice_ai.persona.film import FilmNarration
 from voice_ai.persona.framing import frame_spoken_film
 
@@ -68,14 +69,22 @@ def test_packaged_files_state_the_official_2027_route() -> None:
 def test_spoken_lines_keep_the_simulation_apart_from_the_route() -> None:
     english = " ".join(chapter["text"] for chapter in _chapters("film_chapters.en.json"))
     french = " ".join(chapter["text"] for chapter in _chapters("film_chapters.fr.json"))
-    assert "2027-05-15" in english
+    assert english.startswith(DEPARTURE["en"])
+    assert english.count("2027") == 1
+    leftover_en = english.replace(DEPARTURE["en"], "", 1)
+    assert "15 May 2027" not in leftover_en
+    assert "2027-05-15" not in leftover_en
     assert "38,747 nautical miles" in english
     assert "20 official legs" in english
     assert "crew of 6" in english
     assert "2026 virtual simulation" in english
     assert "39,384 nautical miles" in english
     assert "not the official route" in english
-    assert "2027-05-15" in french
+    assert french.startswith(DEPARTURE["fr"])
+    assert french.count("2027") == 1
+    leftover_fr = french.replace(DEPARTURE["fr"], "", 1)
+    assert "15 mai 2027" not in leftover_fr
+    assert "2027-05-15" not in leftover_fr
     assert "38 747 milles nautiques" in french
     assert "20 étapes officielles" in french
     assert "équipage de 6" in french

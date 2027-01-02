@@ -76,6 +76,7 @@ packages = [
 "voice_ai.ui_assets" = ["static/art/*.avif", "static/art/*.webp", "static/fonts/*.woff2", "static/fonts/*.txt"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q --import-mode=importlib"
 asyncio_default_fixture_loop_scope = "function"

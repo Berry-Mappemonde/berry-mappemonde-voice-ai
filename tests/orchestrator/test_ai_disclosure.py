@@ -280,6 +280,19 @@ async def test_a_key_over_the_notice_restarts_the_story_with_it(call: _Call) -> 
 
 
 @pytest.mark.asyncio
+async def test_nine_over_the_notice_replays_the_whole_film_behind_it(call: _Call) -> None:
+    await call.setup()
+    assert len(call.session._pacer.sent) == 3
+    call.session._intro_at = call.clock.now() - 1
+    before = len(call.socket.sent)
+    await call.send(type="dtmf", digit="9")
+    await asyncio.wait_for(call.session._stream_task, timeout=5)
+    said = [token for token in _tokens(call.socket.sent[before:]) if token]
+    assert said[0].startswith("Done. I deleted everything")
+    assert said[1:] == [f"{NOTICE_EN} {LINES[0]}", *LINES[1:]]
+
+
+@pytest.mark.asyncio
 async def test_the_story_comes_back_when_an_interrupt_follows_the_key(call: _Call) -> None:
     await call.setup()
     call.session._intro_at = call.clock.now() - 1
@@ -337,14 +350,14 @@ async def test_the_notice_never_lands_inside_a_sentence(call: _Call) -> None:
 
 @pytest.mark.parametrize(("cut", "extra"), [(False, 0.0), (True, 3.6)])
 @pytest.mark.asyncio
-async def test_a_crew_transfer_waits_for_the_notice_too(
+async def test_a_reply_behind_the_notice_starts_later(
     call: _Call, cut: bool, extra: float
 ) -> None:
-    """The announcement follows the notice, so the hand-over leaves time for both."""
+    """A crew hand-over and the callback question leave time for both."""
 
     await call.setup(mode="chat")
     call.session.disclosure_due = cut
-    assert call.session._crew_announcement_seconds() == pytest.approx(4.0 + extra)
+    assert call.session._due_notice_seconds() == pytest.approx(extra)
 
 
 @pytest.mark.parametrize(("seconds", "due"), [(0.3, True), (12, False)])

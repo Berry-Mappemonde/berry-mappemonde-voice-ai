@@ -19,8 +19,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from voice_ai.offline_pack.facts import DEPARTURE, OFFICIAL_DEPARTURE_DATE
+
 # P0-3 official logbook. 2026 is the virtual-simulation film, not the departure.
-DEPARTURE_DATE = "2027-05-15"
+DEPARTURE_DATE = OFFICIAL_DEPARTURE_DATE
 ROUTE_NM = 38747
 CREW_COUNT = 6
 SIMULATION_YEAR = 2026
@@ -153,16 +155,16 @@ _LINES: dict[str, dict[str, str]] = {
 _PROMPTS: dict[str, dict[str, str]] = {
     "departure": {
         "en": (
-            "When does the official Berry-Mappemonde expedition depart? "
-            "The first choice is that the date is still open. "
-            "The second choice is 15 May 2027. "
-            "The third choice is the 2026 virtual simulation, which is not the real departure."
+            "Which statement describes the departure plan for Berry-Mappemonde? "
+            "First choice. No date has been proposed. "
+            f"Second choice. {DEPARTURE['en']} "
+            "Third choice. The 2026 virtual simulation, which is not the real departure."
         ),
         "fr": (
-            "Quand part l'expédition officielle Berry-Mappemonde ? "
-            "Le premier choix est une date encore ouverte. "
-            "Le deuxième choix est le 15 mai 2027. "
-            "Le troisième choix est la simulation virtuelle de 2026, qui n'est pas le vrai départ."
+            "Que prévoit Berry-Mappemonde pour le départ ? "
+            "Premier choix. Aucune date n’a été proposée. "
+            f"Deuxième choix. {DEPARTURE['fr']} "
+            "Troisième choix. La simulation virtuelle de 2026, qui n'est pas le vrai départ."
         ),
     },
     "route": {
@@ -393,8 +395,8 @@ def _official_date(folded: str, digits: str) -> bool:
 
 def _departure_content(folded: str, digits: str) -> str | None:
     hits: set[str] = set()
-    official = _official_date(folded, digits) or (
-        "official departure" in folded or "depart officiel" in folded
+    official = _official_date(folded, digits) or any(
+        phrase in folded for phrase in ("boat is financed", "bateau sera finance", "financement")
     )
     simulation = bool(re.search(r"\b2026\b", digits)) or (
         "simulation" in folded or _contains(folded, "film")
@@ -402,13 +404,10 @@ def _departure_content(folded: str, digits: str) -> str | None:
     open_date = any(
         phrase in folded
         for phrase in (
-            "still open",
-            "not set",
+            "no date",
+            "aucune date",
             "unknown date",
-            "encore ouverte",
-            "date ouverte",
             "date inconnue",
-            "pas fixee",
         )
     )
     if official:
@@ -509,11 +508,9 @@ def spoken_line(lang: str, key: str) -> str:
 
 
 def official_departure_sentence(lang: str) -> str:
-    """Official departure, spoken as 15 May 2027."""
+    """Repeat the full plan, including the financing condition."""
 
-    if normalize_quiz_language(lang) == "fr":
-        return "L'expédition officielle part le 15 mai 2027."
-    return "The official expedition departs on 15 May 2027."
+    return DEPARTURE[normalize_quiz_language(lang)]
 
 
 def simulation_sentence(lang: str) -> str:

@@ -39,8 +39,8 @@ def test_p0_3_facts_are_the_official_figures():
     bible = load_bible()
     assert bible is BIBLE
     assert bible.departure_iso == DEPARTURE_ISO == "2027-05-15"
-    assert bible.departure_en == DEPARTURE_EN == "15 May 2027"
-    assert bible.departure_fr == DEPARTURE_FR == "15 mai 2027"
+    assert bible.departure_en == DEPARTURE_EN == official_fact_sentences("en")[-1]
+    assert bible.departure_fr == DEPARTURE_FR == official_fact_sentences("fr")[-1]
     assert bible.route_nm == ROUTE_NM == 38747
     assert bible.route_nm_grouped_en == ROUTE_NM_GROUPED_EN == "38,747"
     assert bible.route_nm_grouped_fr == ROUTE_NM_GROUPED_FR == "38 747"
@@ -122,7 +122,9 @@ def test_spoken_fact_lines_use_the_canonical_figures():
     assert "38,747 nautical miles" in english
     assert "The crew is 6." in english
     assert "15 May 2027" in english
-    assert "2027-05-15" in english
+    assert "2027-05-15" not in english + french
+    assert "once the boat is financed" in english
+    assert "lorsque le bateau sera financé" in french
     assert "38747 milles nautiques" in french
     assert "compte 6" in french
     assert "15 mai 2027" in french

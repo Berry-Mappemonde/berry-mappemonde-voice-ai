@@ -9,9 +9,11 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-DEPARTURE_DATE = "2027-05-15"
-DEPARTURE_EN = "15 May 2027"
-DEPARTURE_FR = "15 mai 2027"
+from voice_ai.offline_pack.facts import DEPARTURE, OFFICIAL_DEPARTURE_DATE
+
+DEPARTURE_DATE = OFFICIAL_DEPARTURE_DATE
+DEPARTURE_EN = DEPARTURE["en"]
+DEPARTURE_FR = DEPARTURE["fr"]
 ROUTE_NM = 38747
 ROUTE_DISPLAY_EN = "38,747"
 ROUTE_DISPLAY_FR = "38 747"

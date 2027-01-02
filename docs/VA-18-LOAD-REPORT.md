@@ -37,7 +37,7 @@ pytest -q tests/e2e
 
 `tests/e2e/test_va18_load.py` runs the same harness with 12 callers, then a
 two-caller CLI process. Twelve callers are enough to prove isolation. The
-module finishes well under 10 seconds.
+module takes about 30 seconds.
 
 ## What each scenario checks
 
@@ -66,10 +66,16 @@ the language frame is held, before playback moves it.
 
 **Latency.** After one warmup pass, the run times `read_local_snapshot` for the
 four snapshot files (160 samples) and `get_boat_position_and_weather` (40
-samples). It also times the fake model's first token and the WebSocket first
-text token for every caller. A run fails when any snapshot read or snapshot
-tool call reaches 50 ms, or when any fake-model or WebSocket first token
-reaches 200 ms.
+samples). It then plays five rounds. In each round every caller asks at the
+same moment, and the run times the fake model's first token and the WebSocket
+first text token. The callers share one event loop, so each of them waits for
+the whole round. A round therefore counts as one sample: its slowest caller.
+
+A run fails when any snapshot read or snapshot tool call reaches 50 ms, when
+any fake-model first token reaches 200 ms, or when the median round reaches
+200 ms on the WebSocket. One round slowed by a stall of the machine is ignored.
+Answers ten times slower fail the run, and a test checks that they do. Caller
+memory stays in RAM during these rounds, so the disk is not part of the figure.
 
 **Payment.** Every caller asks for a card payment after a private logbook
 note. The refusal must be the static Captain line in that caller's language,
@@ -79,31 +85,30 @@ interruptible.
 
 ## Measured local run
 
-The `sse=70` concurrency figure below is from the earlier run, when every
-caller published on the parent bus. A later run listens on each forked
-session instead. Re-run the command to record a fresh count.
+Recorded on 28 December 2026 on a 4-core cloud machine (Intel Xeon, 2.10 GHz)
+with Python 3.12.13.
 
 Command: `python -m voice_ai.load` (default `--callers 20`). Result: **PASS**.
 Exit code 0. Forbidden-domain attempts: 0. All refused network attempts: 0.
 
 | Scenario | Result | Detail |
 | --- | --- | --- |
-| concurrency | PASS | leaks=0, cursors=20, hashes=20, sse=70 |
+| concurrency | PASS | leaks=0, cursors=20, hashes=20, sse=30 |
 | barge-in | PASS | ghosts=0, exact_trims=20 |
 | reconnect | PASS | restored=20, cursor_mismatches=0 |
-| latency | PASS | snapshot_p99=0.053 ms, first_token_p99=0.003 ms |
+| latency | PASS | snapshot_p99=0.076 ms, first_token_p99=0.003 ms |
 | payment | PASS | refusals=20, llm_calls=20 |
 
 Latency from that same run. The percentile is a linear rank over the samples
-collected after warmup. The maximum, not only the percentile, is what the
-budget checks.
+collected after warmup. The budget column names the figure it checks: the
+maximum, except for the WebSocket first token, where it is the median round.
 
 | Metric | Samples | p50 | p95 | p99 | max | Budget |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Snapshot read | 160 | 0.031 ms | 0.047 ms | 0.053 ms | 0.059 ms | 50 ms |
-| Snapshot tool | 40 | 0.633 ms | 0.766 ms | 0.789 ms | 0.802 ms | 50 ms |
-| Fake-LLM first token | 20 | 0.001 ms | 0.002 ms | 0.003 ms | 0.003 ms | 200 ms |
-| WebSocket first token | 20 | 12.645 ms | 12.728 ms | 12.744 ms | 12.748 ms | 200 ms |
+| Snapshot read | 160 | 0.037 ms | 0.068 ms | 0.076 ms | 0.088 ms | 50 ms (max) |
+| Snapshot tool | 40 | 0.970 ms | 1.018 ms | 1.034 ms | 1.036 ms | 50 ms (max) |
+| Fake-LLM first token | 100 | 0.001 ms | 0.003 ms | 0.003 ms | 0.011 ms | 200 ms (max) |
+| WebSocket first token | 5 | 115.967 ms | 122.753 ms | 123.725 ms | 123.968 ms | 200 ms (p50) |
 
 These figures are from one local process on the harness machine. They show
 that the budgets have room. They are not a hosted-capacity claim. Run the

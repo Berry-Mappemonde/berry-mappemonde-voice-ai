@@ -89,6 +89,65 @@ _PRESSURE_QUESTIONS = (
         r"|capitaine|s il (?:te|vous) pla[iî]t))*"
     ),
 )
+# Other ways to ask the two questions the call page suggests. Nothing else may be said,
+# so "where's the boat from" and "la prochaine étape du projet" are left alone. Matched
+# without accents or hyphens.
+_BOAT_EN = r"(?:the|your) (?:boat|ship|yacht|catamaran)"
+_BOAT_FR = r"(?:le|votre|ton) (?:bateau|navire|voilier|catamaran)"
+_NOW_FR = r"(?:maintenant|actuellement|en ce moment|exactement)"
+_POSITION_ASKED = (
+    rf"where(?: exactly)?(?: is| s|s) {_BOAT_EN}",
+    rf"where {_BOAT_EN} is",
+    rf"(?:what(?: is| s|s) )?{_BOAT_EN} s (?:current |exact )?(?:position|location)",
+    rf"(?:what(?: is| s|s) )?the (?:current |exact )?(?:position|location) of {_BOAT_EN}",
+    rf"(?:il est ou|c est ou|ou (?:est|se trouve|se situe)(?: {_NOW_FR})?) {_BOAT_FR}",
+    rf"ou est ce que (?:se trouve {_BOAT_FR}|{_BOAT_FR} (?:est|se trouve))",
+    rf"ou {_BOAT_FR} se trouve",
+    rf"{_BOAT_FR} (?:il )?(?:est|se trouve) ou",
+    (
+        r"(?:(?:quelle est|c est quoi) )?(?:la )?position (?:actuelle |exacte )?"
+        r"(?:du|de votre|de ton) (?:bateau|navire|voilier|catamaran)"
+    ),
+)
+_NEXT_EN = r"(?:the |your )?next (?:ports?(?: of call)?|harbou?rs?|stopovers?|destinations?)"
+_NEXT_FR = (
+    r"(?:(?:la|le|les|l|votre|vos|ta|ton|tes) )?"
+    r"(?:prochaine?s? (?:etapes?|escales?|destinations?|ports?|arrets?)"
+    r"|(?:etape|destination|port|arret)s? suivante?s?)"
+    r"(?: (?:du (?:voyage|bateau|parcours)|de (?:l expedition|la route|votre (?:voyage|route))))?"
+)
+_NEXT_STOP_ASKED = (
+    rf"(?:(?:what|which|where)(?: is| s|s| are) |(?:what|how) about )?{_NEXT_EN}",
+    rf"what {_NEXT_EN} (?:is|are)",
+    r"(?:what|which) (?:port|stop|stopover) (?:is|comes) next",
+    r"(?:(?:quel(?:le)?s? (?:est|sont|sera|seront)|c est (?:quoi|ou)|ou (?:est|se trouve)) )?"
+    + _NEXT_FR,
+    rf"{_NEXT_FR} c est (?:quoi|ou)",
+)
+_BEFORE = (
+    r"(?:(?:and|so|um|uh|er|well|yeah|yes|right|ok|okay|alright|thanks|thank you|captain|please"
+    r"|hi|hello|hey|there|good (?:morning|evening)|excuse me"
+    r"|et|alors|euh|ben|bon|oui|donc|merci|capitaine|bonjour|bonsoir|excusez moi"
+    r"|s il (?:te|vous) plait) )*"
+    r"(?:(?:(?:can|could) you )?(?:please )?(?:tell|give) me |do you know "
+    r"|i (?:want|would like|d like) to know |(?:je (?:veux|voudrais)|j aimerais) savoir "
+    r"|(?:est ce que )?(?:tu peux|vous pouvez|peux tu|pouvez vous|pourriez vous) me "
+    r"(?:dire|donner) |(?:donne|donnez|dis|dites) moi |(?:savez vous|sais tu|vous savez|tu sais) )?"
+)
+_AFTER = (
+    r"(?: (?:now|right now|currently|today|at the moment|exactly|located|at|please|captain"
+    rf"|thanks|thank you|{_NOW_FR}|aujourd hui|la|capitaine|merci|s il (?:te|vous) plait))*"
+)
+_POSITION_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_POSITION_ASKED)}){_AFTER}")
+_NEXT_STOP_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_NEXT_STOP_ASKED)}){_AFTER}")
+# "Temps" is also time, and the report is only about now and the boat, so "combien de
+# temps" and "quel temps fait-il à Paris" are left alone.
+_FRENCH_WEATHER_QUESTION = re.compile(
+    rf"{_BEFORE}(?:quel(?:le|s)? temps (?:fait (?:t )?il|il fait|est ce qu il fait)|il fait quel temps)"
+    rf"(?: (?:aujourd hui|{_NOW_FR}))?"
+    rf"(?: (?:la bas|dehors|en mer|a bord|sur le bateau|(?:la )?ou (?:est|se trouve) {_BOAT_FR}))?"
+    rf"{_AFTER}"
+)
 # Longer phrases first so "la rochelle" does not steal a return call.
 _STOPS = (
     ("la rochelle return", "la-rochelle-return"),
@@ -250,6 +309,12 @@ def select_tool(text: str) -> str | None:
         question.fullmatch(folded) for question in _PRESSURE_QUESTIONS
     ):
         return "get_boat_position_and_weather"
+    # The same questions in other words, once nothing above fits.
+    asked = _fold_accents(folded.replace("-", " "))
+    if _NEXT_STOP_QUESTION.fullmatch(asked):
+        return "get_next_stops"
+    if _POSITION_QUESTION.fullmatch(asked) or _FRENCH_WEATHER_QUESTION.fullmatch(asked):
+        return "get_boat_position_and_weather"
     return None
 
 
@@ -396,22 +461,68 @@ def unavailable_topic(text: str) -> bool:
     return _contains(normalize_utterance(text), _UNAVAILABLE)
 
 
+def _plain(text: str) -> str:
+    return " ".join(_fold_accents(normalize_utterance(text)).replace("-", " ").split())
+
+
+_CONTACT = "|".join(re.escape(_plain(phrase)) for phrase in _HANDOFF + _CALLBACK + _PUBLIC_LINK)
+# "Don't", then only words like "want you to" before what is refused. "I don't want the
+# film, I want the crew" and "don't forget to call me back" are still requests.
+_DONT = (
+    r"(?:(?<!why )(?:don t|dont|do not|not)|(?:i|rather you) didn t|never|no longer|no need|nobody|no one"
+    r"|(?<!pourquoi )(?<!oublie )(?<!oubliez )(?<!oublier )(?:pas|plus|jamais)(?! \w+ moi\b))"
+    r"(?: (?:want|wish|need|like|ask|asking|think i|have|let|bother|should|ever|please|anyone|anybody"
+    r"|you|the|crew|to|for|and|veux|voudrais|envie|besoin|que|qu|on|vous|tu|l|equipage|me|m|de|d))*"
+)
+_REFUSED_CONTACT = re.compile(
+    rf"\b{_DONT} (?:{_CONTACT})(?: (?:or|nor|ou|ni) (?:{_CONTACT}))*\b"
+    rf"|\b(?:{_CONTACT}) (?:pas|plus(?! tard)|jamais)\b"
+)
+_REFUSED_TEXT = re.compile(
+    rf"\b{_DONT} (?:(?:a|any|un|des) )?(?:text|sms|texto|message|lien|link|envo"
+    r"|send(?:ing)? (?:me|us|it|a|any|anything|the)\b)"
+    r"|\b(?:no|without|sans) (?:a |any )?(?:text|sms|message)|\benvo\w+ (?:moi )?(?:pas|rien|plus|jamais)\b"
+)
+
+
+def _asks_for(text: str, phrases: tuple[str, ...]) -> bool:
+    """True when one of ``phrases`` is said and not refused."""
+
+    if not _contains(normalize_utterance(text), phrases):
+        return False
+    clauses = re.split(r"[,.!?;:\n]", text)
+    left = " ".join(_REFUSED_CONTACT.sub(" ", _plain(clause)) for clause in clauses)
+    return _contains(" ".join(left.split()), tuple(_plain(phrase) for phrase in phrases))
+
+
+def mentions_contact(text: str) -> bool:
+    """True when a call, the crew or a text is named, wanted or refused."""
+
+    return _contains(normalize_utterance(text), _HANDOFF + _CALLBACK + _PUBLIC_LINK)
+
+
+def refuses_text(text: str) -> bool:
+    """True when the caller says not to send a text."""
+
+    return any(_REFUSED_TEXT.search(_plain(part)) for part in re.split(r"[,.!?;:\n]", text))
+
+
 def wants_public_link(text: str) -> bool:
     """True when the caller asks for the public expedition page by SMS."""
 
-    return _contains(normalize_utterance(text), _PUBLIC_LINK)
+    return _asks_for(text, _PUBLIC_LINK)
 
 
 def wants_handoff(text: str) -> bool:
     """Match explicit requests to reach a person or receive a callback."""
 
-    return _contains(normalize_utterance(text), _HANDOFF + _CALLBACK)
+    return _asks_for(text, _HANDOFF + _CALLBACK)
 
 
 def wants_callback(text: str) -> bool:
     """Match a request to be called back instead of transferred now."""
 
-    return _contains(normalize_utterance(text), _CALLBACK)
+    return _asks_for(text, _CALLBACK)
 
 
 # Shortest standard narration (2, 3, 5, or 10 minutes, or the full voyage).

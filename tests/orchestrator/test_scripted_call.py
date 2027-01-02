@@ -127,10 +127,7 @@ async def test_scripted_call_covers_the_voice_plane(
     assert payment.sms.url in ALLOWLISTED_URLS
     assert payment.sms.page == "info"
     assert payment.sms.language == "fr"
-    assert payment.handoff is not None
-    assert payment.handoff.reason == "human_requested"
-    assert payment.handoff.live_transfer is False
-    assert payment.handoff.warm is True
+    assert orchestrator.handoff.tickets == []
     assert PAYMENT_COERCION in payment.fraud_reasons
     assert CALLER_ID not in payment.text
 

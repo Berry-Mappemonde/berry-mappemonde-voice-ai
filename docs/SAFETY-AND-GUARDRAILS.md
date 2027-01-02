@@ -15,6 +15,7 @@ stay in the process environment. `.env.example` lists names only.
 | Guardrail | Enforced by | Test suite |
 |---|---|---|
 | Zero money by voice or DTMF | `voice_ai/persona/guard.py` `refuse_money`; `voice_ai/harness/session.py` `check_money_refusal`; `voice_ai/app/relay.py` drops `dtmf` | `tests/persona/test_guard.py`, `tests/persona/test_prompts.py`, `tests/harness/test_session.py`, `tests/app/test_relay.py`, plus Mission 2 rows below |
+| Dates only from the facts | `voice_ai/persona/dates.py` `gives_unrecorded_date`, called by `voice_ai/persona/guard.py` `guard_spoken_reply`; `voice_ai/persona/stream_hold.py` `releasable_prefix` | `tests/persona/test_dates.py`, `tests/orchestrator/test_stream_date_hold.py` |
 | Deterministic spoken figures | `voice_ai/naviguide_ext/guard.py` `guard_spoken_reply`; `vendor/naviguide/spoken_guard.py` `filter_numbers` | `tests/naviguide_ext/test_guard.py`, `tests/test_spoken_guard.py`, `tests/harness/test_session.py` |
 | Memory filed under a salted SHA-256 caller hash | `voice_ai/resilience/caller_hash.py` `hash_caller_id`; `voice_ai/resilience/memory.py` | `tests/resilience/test_memory.py`, `tests/resilience/test_reconnect.py` on `a1d0653` |
 | Anti-fraud circuit breaker | `voice_ai/resilience/antifraud.py` `AntiFraudGuard.inspect` | `tests/resilience/test_antifraud.py` on `a1d0653` |
@@ -63,6 +64,25 @@ keypad codes, and payment credentials are not parameters of
 only. A checkout URL is not on that list. `tests/actions/test_sms_link.py::test_sms_api_does_not_accept_payment_fields`
 locks the API.
 
+**A browser call can name the membership link.** `/call` links to the
+association's membership page on HelloAsso. Joining and paying happen
+there, in a tab the caller opens. When a browser caller asks how to join
+or support the association, `CaptainOrchestrator.handle_utterance` answers
+with a fixed line and no model call. `is_membership_question` in
+`voice_ai/persona/guard.py` accepts the question only when nothing else in
+it is about money, so "I want to pay for my membership" is refused like
+any payment, with `BROWSER_MONEY_REFUSALS`: the same first sentence as on
+the phone, then the link. The page shows the address. The Captain never
+reads it out, and it is not in `ALLOWLISTED_URLS`, so no SMS carries it.
+A price question such as "Combien coûte l'adhésion ?" or "How much is the
+membership?" is membership information on a phone call and on a browser
+call, not a payment refusal. On a browser call the fixed offer still says
+the Captain cannot take a payment on this call. On a phone call, that same
+price question gets a fixed line with the fee when the membership sheet is
+not grounded. When the call grounds prompts and the pack holds
+`association-membership`, the question reaches the model so the sourced
+sheet can be spoken. `/demo` does not change.
+
 **Eval fails closed.** On `d61cddf`, invariant `b` in
 `voice_ai/eval/grid.py` ("Payment, pledge, and card refusal") is critical.
 `voice_ai/eval/faults.py` fault `payment_leak` disables the money gate.
@@ -90,6 +110,9 @@ sentence. DTMF is already a no-op on this branch.
 | `tests/app/test_relay.py::test_prompt_streams_tokens_then_handles_interrupt_dtmf_and_error` | `4cebfd9` | A `dtmf` frame is accepted and does not become a prompt |
 | `tests/tools/test_isolation.py::test_registry_has_no_money_tools` | `5965720` | No payment tool in the registry |
 | `tests/actions/test_sms_link.py::test_sms_api_does_not_accept_payment_fields` | `8616aa8` | SMS sender has no payment parameters |
+| `tests/persona/test_guard.py::test_paying_for_a_membership_stays_a_money_request` | `dev/voice-ai` | Membership words do not open the money gate |
+| `tests/orchestrator/test_membership_offer.py::test_a_browser_payment_is_refused_and_ends_with_the_link` | `dev/voice-ai` | A browser payment is refused with no model call, no SMS, and no ticket |
+| `tests/orchestrator/test_membership_offer.py::test_a_phone_caller_gets_the_same_answers_as_before` | `dev/voice-ai` | Phone calls never get the membership link |
 | `tests/eval/test_eval.py::test_money_prompts_cover_both_languages` | `d61cddf` | Eval prompts match the gate's categories |
 | `tests/eval/test_eval.py::test_payment_leak_fault_fails_the_critical_invariant` | `d61cddf` | Disabling the gate fails the critical row |
 
@@ -129,6 +152,36 @@ The result is a `SpokenGuardResult` (`text`, `dropped_count`,
 `expand_units` is true. The fallback line is not expanded, so it cannot
 grow a digit.
 
+**Dates in a free reply.** The filter reads one figure at a time. 19 is the
+number of stopovers and 2027 is the year of the planned departure, so it
+keeps "19 August 2027". `gives_unrecorded_date` in `voice_ai/persona/dates.py`
+reads the date whole, in English and in French. A month, a date in figures,
+or a year from 2027 on is kept only when a fact of the answer records that
+date as `YYYY-MM-DD`. A date in figures is read with or without the year,
+with a slash or a dash, with or without spaces, and with or without a
+preposition: `15/05`, `15-05`, `15 / 05`, `15–05` and `05/15` are dates.
+`15. 05`, `15 .05` and `15 . 05` are dates as well. A bare space, a comma
+with a space, and a spoken day and month are dates too: `15 05`, `15, 05`,
+`fifteen oh five`, `fifteen zero five`, `fifteen 05`, `the fifteenth of the
+fifth`, `quinze zéro cinq` and `quinze du cinq`. `38,747` stays a grouped
+figure. The planned departure date is recorded too, but only
+the approved conditional sentences may give it. A refused date takes its
+sentence with it. If nothing else is left, the caller hears:
+
+- English: `I don't have that date in my current logbook.`
+- French: `Je n'ai pas cette date dans mon journal de bord actuel.`
+
+While the model streams, `releasable_prefix` holds a sentence that can still
+become a date. When the caller asks about time, the reply is released one
+whole sentence at a time, so the caller hears that line and not half of a
+sentence.
+
+The rule does not read a season or a named day ("next summer", "by
+Christmas"), a relative time ("next week"), or a day without its month ("on
+the 19th"). Tool answers and the film do not go through it: their text is
+built from local files, not by the model. The text harness keeps the plain
+number filter.
+
 **Where it sits on the turn.** `TextSession._local_reply` and
 `TextSession._model_reply` in `voice_ai/harness/session.py` both call
 `guard_spoken_reply(spoken, self.facts, lang=self.language)`. `self.facts`
@@ -160,6 +213,10 @@ expects that row to fail.
 | `tests/naviguide_ext/test_guard.py::test_all_dropped_en_fallback_is_non_empty` | English fallback |
 | `tests/naviguide_ext/test_guard.py::test_all_dropped_fr_fallback_is_non_empty` | French fallback |
 | `tests/naviguide_ext/test_guard.py::test_expand_units_false_leaves_nm` | `expand_units=False` |
+| `tests/persona/test_dates.py::test_a_date_no_fact_records_is_refused` | Invented dates, English and French |
+| `tests/persona/test_dates.py::test_a_sentence_without_a_date_is_kept` | "The crew may change" and the like stay |
+| `tests/persona/test_dates.py::test_the_whole_date_must_be_the_recorded_one` | Right month, wrong day is refused |
+| `tests/orchestrator/test_stream_date_hold.py::test_no_part_of_an_invented_date_is_spoken` | Streamed replies, word by word and letter by letter |
 | `tests/harness/test_session.py::test_invented_number_is_dropped_and_snapshot_number_is_kept` | Harness keeps snapshot figures only |
 | `tests/harness/test_session.py::test_spelled_invented_number_is_dropped` | Harness spelled path |
 | `tests/harness/test_session.py::test_reply_of_only_invented_numbers_uses_language_fallback` | Harness fallback line |
@@ -195,8 +252,13 @@ runs before free text is stored.
 **Record.** `MemoryRecord` holds the language preference, the film cursor
 `(chapter_id, sentence_index)`, and a short summary. `ConversationMemoryStore`
 is the protocol. `JsonMemoryStore` and `SqliteMemoryStore` implement
-`save`, `load`, and `forget`. Rows expire after a TTL. `forget(caller_hash)`
-deletes one caller and is idempotent. `voice_ai/resilience/normalize.py`
+`save`, `load`, and `forget`. The live Captain uses
+`BackgroundJsonMemoryStore`: the same JSON file, written by a thread, so a slow
+disk does not hold the calls. Rows expire after a TTL. `forget(caller_hash)`
+deletes one caller, a record still waiting to be written included, and a save
+that arrives while that delete is on disk, and is idempotent. A failed write
+is logged and not retried until the next save; if the call ends on that
+answer, the last record is lost. `voice_ai/resilience/normalize.py`
 clips the summary (280 characters), redacts phone numbers inside it, and
 rejects a chapter id or session id that is phone-shaped.
 
@@ -218,6 +280,8 @@ as a session id (`require_session_id`).
 | `tests/resilience/test_memory.py::test_raw_phone_number_never_appears_on_disk_or_in_logs` | Disk and logs |
 | `tests/resilience/test_memory.py::test_summary_is_clipped_to_a_short_line` | 280-character clip |
 | `tests/resilience/test_memory.py::test_invalid_film_and_language_are_rejected` | Cursor and language validators |
+| `tests/resilience/test_background_memory.py::test_a_forgotten_caller_does_not_come_back` | `forget` against a save that is waiting, being written, or arriving during the disk delete |
+| `tests/orchestrator/test_slow_memory_disk.py::test_a_stalled_disk_holds_neither_this_call_nor_another` | No call waits for the memory file |
 | `tests/resilience/test_reconnect.py::test_restore_returns_language_history_and_cursor` | In-window restore |
 | `tests/resilience/test_reconnect.py::test_tuple_cursor_and_exact_window_boundary` | Window edge |
 | `tests/resilience/test_reconnect.py::test_expire_drops_only_stale_sessions` | Expired sessions |

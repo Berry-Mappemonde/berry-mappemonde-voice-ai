@@ -9,8 +9,6 @@ See ``docs/VA-32-COST-GUARD-KILLSWITCH.md``.
 
 from __future__ import annotations
 
-import logging
-
 from voice_ai.cost_guard.call_budget import (
     CallBudget,
     effective_max_call_seconds,
@@ -26,8 +24,6 @@ from voice_ai.cost_guard.geo import (
 from voice_ai.cost_guard.router import build_router, create_cost_guard_app
 from voice_ai.cost_guard.store import KillSwitchState, KillSwitchStore
 from voice_ai.cost_guard.twiml import unavailable_twiml
-
-logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 __all__ = [
     "BASE_INBOUND_ALLOWLIST",

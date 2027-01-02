@@ -36,7 +36,8 @@ def test_demo_summary_is_deterministic_and_redacted() -> None:
     assert "key=0 action=crew_handoff accepted=true" in first
     assert 'reason="multi_digit_rejected" digit_count=16' in first
     assert "15 May 2027" in first
-    assert "2027-05-15" in first
+    assert "2027-05-15" not in first
+    assert "once the boat is financed" in first
     assert "38747" in first
     assert "38,747" in first
     assert "2026 virtual simulation" in first

@@ -90,7 +90,6 @@ def render_demo_page() -> str:
     payment = payment_guardrail()
     stops = route_stops()
     replacements = {
-        "__DEPARTURE_DATE__": str(framing["departure_date"]),
         "__ROUTE_DISPLAY__": str(framing["route_nm_display"]),
         "__CREW_COUNT__": str(framing["crew_count"]),
         "__PAYMENT_FOOTER__": html.escape(str(payment["footer"])),

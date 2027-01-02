@@ -24,9 +24,14 @@ live position, a forecast, or a measured wind. They quote no distance.
 Safety cards are general seamanship for a crew of 6. They are not a
 substitute for the skipper on deck.
 
+Seven association sheets hold texts that the association approved. Their
+sources are in [a public note](enterprise-ai/association-sources.md).
+
 Nothing in the pack is downloaded. The loader reads `knowledge.json` by an
 absolute path, so the working directory does not matter. The loader rejects
-a dataset that contains a URL scheme or an `@` address.
+a dataset that contains a URL scheme or an `@` address. It also rejects a
+title or a text that reads out a web or mail address, written or spelled. The
+one exception is the association's contact, spelled out in `association-contact`.
 
 ## P0-3 invariants
 
@@ -54,22 +59,40 @@ does not call them the 2026 simulation sum.
 Every stored sentence that contains `2026` also contains `virtual
 simulation` or `simulation virtuelle`. The film card says the 2026 virtual
 simulation is not the real departure, and that a "today the boat is..."
-line is not a live position. The official departure card does not mention
+line is not a live position. It also says that the Captain is in simulation
+mode until confirmed departure. The official departure card does not mention
 2026. The hackathon deadline is 25 January 2027, and that card says the
 deadline is not the departure.
 
 ## Dataset
 
-`schema_version` is `1`. Each passage has an id, a topic, an English and a
+`schema_version` is `2`. Each passage has an id, a topic, an English and a
 French title, both texts, keyword lists, and a `facts` object. Topics are
 `expedition`, `stopover`, `oceanography`, `conservation`, `safety`,
-`transparency`, `hackathon`, and `film`.
+`transparency`, `hackathon`, `film`, and `association`.
+
+Version 2 adds [record provenance](enterprise-ai/passage-sources.md).
+The catalog fields `source`, `status` and `date` stay outside ranking,
+spoken text and allowed numbers. The loader accepts older version 1
+exports only through an explicit path. Those records have an empty
+source and date and default to draft. They need no association sheet.
+
+The `association` topic has exactly seven sheets: `association-identity`,
+`association-bureau`, `association-membership`, `association-school-exchange`,
+`association-twinning`, `association-living-lab` and `association-contact`.
+The source of a sheet is the section with its ID in the public note. The two
+languages must speak the same figures, and those figures must be the ones in
+`facts`. A key that ends in `_fr` or `_en` applies to one language: only the
+French sheet names the law of 1901. The loader also refuses a sheet that drops
+the departure condition, the rolling year, the payment refusal, the reciprocal
+exchange or the spelled contact.
 
 The stopover overview lists the calls by name and has no digits. Each of
 the 19 calls has its own card. Sea approaches are introduced with "In the
 2026 virtual simulation" / "Dans la simulation virtuelle de 2026", then a
 sentence that the approach is a simulation leg and not the official route.
-Flight calls say the simulation lists no sea approach.
+Flight calls say the simulation lists no sea approach. No card gives an
+arrival date, because the plan's dates assume a confirmed departure.
 
 Transparency cards state that the Captain is software, that a figure is
 spoken only when it is already in the facts, and that the Captain never
@@ -115,6 +138,12 @@ filter with spelled numbers on.
   the passage that carries `simulated_approach_nm` `39384` and
   `simulation_year` `2026`, so those numbers become speakable only when
   that card (or another card that already frames them) was retrieved.
+
+In a free reply, `voice_ai.persona.guard.guard_spoken_reply` also reads
+dates whole. A card that gives a date the Captain may say must record it in
+its facts as `YYYY-MM-DD`, as `hackathon-deadline` does with
+`"deadline_date": "2027-01-25"`. Separate day and year fields are not
+enough: the sentence would be refused.
 
 `official_facts()` is the full P0-3 record, including `39384` and `2026`.
 Pass it to the guard only for a briefing that uses the framed sentences.
@@ -171,6 +200,14 @@ The language column is the `language` argument.
 | êtes-vous humain | fr | `transparency-identity` |
 | Twilio Voice AI Hackathon | en | `hackathon-mission` |
 | date limite de dépôt | fr | `hackathon-deadline` |
+| Is this a simulation? | en | `film-simulation` |
+| Où est basée l'association ? | fr | `association-identity` |
+| Who is the treasurer? | en | `association-bureau` |
+| Comment devenir membre ? | fr | `association-membership` |
+| Tell me about the school exchange. | en | `association-school-exchange` |
+| C'est quoi les jumelages ? | fr | `association-twinning` |
+| What is the Living Lab? | en | `association-living-lab` |
+| Quelle est votre adresse mail ? | fr | `association-contact` |
 
 With `language` omitted, "official departure date" returns the English side
 and "date de départ officielle" returns the French side of the same card.
@@ -182,7 +219,8 @@ and "date de départ officielle" returns the French side of the same card.
   `socket`, `httpx`, or `urllib`.
 - It does not collect a payment, a pledge, a card, a donation, or a keypad
   code. A payment question retrieves the refusal card.
-- It does not store secrets, tokens, addresses, or a caller's number.
+- It does not store secrets, tokens, or a caller's number. The only address is
+  the association's public contact, spelled out in words.
 
 `tests/offline_pack/test_isolation.py` blocks `socket`, `httpx`, and
 `urllib` for a retrieval, scans `voice_ai/offline_pack/` for the forbidden

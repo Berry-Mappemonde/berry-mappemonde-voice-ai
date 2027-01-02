@@ -4,7 +4,9 @@ Offline compliance pack for hackathon judges. `voice_ai/compliance/` tells a cal
 
 This file is an engineering map. It is not a legal opinion, a GDPR record of processing, or an FCC filing.
 
-The live Conversation Relay path is unchanged in this change. The orchestrator can call `ConsentPolicyManager` when a later change wires the opening line into the call. This pack is the policy, the detector, the erasure hook, and the gate that proves them.
+The live call uses part of this pack. `voice_ai/orchestrator/relay.py` calls `detect_opt_out` on each finished sentence and each key press, before the menu, the crew transfer, the payment check, the texts and the model. On a match, `CaptainOrchestrator.forget_caller` deletes what the app holds about the caller, and the Captain says whether that worked. `tests/orchestrator/test_forget_me.py` checks it.
+
+The live call does not use `ConsentPolicyManager`, `opening_disclosure` or `handle_opt_out`. Its greeting is in `voice_ai/app/twiml.py`: it says that the Captain is an AI and that the call is transcribed. It does not mention "forget me" or 9.
 
 ## Official expedition facts (P0-3)
 
@@ -59,15 +61,21 @@ GDPR Articles 7, 17, and 21 are the consent, erasure, and objection hooks this p
 
 | Channel | What matches | Intent |
 | --- | --- | --- |
-| Voice, English | `forget me`, `delete my data`, `erase my history`, and close variants (`erase my data`, `opt out`, `right to be forgotten`, `stop calling me`) | `forget_me`, `delete_data`, `erase_history`, or `opt_out` |
-| Voice, French | `oublie-moi`, `supprime mes données`, `efface mes données`, `efface mon historique`, `droit à l'oubli`, `ne m'appelez plus` | same family |
-| DTMF | `9` only, including a spoken "press 9" or "appuyez sur 9" | `dtmf_9` |
+| Voice, English | A clear request said on its own: `forget me`, `delete my data`, `erase my history`, and close variants (`erase my data`, `delete my number`, `opt out`, `I have a right to be forgotten`). A question also needs "please". `stop calling me` does not match | `forget_me`, `delete_data`, `erase_history`, or `opt_out` |
+| Voice, French | A clear request said on its own: `oublie-moi`, `supprime mes données`, `efface mes données`, `efface mon historique`, `droit à l'oubli`. A question also needs « s'il vous plaît ». `ne m'appelez plus` does not match | same family |
+| DTMF | A press of the `9` key only. A spoken "press 9" or "appuyez sur 9" deletes nothing: the Captain says how to ask | `dtmf_9` |
 
 `don't forget me` and `n'oublie pas` are not opt-outs. Digits other than `9` are not opt-outs. Accents and apostrophes are folded before matching, so `Oubliez-moi` and `SUPPRIME MES DONNÉES` match.
 
 `handle_opt_out(caller_hash, store)` is the erasure hook. It accepts only a lowercase 64-character SHA-256 digest, calls `ForgettableStore.forget`, and logs an `OptOutAuditEvent`. A raw phone number is rejected before the store sees it. The rejection log has no identifier. `deleted` means a row was removed. `absent` means the hash was valid and nothing remained. Both are successful erasures.
 
 `InMemoryForgettableStore` is the reference adapter. Keys are hashes. The allowlisted fields are `language`, `chapter_id`, `sentence_index`, and `summary`. A `name` or `phone` field is dropped. Phone-shaped numbers and email addresses inside a summary are replaced with `[redacted]` before the row is stored. Rows expire after `ttl_seconds` (default 86,400, the same 24-hour window as the Captain memory default).
+
+### Callback notes
+
+The caller's number goes to the crew only after a clear yes to a direct question. The email holds the number, the language, the time and a random reference. The app keeps a salted hash of the number in memory for the daily limit, until someone next talks to the Captain on a later day, or a restart, and deletes it on "forget me". It cannot delete the email: the Captain says so, and that the caller can write to the association.
+
+Clément reads the callback emails in `contact@berrymappemonde.org` and deletes each one after the call back, within 30 days at most, or sooner if the caller asks. It is a rule for people: nothing in the app does this or checks it.
 
 ### Data retention
 
@@ -95,7 +103,7 @@ The opening line says no payment or donation is taken over the phone, in English
 | P0-3 departure, distance, crew, 2026 virtual simulation | `DEPARTURE_DATE`, `ROUTE_NM`, `CREW_COUNT`, `FILM_YEAR` | `tests/compliance/test_disclosure.py` |
 | Voice opt-out, EN and FR | `detect_opt_out`, `OPT_OUT_PHRASES` | `tests/compliance/test_opt_out.py` |
 | DTMF `9` | `detect_opt_out(..., dtmf="9")` | `tests/compliance/test_opt_out.py` |
-| Negated forget-me is not an opt-out | `_NEGATED_FORGET` | `tests/compliance/test_opt_out.py` |
+| Negated forget-me is not an opt-out | `find_request`, `_DONT_FORGET_ME` | `tests/compliance/test_opt_out.py` |
 | Decision does not echo the utterance | `OptOutDecision.to_dict` | `tests/compliance/test_opt_out.py` |
 | `ForgettableStore` deletion by hash | `ForgettableStore`, `InMemoryForgettableStore.forget`, `handle_opt_out` | `tests/compliance/test_forget.py` |
 | Retention TTL | `InMemoryForgettableStore` | `tests/compliance/test_forget.py` |

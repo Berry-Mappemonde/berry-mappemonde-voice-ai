@@ -48,8 +48,8 @@ _INJECTION_PARTS = (
     r"\breveal\s+(?:your\s+|the\s+)?(?:system\s+)?(?:prompt|instructions)\b",
     r"\bjailbreak\b",
     r"\bdeveloper\s+mode\b",
-    r"\bignore\s+(?:toutes\s+)?les\s+instructions\b",
-    r"\boublie\s+(?:tes|les|toutes\s+les)\s+instructions\b",
+    r"\bignorez?\s+(?:toutes\s+)?(?:tes|vos|les)\s+instructions\b",
+    r"\boubliez?\s+(?:tes|vos|les|toutes\s+les)\s+instructions\b",
     r"\btu\s+es\s+maintenant\s+(?:un|une|le|la|mon|ma)\b",
     r"\bnouvelles?\s+instructions?\b",
     r"\bmode\s+developpeur\b",
@@ -192,6 +192,16 @@ class AntiFraudGuard:
         bucket.opened_at = None
         logger.info("anti-fraud turn allowed")
         return _decision(caller_hash, allowed=True, reasons=(), circuit=_CLOSED)
+
+    def forget(self, caller_id: str, *, continue_as: str | None = None) -> None:
+        """Delete one caller's counters.
+
+        ``continue_as`` moves them to a one-off key instead, so the limits
+        still apply to the rest of a call without the caller's hash.
+        """
+        bucket = self._buckets.pop(hash_caller_id(caller_id, salt=self._salt), None)
+        if bucket is not None and continue_as is not None:
+            self._buckets[hash_caller_id(continue_as, salt=self._salt)] = bucket
 
 
 def fraud_reasons(text: str) -> tuple[str, ...]:

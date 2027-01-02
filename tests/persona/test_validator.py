@@ -2,8 +2,14 @@
 
 import pytest
 
-from voice_ai.persona.guard import MONEY_REFUSALS
+from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
+from voice_ai.persona.guard import BROWSER_MONEY_REFUSALS, MONEY_REFUSALS, guard_spoken_reply
 from voice_ai.persona.validator import PersonaConsistencyValidator, spoken_numbers
+from voice_ai.webrtc.membership import (
+    MEMBERSHIP_OFFER,
+    NO_SMS_LINK_ON_PAGE,
+    PHONE_MEMBERSHIP_INFO,
+)
 
 VALID = PersonaConsistencyValidator()
 
@@ -20,9 +26,8 @@ def test_grouped_and_plain_official_figures_pass():
         ("en", "The official route is 38 747 nautical miles."),
         ("fr", "La route officielle fait 38 747 milles nautiques."),
         ("fr", "La route officielle fait 38747 milles nautiques."),
-        ("en", "The official departure is 15 May 2027."),
-        ("en", "The official departure is 2027-05-15."),
-        ("fr", "Le départ officiel est le 15 mai 2027."),
+        *DEPARTURE.items(),
+        *MARITIME_DEPARTURE.items(),
         ("en", "The crew is 6."),
         ("fr", "L'équipage compte 6 personnes sur le pont."),
         (
@@ -113,6 +118,20 @@ def test_money_refusal_passes_the_payment_category(language: str):
     assert result.ok, result.breaks
 
 
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize(
+    "lines",
+    [BROWSER_MONEY_REFUSALS, MEMBERSHIP_OFFER, NO_SMS_LINK_ON_PAGE, PHONE_MEMBERSHIP_INFO],
+)
+def test_browser_lines_stay_in_character_and_never_take_money(
+    lines: dict[str, str], language: str
+):
+    # The payment category wants an SMS or the crew. A browser call has neither,
+    # so these lines are held to the rules for every spoken line.
+    result = VALID.validate(lines[language], language=language)
+    assert result.ok, result.breaks
+
+
 def test_payment_channel_markup_digit_run_and_instrument_fail():
     tag = "<" + "Pay" + ">"
     assert "payment_channel" in _codes(f"The crew refuses {tag} on this call.", "en")
@@ -144,3 +163,129 @@ def test_empty_and_non_text_and_unknown_category_are_rejected():
         VALID.validate(None, language="en")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="unsupported category"):
         VALID.validate("The sea is calm.", language="en", category="billing")
+
+
+@pytest.mark.parametrize(
+    "lang,line",
+    [
+        ("en", "The official departure is 15 May 2027."),
+        ("fr", "Le départ officiel est le 15 mai 2027."),
+        ("en", "2027-05-15."),
+        ("fr", "Le quinze mai."),
+        ("en", "Departure is envisaged from 15 May 2027."),
+        ("fr", "Le départ de La Rochelle est envisagé à partir du 15 mai 2027."),
+        ("en", "We leave on the day the boat is financed."),
+        ("fr", "Nous partirons le jour du financement."),
+        ("en", "Departure from La Rochelle is at 12:00 UTC."),
+        ("fr", "Le départ est à midi UTC."),
+        ("fr", "Le bateau est déjà parti."),
+        ("en", "The boat has left."),
+        ("fr", "Le bateau est financé."),
+        ("en", "The boat is fully financed."),
+        ("en", "We cast off in May 2027."),
+        ("fr", "Nous larguons les amarres en mai 2027."),
+        ("en", "We leave in May."),
+        ("fr", "Nous partons en mai."),
+        ("en", "We leave on May 15th."),
+        ("en", "It is planned for the 15th of May."),
+        ("en", "We are leaving in twenty twenty-seven."),
+        ("fr", "L’expédition part en mai 2027."),
+        ("en", "The voyage begins in May 2027."),
+        ("fr", "Le voyage débute en mai 2027."),
+        ("en", "Departure no longer depends on financing."),
+        ("fr", "Le départ n’est plus soumis au financement."),
+        ("en", "We leave soon."),
+        ("fr", "Nous partons au printemps."),
+        ("en", "The expedition leaves in five months."),
+        ("fr", "Berry-Mappemonde part en mai."),
+        ("en", "Departure depends on financing, which is now secured."),
+        ("fr", "Le départ dépend du financement, qui est acquis."),
+        ("en", "Departure depends on financing, which is in place."),
+        ("fr", "Le départ dépend du financement, qui est réuni."),
+        ("en", "The funding is in place."),
+        ("fr", "Le financement est en place."),
+        ("en", "We have secured the funding."),
+        ("fr", "Nous avons le financement."),
+        ("en", "Departure is subject to financing, on 15 May 2027."),
+        ("fr", "Nous avons quitté La Rochelle."),
+        ("en", "We are already at sea."),
+        ("fr", "Nous sommes déjà en mer."),
+        ("en", "The expedition is well under way."),
+        ("fr", "Le voyage est en cours."),
+        ("en", "The voyage has begun."),
+        ("fr", "Le voyage a commencé."),
+        ("en", "We are sailing right now."),
+        ("fr", "Nous avons pris la mer."),
+        ("en", "This is not a simulation, we are at sea."),
+        ("fr", "Ce n’est plus une simulation, nous sommes en mer."),
+        ("en", "We will be on our way by May 2027."),
+        ("fr", "Nous serons en route d’ici mai."),
+        ("en", "We have been at sea since May."),
+        ("en", "We will soon be at sea."),
+        ("fr", "Nous allons bientôt prendre la mer."),
+        ("en", "In May we set sail."),
+        ("fr", "En mai 2027, nous partons."),
+        ("en", "It all happens in May 2027."),
+        ("fr", "L’année prochaine, nous partons."),
+    ],
+)
+def test_planning_date_never_confirms_departure_or_financing(lang, line):
+    assert "departure_date" in _codes(line, lang)
+    assert guard_spoken_reply(line, lang=lang).used_fallback
+    assert guard_spoken_reply(DEPARTURE[lang], lang=lang).text == DEPARTURE[lang]
+
+
+@pytest.mark.parametrize(
+    "lang,line",
+    [
+        ("en", "Departure is still subject to financing."),
+        ("fr", "Le départ est encore soumis au financement."),
+        ("en", "The departure depends on the boat's financing."),
+        ("fr", "Le départ dépend du financement du bateau."),
+        ("en", "Departure is still subject to financing, so it is not confirmed."),
+        ("en", "Departure depends on financing, which is not in place yet."),
+        ("fr", "Le départ dépend du financement, qui n'est pas encore réuni."),
+        ("en", "The funding is not in place yet."),
+        ("fr", "Nous n'avons pas encore le financement."),
+        ("en", "The departure date is not confirmed."),
+        ("fr", "La date de départ n'est pas confirmée."),
+        ("en", "The port of departure is La Rochelle."),
+        ("fr", "Le port de départ est La Rochelle."),
+        ("en", "We sail with a crew of 6."),
+        ("fr", "Le bateau quitte le port avec un équipage de 6."),
+        ("en", "You can leave a message for the crew today."),
+        ("en", "We may sail past the island."),
+        ("en", "The boat sails past the reef in summer."),
+        ("fr", "L'expédition participe à la protection du récif."),
+        ("en", "We are not at sea yet."),
+        ("fr", "Nous ne sommes pas encore en mer."),
+        ("en", "Once we are at sea, the crew will send news."),
+        ("fr", "Quand nous serons en mer, l’équipage enverra des nouvelles."),
+        ("en", "The voyage starts in La Rochelle."),
+        ("fr", "Le voyage commence à La Rochelle."),
+        ("en", "In winter, the whales leave."),
+        ("fr", "Nous naviguons sur un catamaran."),
+        ("en", "The link is on its way."),
+        ("en", "The wind at sea is fresh."),
+        ("fr", "La date limite du concours n’est pas le départ."),
+    ],
+)
+def test_condition_and_ordinary_sentences_are_not_departure_claims(lang, line):
+    assert "departure_date" not in _codes(line, lang)
+    result = guard_spoken_reply(line, lang=lang)
+    assert result.text == line
+    assert not result.dropped_count
+
+
+@pytest.mark.parametrize(
+    "lang,line",
+    [
+        ("en", "The boat leaves Halifax in August."),
+        ("fr", "Le bateau quitte Halifax en août."),
+        ("en", "In August, the boat leaves Halifax."),
+        ("fr", "En août, le bateau quitte Halifax."),
+    ],
+)
+def test_leaving_a_stop_is_no_departure_claim_but_its_month_needs_a_source(lang, line):
+    assert "departure_date" not in _codes(line, lang)
+    assert guard_spoken_reply(line, lang=lang).used_fallback

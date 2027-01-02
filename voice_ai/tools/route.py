@@ -6,6 +6,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
 from voice_ai.tools.catalog import (
     SIMULATION_YEAR,
     Expedition,
@@ -26,8 +27,6 @@ def get_expedition_facts() -> ToolResult:
 
     plan = load_expedition()
     facts = plan.headline()
-    day = number_token(plan.departure_day)
-    year = number_token(plan.departure_year)
     route = number_token(plan.route_nm)
     crew = number_token(plan.crew_count)
     stops = number_token(len(plan.stops))
@@ -37,7 +36,7 @@ def get_expedition_facts() -> ToolResult:
     en = [
         f"The official route is {route} nautical miles.",
         f"The crew is {crew}.",
-        f"Departure is {day} May {year}.",
+        DEPARTURE["en"],
         f"The plan lists {stops} stops and {projects} marine projects.",
         (
             f"The {simulation_year} virtual simulation legs add up to "
@@ -48,7 +47,7 @@ def get_expedition_facts() -> ToolResult:
     fr = [
         f"La route officielle fait {route} milles nautiques.",
         f"L'équipage compte {crew} personnes.",
-        f"Le départ est le {day} mai {year}.",
+        DEPARTURE["fr"],
         f"Le plan compte {stops} escales et {projects} projets marins.",
         (
             f"Les étapes de la simulation virtuelle de {simulation_year} "
@@ -100,7 +99,7 @@ def get_next_stops(
         "next_stops": [item.to_dict() for item in selected],
         "next_count": len(selected),
     }
-    en, fr = _next_speech(plan, phase, current, anchor, selected)
+    en, fr = _next_speech(phase, current, anchor, selected)
     return make_result(_NEXT, ok=True, facts=facts, en=en, fr=fr)
 
 
@@ -135,47 +134,41 @@ def get_stop_details(*, stop_id: str) -> ToolResult:
         "project_count": len(projects),
         "closest_project": closest.to_dict() if closest is not None else None,
     }
+    if stop.role == "departure":
+        facts.update(departure_day=plan.departure_day, departure_year=plan.departure_year)
     en, fr = _detail_speech(stop, projects, closest)
     return make_result(_DETAILS, ok=True, facts=facts, en=en, fr=fr)
 
 
 def _next_speech(
-    plan: Expedition,
     phase: str,
     current: Stop | None,
     anchor: Stop | None,
     selected: tuple[Stop, ...],
 ) -> tuple[list[str], list[str]]:
-    en: list[str] = []
-    fr: list[str] = []
+    # The UTC schedule drives only the simulation, even after the last stop.
+    en = ["This is a simulation, not a live position."]
+    fr = ["Il s’agit d’une simulation, pas d’une position réelle."]
     if anchor is not None:
-        en.append(f"After {anchor.name_en}, the following calls are still ahead.")
-        fr.append(f"Après {anchor.name_fr}, les escales suivantes sont encore devant.")
+        en.append(f"After {anchor.name_en}, these are the planned calls.")
+        fr.append(f"Après {anchor.name_fr}, voici les escales prévues.")
     elif phase == "before_departure":
-        day = number_token(plan.departure_day)
-        year = number_token(plan.departure_year)
-        en.append(f"Departure from La Rochelle is {day} May {year}.")
-        fr.append(f"Le départ de La Rochelle est le {day} mai {year}.")
-    elif phase == "complete":
-        if current is not None:
-            en.append(f"The current stop is {current.name_en}.")
-            fr.append(f"L'escale en cours est {current.name_fr}.")
-        en.append("The route in the logbook has no further stop.")
-        fr.append("La route du journal n'a plus d'escale à venir.")
+        en.append(MARITIME_DEPARTURE["en"])
+        fr.append(MARITIME_DEPARTURE["fr"])
     elif current is not None:
-        en.append(f"The current stop is {current.name_en}.")
-        fr.append(f"L'escale en cours est {current.name_fr}.")
-    else:
-        en.append("The boat is between stops.")
-        fr.append("Le bateau est entre les escales.")
+        en.append(f"The simulated stop is {current.name_en}.")
+        fr.append(f"L’escale simulée est {current.name_fr}.")
+    if phase == "complete" and anchor is None:
+        en.append("The simulated route has no further stop.")
+        fr.append("La simulation ne prévoit plus d’escale.")
     if not selected:
         if anchor is not None:
             en.append("There is no further stop ahead.")
             fr.append("Il n'y a aucune escale suivante.")
         return en, fr
     first = selected[0]
-    en.append(f"The next stop is {first.name_en}.")
-    fr.append(f"La prochaine escale est {first.name_fr}.")
+    en.append(f"The next planned stop is {first.name_en}.")
+    fr.append(f"La prochaine escale prévue est {first.name_fr}.")
     if first.approach_nm is not None:
         en_approach, fr_approach = _simulated_approach(first.approach_nm)
         en.append(en_approach)
@@ -196,8 +189,8 @@ def _detail_speech(
     en = [f"{stop.name_en} is on the route."]
     fr = [f"{stop.name_fr} est sur la route."]
     if stop.role == "departure":
-        en.append("This call is the departure.")
-        fr.append("C'est le départ.")
+        en.append(MARITIME_DEPARTURE["en"])
+        fr.append(MARITIME_DEPARTURE["fr"])
     elif stop.role == "arrival":
         en.append("This call is the return.")
         fr.append("C'est le retour.")

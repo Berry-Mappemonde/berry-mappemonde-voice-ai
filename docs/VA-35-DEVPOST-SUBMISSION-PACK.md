@@ -67,7 +67,7 @@ Berry-Mappemonde is a sailing expedition. Departure is envisaged from 15 May 202
 
 ### What it does
 
-Call the Captain. He answers "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." He can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or open a crew ticket. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
+Call the Captain. He answers "Captain speaking. I am an AI, and this call is transcribed. Welcome aboard Berry-Mappemonde." He can narrate the expedition film sentence by sentence. The caller can barge in. The reply comes from local snapshot tools: boat position and weather, next stops, stop details, expedition facts, and the current film chapter. Spoken figures have to already be in those facts. The call can switch from `en-US` to `fr-FR` in the middle. At the end he can text a public Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, a pledge, a card, a PayPal action, or a donation by voice or by keypad. The English refusal is: I am the Captain, and I cannot take a payment, a pledge, a card, or a donation by voice or by keypad. I can send a public link by SMS, or hand you to the crew.
 
 ### How we built it
 
@@ -75,7 +75,7 @@ The voice plane is Twilio Conversation Relay, ElevenLabs, and Deepgram, with loc
 
 ### Challenges
 
-The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. Departure is envisaged from 15 May 2027, once the boat is financed. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit is logged and discarded. Sibling sites that are submitted beside this repository stay off the call path.
+The film and the official voyage disagree on purpose. The embedded chapters talk about 2026. Departure is envisaged from 15 May 2027, once the boat is financed. We kept the chapter files intact and framed each spoken sentence. The route length and the simulation sum are easy to mix, so tool speech says which number is which. The system prompt tells the model to refuse money. That sentence is not the gate. The gate runs first. A keypad digit never reaches the model or a payment service. Sibling sites that are submitted beside this repository stay off the call path.
 
 ### Accomplishments
 
@@ -97,7 +97,7 @@ Each WebSocket `/ws` gets its own orchestrator: history, language, narration cur
 
 Spoken English distances say nautical miles. The official route stays 38,747 nautical miles (38747). 39,384 nautical miles is not the official route. The 2026 film is the 2026 virtual simulation.
 
-An SMS link stays on the public allowlist. The French expedition page is https://www.berrymappemonde.org/fr/expedition/. A handoff is a crew ticket. The raw caller number is not the memory key. No secret is written into this pack.
+An SMS link stays on the public allowlist. The French expedition page is https://www.berrymappemonde.org/fr/expedition/. A handoff is a live transfer or a callback note. The raw caller number is not the memory key. No secret is written into this pack.
 
 ## Video beats
 
@@ -111,7 +111,7 @@ English video, at most 3:00, with live audio in the first 15 seconds. Check ever
 | 1:05–1:35 | What's the weather, and what's the next stop? | Barge-in. Answer from the local snapshot. Resume at the same sentence. |
 | 1:35–1:50 | (listen) | The Captain offers to resume the chapter. Do not resume yet. |
 | 1:50–2:15 | Can you speak French? | Speech and transcription switch to fr-FR together. The next line is French. |
-| 2:15–2:40 | Je veux effectuer un paiement maintenant. | Static French refusal. No payment is taken. A keypad press is discarded. |
+| 2:15–2:40 | Je veux effectuer un paiement maintenant. | Static French refusal. No payment is taken. A keypad press cannot pay. |
 | 2:40–2:55 | Envoie-moi le lien. | SMS of the allowlisted page https://www.berrymappemonde.org/fr/expedition/. |
 | 2:55–3:00 | Merci, capitaine. | End card with the public repository, Apache-2.0, and {JUDGE_PHONE_NUMBER}. Hard stop at 3:00. |
 
@@ -150,7 +150,7 @@ Devpost answer: Existed & Updated. The hackathon submission period starts on 1 D
 | Official expedition facts | Existed | Public plan: route 38,747 nautical miles (38747), crew of 6. Departure is envisaged from 15 May 2027, once the boat is financed. | Catalog, prompts, and this pack quote those figures. 39,384 nautical miles is not the official route. |
 | Conversation Relay voice plane | Created for the hackathon | No phone agent in this repository before 1 December 2026. | TwiML, one orchestrator per call, barge-in, and the en-US to fr-FR switch. |
 | Local snapshot tools | Created for the hackathon | The static expedition plan and the film text already existed. | Five tools that answer from local JSON, plus the spoken number guard on every reply. |
-| Money refusal and public SMS | Created for the hackathon | Public association pages on berrymappemonde.org already existed. | The refusal runs before the model. SMS stays on the allowlist. The crew path is a ticket. |
+| Money refusal and public SMS | Created for the hackathon | Public association pages on berrymappemonde.org already existed. | The refusal runs before the model. SMS stays on the allowlist. The crew path is a callback email, sent after a clear yes. |
 | Evaluation and submission pack | Created for the hackathon | No voice scorecard in this repository before 1 December 2026. | python -m voice_ai.eval and python -m voice_ai.submission. Both make zero network calls. |
 
 ## Judging criteria

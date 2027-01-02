@@ -339,7 +339,6 @@ async def test_client_callers_get_no_sms_or_handoff(orchestrator, text):
         text, caller_id=CLIENT_ID, call_id=CALL_ID, sms_to=CALLER_ID
     )
     assert turn.sms is None
-    assert turn.handoff is None
     assert turn.llm_invoked is False
     assert not orchestrator.handoff.tickets
     assert not orchestrator.sms.sent

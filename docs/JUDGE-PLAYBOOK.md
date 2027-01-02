@@ -1,6 +1,6 @@
 # Judge playbook
 
-Two-minute offline quickstart for the Twilio Voice AI Hackathon. It asks for zero live credentials and places zero phone calls. Official departure is 15 May 2027 (`2027-05-15`). The route is 38,747 nautical miles. The crew is a crew of 6. The 2026 NAVIGUIDE film is the 2026 virtual simulation. Phone calls carry zero payments. An SMS link, when one is recorded, stays on the `berrymappemonde.org` allowlist.
+Two-minute offline quickstart for the Twilio Voice AI Hackathon. It asks for zero live credentials and places zero phone calls. Departure is envisaged from 15 May 2027, once the boat is financed. The route is 38,747 nautical miles. The crew is a crew of 6. The 2026 NAVIGUIDE film is the 2026 virtual simulation. Phone calls carry zero payments. An SMS link, when one is recorded, stays on the `berrymappemonde.org` allowlist.
 
 The hackathon deadline is Monday, 25 January 2027, 8:00 PM ET. A live Twilio call, a live film playback, and a live ElevenLabs utterance are `[PENDING LIVE DEMO]` (Q1, Q2, and Q3 in [DEVPOST-SUBMISSION-DRAFT.md](DEVPOST-SUBMISSION-DRAFT.md)). This playbook replaces them with commands a judge can run from a clone.
 
@@ -117,7 +117,7 @@ Expected page at `/demo`:
 - A transcript that updates from `POST /demo/run/{scenario_id}` and from `POST /demo/turn`.
 - No request to a CDN, a font host, or a map-tile host. The browser's network panel, filtered to this origin, stays on the local server.
 
-`GET /demo/scenarios` returns those five ids. The payment beat returns the static Captain refusal and an allowlisted mock SMS link. The film beat speaks the chapter as the 2026 virtual simulation. Official figures spoken from the tools stay 15 May 2027, 38,747 nautical miles, and a crew of 6.
+`GET /demo/scenarios` returns those five ids. The payment beat returns the static Captain refusal and an allowlisted mock SMS link. The film beat speaks the chapter as the 2026 virtual simulation. Official figures spoken from the tools stay 38,747 nautical miles and a crew of 6. Departure is envisaged from 15 May 2027, once the boat is financed.
 
 `GET /healthz` on that app returns 200. The body lists no secrets.
 

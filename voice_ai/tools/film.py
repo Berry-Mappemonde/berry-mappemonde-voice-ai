@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from voice_ai.offline_pack.facts import DEPARTURE
 from voice_ai.tools.catalog import DEPARTURE_DATE, SIMULATION_YEAR
 from voice_ai.tools.grounding import ToolResult, json_number, make_result, number_token
 from voice_ai.tools.snapshots import (
@@ -97,17 +98,14 @@ def _stamp_simulation(facts: dict[str, Any]) -> None:
 
 
 def _simulation_lines() -> tuple[list[str], list[str]]:
-    day_text, year_text = _official_clock()
-    day = number_token(day_text)
-    year = number_token(year_text)
     simulation = number_token(SIMULATION_YEAR)
     en = [
         f"This film is the {simulation} virtual simulation, not the live voyage.",
-        f"The official departure is {day} May {year}.",
+        DEPARTURE["en"],
     ]
     fr = [
         f"Ce film est la simulation virtuelle de {simulation}, pas le voyage en cours.",
-        f"Le départ officiel est le {day} mai {year}.",
+        DEPARTURE["fr"],
     ]
     return en, fr
 

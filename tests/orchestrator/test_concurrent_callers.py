@@ -9,6 +9,7 @@ real WebSocket connections.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -52,19 +53,41 @@ def compute_relay_signature(form: dict[str, str]) -> str:
     return compute_signature(AUTH_TOKEN, "https://voice.example.com/twiml", form)
 
 
-def _read_until_last(websocket) -> list[dict]:
+def _read_until_last(websocket, *, tool_reply: bool = False) -> list[dict]:
     messages: list[dict] = []
-    while True:
+    for _ in range(16):
         message = websocket.receive_json()
         messages.append(message)
         if message.get("last") is True:
-            return messages
+            # The relay also sends a last frame for each queued narration line.
+            # Stop on either tool so a swapped reply fails immediately.
+            text = _spoken(messages).casefold()
+            if not tool_reply or "wind" in text or "ajaccio" in text:
+                return messages
+    raise AssertionError(f"Missing complete reply in {_spoken(messages)!r}")
+
+
+class _BeforeDeparture(datetime):
+    """A clock that stays before the planned departure."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2027, 5, 1, tzinfo=UTC)
 
 
 def _spoken(messages: list[dict]) -> str:
     return "".join(
         item.get("token", "") for item in messages if item.get("type") == "text"
     )
+
+
+def _assert_separate_replies(position: str, stops: str) -> None:
+    # Both replies can mention the boat. Only the position snapshot gives
+    # the wind, and only the planned stops include Ajaccio.
+    assert "wind" in position.casefold(), position
+    assert "ajaccio" not in position.casefold(), position
+    assert "ajaccio" in stops.casefold(), stops
+    assert "wind" not in stops.casefold(), stops
 
 
 def test_concurrent_callers_isolation(
@@ -83,6 +106,8 @@ def test_concurrent_callers_isolation(
     monkeypatch.setenv("ELEVENLABS_VOICE_ID_FR", "placeholderFRVoice01")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+    # Keep Ajaccio first and exercise the financing sentence on every run.
+    monkeypatch.setattr("voice_ai.tools.route.datetime", _BeforeDeparture)
 
     memory_path = tmp_path / "callers.json"
     store = JsonMemoryStore(memory_path, ttl_seconds=3600)
@@ -124,7 +149,7 @@ def test_concurrent_callers_isolation(
                 socket_a.send_json(
                     {
                         "type": "prompt",
-                        "voicePrompt": "Where is the boat?",
+                        "voicePrompt": "Blue Petrel calling. Where is the boat?",
                         "lang": "en-US",
                         "last": True,
                     }
@@ -132,16 +157,15 @@ def test_concurrent_callers_isolation(
                 socket_b.send_json(
                     {
                         "type": "prompt",
-                        "voicePrompt": "Quelle est la prochaine escale?",
+                        "voicePrompt": "Ici Corail Rouge. Quelle est la prochaine escale?",
                         "lang": "en-US",
                         "last": True,
                     }
                 )
 
-                response_a = _read_until_last(socket_a)
-                response_b = _read_until_last(socket_b)
-                assert _spoken(response_a)
-                assert _spoken(response_b)
+                response_a = _read_until_last(socket_a, tool_reply=True)
+                response_b = _read_until_last(socket_b, tool_reply=True)
+                _assert_separate_replies(_spoken(response_a), _spoken(response_b))
 
                 # --- Step 3: each caller sees only their own history ---
                 calls = client.app.state.calls
@@ -154,10 +178,12 @@ def test_concurrent_callers_isolation(
                 a_user = [t["content"] for t in call_a.history if t["role"] == "user"]
                 b_user = [t["content"] for t in call_b.history if t["role"] == "user"]
 
-                assert any("boat" in turn for turn in a_user), a_user
+                assert "Blue Petrel calling. Where is the boat?" in a_user, a_user
+                assert "Ici Corail Rouge. Quelle est la prochaine escale?" in b_user, b_user
                 assert not any("escale" in turn for turn in a_user), a_user
-                assert any("escale" in turn for turn in b_user), b_user
                 assert not any("boat" in turn for turn in b_user), b_user
+                assert all("corail rouge" not in t["content"].casefold() for t in call_a.history)
+                assert all("blue petrel" not in t["content"].casefold() for t in call_b.history)
 
                 # --- Step 4: each caller's event bus and recent_events contain only their own ---
                 assert call_a.bus is not call_b.bus, "callers share the same event bus"
@@ -187,13 +213,17 @@ def test_concurrent_callers_isolation(
 
                 # --- Step 6: neither record contains the other caller's persisted reply ---
                 # persist_caller stores the assistant turn. Caller A's grounded
-                # reply contains "boat"; caller B's contains "Ajaccio". The user
-                # word "escale" is not written into B's summary, so it cannot
-                # catch a swapped record. Raw numbers are already covered below.
-                assert "boat" in record_a.summary.lower(), record_a.summary
+                # reply contains "near Fort-de-France"; caller B's contains
+                # "Ajaccio". The departure condition also says "boat", so that
+                # word cannot catch a swapped record. Raw numbers are already
+                # covered below.
+                _assert_separate_replies(record_a.summary, record_b.summary)
+                assert "corail rouge" not in record_a.summary.casefold()
+                assert "blue petrel" not in record_b.summary.casefold()
+                assert "near fort-de-france" in record_a.summary.lower(), record_a.summary
                 assert "ajaccio" in record_b.summary.lower(), record_b.summary
                 assert "ajaccio" not in record_a.summary.lower(), record_a.summary
-                assert "boat" not in record_b.summary.lower(), record_b.summary
+                assert "near fort-de-france" not in record_b.summary.lower(), record_b.summary
 
                 # Raw caller ids must never appear on disk.
                 on_disk = memory_path.read_text(encoding="utf-8")
