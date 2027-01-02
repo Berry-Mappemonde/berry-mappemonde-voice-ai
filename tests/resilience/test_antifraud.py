@@ -127,3 +127,18 @@ def test_circuit_breaker_opens_and_closes(clock, phone: str, salt: str):
     clock.now += 30
     assert guard.inspect(phone, "Resume the film.").allowed is True
     assert phone not in repr(guard.__dict__)
+
+
+def test_forget_drops_the_caller_and_keeps_the_limit_for_the_rest_of_the_call(
+    clock, phone: str, salt: str
+):
+    """Asking to be forgotten must not hand out a fresh allowance in the same call."""
+    guard = AntiFraudGuard(salt=salt, max_requests=2, window_seconds=60, now=clock)
+    guard.inspect(phone, "Where is the boat?")
+    guard.inspect(phone, "And the wind?")
+    guard.forget(phone, continue_as="one-off-key")
+    assert hash_caller_id(phone, salt=salt) not in guard._buckets
+    assert guard.inspect("one-off-key", "Where is the boat?").reasons == (RATE_LIMIT,)
+    guard.forget("one-off-key")
+    assert guard._buckets == {}
+    guard.forget("one-off-key")

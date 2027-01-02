@@ -396,22 +396,68 @@ def unavailable_topic(text: str) -> bool:
     return _contains(normalize_utterance(text), _UNAVAILABLE)
 
 
+def _plain(text: str) -> str:
+    return " ".join(_fold_accents(normalize_utterance(text)).replace("-", " ").split())
+
+
+_CONTACT = "|".join(re.escape(_plain(phrase)) for phrase in _HANDOFF + _CALLBACK + _PUBLIC_LINK)
+# "Don't", then only words like "want you to" before what is refused. "I don't want the
+# film, I want the crew" and "don't forget to call me back" are still requests.
+_DONT = (
+    r"(?:(?<!why )(?:don t|dont|do not|not)|(?:i|rather you) didn t|never|no longer|no need|nobody|no one"
+    r"|(?<!pourquoi )(?<!oublie )(?<!oubliez )(?<!oublier )(?:pas|plus|jamais)(?! \w+ moi\b))"
+    r"(?: (?:want|wish|need|like|ask|asking|think i|have|let|bother|should|ever|please|anyone|anybody"
+    r"|you|the|crew|to|for|and|veux|voudrais|envie|besoin|que|qu|on|vous|tu|l|equipage|me|m|de|d))*"
+)
+_REFUSED_CONTACT = re.compile(
+    rf"\b{_DONT} (?:{_CONTACT})(?: (?:or|nor|ou|ni) (?:{_CONTACT}))*\b"
+    rf"|\b(?:{_CONTACT}) (?:pas|plus(?! tard)|jamais)\b"
+)
+_REFUSED_TEXT = re.compile(
+    rf"\b{_DONT} (?:(?:a|any|un|des) )?(?:text|sms|texto|message|lien|link|envo"
+    r"|send(?:ing)? (?:me|us|it|a|any|anything|the)\b)"
+    r"|\b(?:no|without|sans) (?:a |any )?(?:text|sms|message)|\benvo\w+ (?:moi )?(?:pas|rien|plus|jamais)\b"
+)
+
+
+def _asks_for(text: str, phrases: tuple[str, ...]) -> bool:
+    """True when one of ``phrases`` is said and not refused."""
+
+    if not _contains(normalize_utterance(text), phrases):
+        return False
+    clauses = re.split(r"[,.!?;:\n]", text)
+    left = " ".join(_REFUSED_CONTACT.sub(" ", _plain(clause)) for clause in clauses)
+    return _contains(" ".join(left.split()), tuple(_plain(phrase) for phrase in phrases))
+
+
+def mentions_contact(text: str) -> bool:
+    """True when a call, the crew or a text is named, wanted or refused."""
+
+    return _contains(normalize_utterance(text), _HANDOFF + _CALLBACK + _PUBLIC_LINK)
+
+
+def refuses_text(text: str) -> bool:
+    """True when the caller says not to send a text."""
+
+    return any(_REFUSED_TEXT.search(_plain(part)) for part in re.split(r"[,.!?;:\n]", text))
+
+
 def wants_public_link(text: str) -> bool:
     """True when the caller asks for the public expedition page by SMS."""
 
-    return _contains(normalize_utterance(text), _PUBLIC_LINK)
+    return _asks_for(text, _PUBLIC_LINK)
 
 
 def wants_handoff(text: str) -> bool:
     """Match explicit requests to reach a person or receive a callback."""
 
-    return _contains(normalize_utterance(text), _HANDOFF + _CALLBACK)
+    return _asks_for(text, _HANDOFF + _CALLBACK)
 
 
 def wants_callback(text: str) -> bool:
     """Match a request to be called back instead of transferred now."""
 
-    return _contains(normalize_utterance(text), _CALLBACK)
+    return _asks_for(text, _CALLBACK)
 
 
 # Shortest standard narration (2, 3, 5, or 10 minutes, or the full voyage).

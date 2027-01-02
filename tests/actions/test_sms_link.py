@@ -233,3 +233,21 @@ def test_actions_package_network_is_only_the_twilio_sender():
     sms = (_ACTIONS / "sms.py").read_text(encoding="utf-8")
     assert "import httpx" in sms
     assert hosts == {"www.berrymappemonde.org", "api.twilio.com"}
+
+
+def test_forget_deletes_one_callers_texts_only():
+    sender = MockSmsSender(per_call_limit=1)
+
+    def send(call_id: str, to: str):
+        return sender.send_link(
+            call_id=call_id, to=to, url=allowlisted_url("info", "en"), language="en"
+        )
+
+    send("call-earlier", _DEST)
+    send("call-now", _DEST)
+    kept = send("call-other", _OTHER)
+    sender.forget(call_id="call-now", to=_DEST)
+    assert sender.sent == [kept]
+    assert "call-now" not in sender._counts
+    sender.forget(call_id="call-other", to=None)
+    assert sender.sent == []

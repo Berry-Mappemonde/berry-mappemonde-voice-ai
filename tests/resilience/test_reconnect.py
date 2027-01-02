@@ -87,3 +87,23 @@ def test_phone_number_is_rejected_as_a_session_id(clock, phone: str):
     else:
         raise AssertionError("a raw phone number was accepted as a session id")
     assert manager.active_sessions() == ()
+
+
+def test_forget_deletes_this_call_and_the_callers_earlier_calls_only(clock):
+    manager = SessionReconnectManager(window_seconds=60, now=clock)
+    caller, other = "a" * 64, "b" * 64
+    manager.save("CA-now", language="en", history=[], cursor=None)
+    manager.save("CA-earlier", language="en", history=[], cursor=None, caller_hash=caller)
+    manager.save("CA-other", language="en", history=[], cursor=None, caller_hash=other)
+    manager.save("CA-unknown", language="en", history=[], cursor=None)
+    manager.forget("CA-now", caller_hash=caller)
+    assert manager.active_sessions() == ("CA-other", "CA-unknown")
+
+
+def test_forget_without_a_caller_hash_deletes_this_call_only(clock):
+    manager = SessionReconnectManager(window_seconds=60, now=clock)
+    manager.save("CA-now", language="en", history=[], cursor=None)
+    manager.save("CA-unknown", language="en", history=[], cursor=None)
+    manager.forget("CA-now")
+    manager.forget("CA-now")
+    assert manager.active_sessions() == ("CA-unknown",)

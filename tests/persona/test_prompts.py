@@ -73,3 +73,11 @@ def test_language_tags_select_the_same_prompt():
 def test_unsupported_language_is_rejected():
     with pytest.raises(ValueError, match="unsupported language"):
         system_prompt("de")
+
+
+def test_the_model_never_claims_to_have_deleted_caller_data():
+    """Deletion is done by the app, not by the model. It may only say how to ask."""
+    assert "You cannot delete or forget what is kept about the caller." in system_prompt("en")
+    assert "tell them to say forget me" in system_prompt("en")
+    assert "Tu ne peux pas effacer ni oublier ce qui est gardé sur l'appelant." in system_prompt("fr")
+    assert "dis-lui de dire oubliez-moi" in system_prompt("fr")

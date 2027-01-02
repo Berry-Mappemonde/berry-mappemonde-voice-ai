@@ -191,6 +191,28 @@ def test_a_callback_request_opens_a_ticket_even_with_a_crew_line(captain) -> Non
     assert "If the call is transferred to a crew phone line instead" in _section()
 
 
+def test_the_caller_can_have_it_deleted(captain) -> None:
+    call = captain.fork_call()
+    call.identify(NUMBER)
+    _say(call, INTRODUCTION)
+    _say(call, "I want to speak to a human in the crew.")
+    _say(call, "Can you text me the link to the website?")
+    call.checkpoint("CA1")
+    assert _disk(captain) and captain.handoff.tickets and captain.sms.sent
+    assert asyncio.run(call.forget_caller(caller_id=NUMBER, call_id="CA1")) is True
+    assert json.loads(_disk(captain))["records"] == {}
+    assert captain.handoff.tickets == captain.sms.sent == call.history == []
+    assert captain.sessions.active_sessions() == ()
+    assert "no way yet for a caller to delete" not in _section()
+    assert "or press 9 on a phone" in _section()
+
+
+def test_a_hidden_number_gets_no_record(captain) -> None:
+    _say(captain.fork_call(), INTRODUCTION, caller="anonymous")
+    assert _disk(captain) == ""
+    assert "None is saved either when the caller hides their number" in _section()
+
+
 def test_a_browser_call_leaves_no_record_and_no_ticket(captain) -> None:
     call = captain.fork_call()
     _say(call, INTRODUCTION, caller="client:browser")
