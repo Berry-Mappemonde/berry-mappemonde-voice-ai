@@ -139,6 +139,12 @@ filter with spelled numbers on.
   `simulation_year` `2026`, so those numbers become speakable only when
   that card (or another card that already frames them) was retrieved.
 
+In a free reply, `voice_ai.persona.guard.guard_spoken_reply` also reads
+dates whole. A card that gives a date the Captain may say must record it in
+its facts as `YYYY-MM-DD`, as `hackathon-deadline` does with
+`"deadline_date": "2027-01-25"`. Separate day and year fields are not
+enough: the sentence would be refused.
+
 `official_facts()` is the full P0-3 record, including `39384` and `2026`.
 Pass it to the guard only for a briefing that uses the framed sentences.
 `grounded_answer(result, language)` joins the chosen language and runs

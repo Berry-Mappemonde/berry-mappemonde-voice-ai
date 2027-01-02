@@ -37,6 +37,7 @@ from voice_ai.offline_pack.facts import (
     official_facts,
     unsafe_departure,
 )
+from voice_ai.persona.dates import closes_a_short_month, gives_unrecorded_date
 from voice_ai.persona.prompts import normalize_language, system_prompt
 
 # In-character refusals. Static text only: the caller's words, including any
@@ -451,6 +452,11 @@ _SUM_FRAMES = (
     "approche simulee",
     "approches simulees",
 )
+# Said when a refused date leaves nothing else to say.
+DATE_REFUSAL = {
+    "en": "I don't have that date in my current logbook.",
+    "fr": "Je n'ai pas cette date dans mon journal de bord actuel.",
+}
 _FILM_NOTE_EN = (
     "The embedded NAVIGUIDE film is the 2026 virtual simulation. "
     "39384 nautical miles is the simulated approach sum, not the official route."
@@ -505,8 +511,9 @@ def guard_spoken_reply(
     Official departure, route, leg count, crew, and retrieved offline-pack
     facts may be spoken. ``2026`` must sit in a virtual-simulation sentence.
     ``39384`` must sit in that simulation frame, or in a sentence that says
-    it is not the official route. Any other figure is removed by the number
-    filter. ``facts is NO_NUMBER_FILTER`` skips the filter, same as the
+    it is not the official route. A date must be recorded whole in the facts,
+    even when each of its figures is allowed. Any other figure is removed by the
+    number filter. ``facts is NO_NUMBER_FILTER`` skips the filter, same as the
     vendored wrapper. An empty result becomes the in-character fallback.
     """
 
@@ -514,9 +521,17 @@ def guard_spoken_reply(
         return _filter_spoken_reply(text, facts, lang=lang, expand_units=expand_units)
     extra = facts if isinstance(facts, Mapping) else None
     merged = verified_expedition_facts(extra)
-    cleaned, removed = _drop_misframed(text if isinstance(text, str) else "")
+    cleaned, dates_removed = _drop_unrecorded_dates(text if isinstance(text, str) else "", merged)
+    cleaned, removed = _drop_misframed(cleaned)
     cleaned, metre_removed = _drop_unauthorized_metres(cleaned, merged)
-    removed += metre_removed
+    removed += dates_removed + metre_removed
+    if dates_removed and not cleaned.strip():
+        french = str(lang or "").strip().casefold().startswith("fr")
+        return SpokenGuardResult(
+            text=DATE_REFUSAL["fr" if french else "en"],
+            dropped_count=removed,
+            used_fallback=True,
+        )
     if removed and not cleaned.strip():
         # An invented figure forces the vendored in-character fallback.
         fallback = _filter_spoken_reply(
@@ -580,6 +595,15 @@ def _stopover_rows() -> tuple[tuple[tuple[str, str], ...], ...]:
     return tuple(rows)
 
 
+def _drop_unrecorded_dates(text: str, facts: Mapping[str, Any]) -> tuple[str, int]:
+    """Remove sentences that give a date no fact records."""
+
+    sentences = _spoken_sentences(text)
+    kept = [sentence for sentence in sentences if not gives_unrecorded_date(sentence, facts)]
+    removed = len(sentences) - len(kept)
+    return (" ".join(kept), removed) if removed else (text, 0)
+
+
 def _drop_misframed(text: str) -> tuple[str, int]:
     """Remove sentences that quote 2026 or 39384 outside their frame.
 
@@ -603,7 +627,10 @@ def _drop_misframed(text: str) -> tuple[str, int]:
 
 
 def _spoken_sentences(text: str) -> list[str]:
-    """Split on sentence punctuation. A decimal point is not a split."""
+    """Split on sentence punctuation.
+
+    A point between figures is not a split, even with spaces around it, nor the one in "Aug. 19".
+    """
 
     parts: list[str] = []
     start = 0
@@ -612,7 +639,7 @@ def _spoken_sentences(text: str) -> list[str]:
     while index < length:
         char = text[index]
         if char in ".!?…":
-            if char == "." and _decimal_point(text, index):
+            if char == "." and (_decimal_point(text, index) or closes_a_short_month(text, index)):
                 index += 1
                 continue
             if char == "." and index + 1 < length and text[index + 1] == ".":
@@ -638,9 +665,17 @@ def _spoken_sentences(text: str) -> list[str]:
 
 
 def _decimal_point(text: str, index: int) -> bool:
-    if index == 0 or index + 1 >= len(text):
+    """True when a figure sits on both sides of the point, with or without spaces."""
+
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isspace():
+        cursor -= 1
+    if cursor < 0 or not text[cursor].isdigit():
         return False
-    return text[index - 1].isdigit() and text[index + 1].isdigit()
+    cursor = index + 1
+    while cursor < len(text) and text[cursor].isspace():
+        cursor += 1
+    return cursor < len(text) and text[cursor].isdigit()
 
 
 def _misframed(sentence: str) -> bool:

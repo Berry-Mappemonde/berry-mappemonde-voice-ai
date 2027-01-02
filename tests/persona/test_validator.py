@@ -234,8 +234,6 @@ def test_planning_date_never_confirms_departure_or_financing(lang, line):
         ("fr", "Le port de départ est La Rochelle."),
         ("en", "We sail with a crew of 6."),
         ("fr", "Le bateau quitte le port avec un équipage de 6."),
-        ("en", "The boat leaves Halifax in August."),
-        ("fr", "Le bateau quitte Halifax en août."),
         ("en", "You can leave a message for the crew today."),
         ("en", "We may sail past the island."),
         ("en", "The boat sails past the reef in summer."),
@@ -246,8 +244,6 @@ def test_planning_date_never_confirms_departure_or_financing(lang, line):
         ("fr", "Quand nous serons en mer, l’équipage enverra des nouvelles."),
         ("en", "The voyage starts in La Rochelle."),
         ("fr", "Le voyage commence à La Rochelle."),
-        ("en", "In August, the boat leaves Halifax."),
-        ("fr", "En août, le bateau quitte Halifax."),
         ("en", "In winter, the whales leave."),
         ("fr", "Nous naviguons sur un catamaran."),
         ("en", "The link is on its way."),
@@ -260,3 +256,17 @@ def test_condition_and_ordinary_sentences_are_not_departure_claims(lang, line):
     result = guard_spoken_reply(line, lang=lang)
     assert result.text == line
     assert not result.dropped_count
+
+
+@pytest.mark.parametrize(
+    "lang,line",
+    [
+        ("en", "The boat leaves Halifax in August."),
+        ("fr", "Le bateau quitte Halifax en août."),
+        ("en", "In August, the boat leaves Halifax."),
+        ("fr", "En août, le bateau quitte Halifax."),
+    ],
+)
+def test_leaving_a_stop_is_no_departure_claim_but_its_month_needs_a_source(lang, line):
+    assert "departure_date" not in _codes(line, lang)
+    assert guard_spoken_reply(line, lang=lang).used_fallback
