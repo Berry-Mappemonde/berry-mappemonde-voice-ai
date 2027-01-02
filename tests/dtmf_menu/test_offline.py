@@ -124,7 +124,7 @@ def test_demo_makes_zero_network_calls() -> None:
         text = render_demo("en")
         assert main(["--demo-summary", "--lang", "fr"]) == 0
     assert attempts == []
-    assert "2027-05-15" in text
+    assert "once the boat is financed" in text
 
 
 def test_subprocess_demo_is_blocked_from_the_network(tmp_path: Path) -> None:

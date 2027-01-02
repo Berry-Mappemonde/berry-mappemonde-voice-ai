@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "provenance": "Curated locally for the offline Captain. Stopovers, berths, project names, and approach distances are copied from the vendored expedition plan already in this repository. Ocean paragraphs are geographic background, not live measurements. Nothing in this pack is fetched over the network.",
+  "schema_version": 2,
+  "provenance": "Curated locally for the offline Captain. Stopovers, berths, project names, and approach distances are copied from the vendored expedition plan already in this repository. Ocean paragraphs are geographic background, not live measurements. Association sheets are texts approved by the association. Nothing in this pack is fetched over the network.",
   "copied_from": "voice_ai/tools/data/expedition.json",
   "invariants": {
     "departure_date": "2027-05-15",
@@ -13,11 +13,14 @@
   "passages": [
     {
       "id": "official-departure",
+      "source": "voice_ai/tools/data/expedition.json#departure_date",
+      "status": "validated",
+      "date": "2026-12-27",
       "topic": "expedition",
-      "title_en": "Official departure date",
-      "title_fr": "Date de départ officielle",
-      "text_en": "The official expedition leaves on 15 May 2027. The official departure date is 2027-05-15. This date is the real departure of the expedition.",
-      "text_fr": "L'expédition officielle part le 15 mai 2027. La date de départ officielle est 2027-05-15. Cette date est le départ réel de l'expédition.",
+      "title_en": "Planned departure",
+      "title_fr": "Départ envisagé",
+      "text_en": "Departure is envisaged from 15 May 2027, once the boat is financed.",
+      "text_fr": "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
       "keywords_en": [
         "official departure date",
         "when does the expedition leave",
@@ -43,6 +46,9 @@
     },
     {
       "id": "official-route",
+      "source": "voice_ai/tools/data/expedition.json#route_nm",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "expedition",
       "title_en": "Official route distance",
       "title_fr": "Distance de la route officielle",
@@ -74,6 +80,9 @@
     },
     {
       "id": "official-crew",
+      "source": "voice_ai/tools/data/expedition.json#crew_count",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "expedition",
       "title_en": "Expedition crew count",
       "title_fr": "Effectif de l'équipage",
@@ -97,6 +106,9 @@
     },
     {
       "id": "boat-identity",
+      "source": "voice_ai/tools/data/expedition.json#boat",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "expedition",
       "title_en": "The boat Berry-Mappemonde",
       "title_fr": "Le bateau Berry-Mappemonde",
@@ -118,6 +130,9 @@
     },
     {
       "id": "stopover-overview",
+      "source": "voice_ai/tools/data/expedition.json#stops",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "stopover",
       "title_en": "Stopovers in route order",
       "title_fr": "Escales dans l'ordre de la route",
@@ -139,24 +154,31 @@
     },
     {
       "id": "film-simulation",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-27",
       "topic": "film",
       "title_en": "Embedded film is the 2026 virtual simulation",
       "title_fr": "Le film intégré est la simulation virtuelle de 2026",
-      "text_en": "The embedded NAVIGUIDE film is the 2026 virtual simulation. The 2026 virtual simulation is not the real departure. The official departure is 15 May 2027. A line that places the boat today belongs to the 2026 virtual simulation, not to a live position.",
-      "text_fr": "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. La simulation virtuelle de 2026 n'est pas le vrai départ. Le départ officiel est le 15 mai 2027. Une phrase qui place le bateau aujourd'hui appartient à la simulation virtuelle de 2026, et non à une position en direct.",
+      "text_en": "The embedded NAVIGUIDE film is the 2026 virtual simulation. The 2026 virtual simulation is not the real departure. Departure is envisaged from 15 May 2027, once the boat is financed. Until confirmed departure we are in simulation mode. A line that places the boat today belongs to the 2026 virtual simulation, not to a live position.",
+      "text_fr": "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. La simulation virtuelle de 2026 n'est pas le vrai départ. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé. Jusqu’au départ confirmé, nous sommes en simulation. Une phrase qui place le bateau aujourd'hui appartient à la simulation virtuelle de 2026, et non à une position en direct.",
       "keywords_en": [
         "virtual simulation film",
         "embedded film",
         "not the real departure",
         "2026 virtual simulation",
-        "live position"
+        "live position",
+        "simulation mode",
+        "is this a simulation"
       ],
       "keywords_fr": [
         "simulation virtuelle film",
         "film intégré",
         "pas le vrai départ",
         "simulation virtuelle de 2026",
-        "position en direct"
+        "position en direct",
+        "en simulation",
+        "est-ce une simulation"
       ],
       "facts": {
         "simulation_year": 2026,
@@ -168,6 +190,9 @@
     },
     {
       "id": "ocean-mediterranean",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Mediterranean leg background",
       "title_fr": "Contexte de l'étape méditerranéenne",
@@ -191,6 +216,9 @@
     },
     {
       "id": "ocean-atlantic",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Atlantic trade-wind crossing",
       "title_fr": "Traversée de l'Atlantique dans les alizés",
@@ -214,6 +242,9 @@
     },
     {
       "id": "ocean-caribbean",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Caribbean reef waters",
       "title_fr": "Eaux récifales des Caraïbes",
@@ -237,6 +268,9 @@
     },
     {
       "id": "ocean-guiana-north",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Guiana coast and the northwest Atlantic",
       "title_fr": "Côte guyanaise et Atlantique du nord-ouest",
@@ -260,6 +294,9 @@
     },
     {
       "id": "ocean-pacific",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Pacific crossing to Polynesia",
       "title_fr": "Traversée du Pacifique vers la Polynésie",
@@ -283,6 +320,9 @@
     },
     {
       "id": "ocean-indian",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Western Indian Ocean and cyclone season",
       "title_fr": "Océan Indien occidental et saison cyclonique",
@@ -306,6 +346,9 @@
     },
     {
       "id": "ocean-return",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "oceanography",
       "title_en": "Return across the South Atlantic",
       "title_fr": "Retour par l'Atlantique sud",
@@ -329,6 +372,9 @@
     },
     {
       "id": "safety-watch",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Watchkeeping with a crew of 6",
       "title_fr": "Quarts avec un équipage de 6",
@@ -354,6 +400,9 @@
     },
     {
       "id": "safety-harness",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Lifejacket and harness",
       "title_fr": "Gilet et harnais",
@@ -379,6 +428,9 @@
     },
     {
       "id": "safety-mob",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Man overboard",
       "title_fr": "Homme à la mer",
@@ -404,6 +456,9 @@
     },
     {
       "id": "safety-weather",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Reefing and heavy weather",
       "title_fr": "Prise de ris et gros temps",
@@ -427,6 +482,9 @@
     },
     {
       "id": "safety-fire",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Fire, gas, and flooding",
       "title_fr": "Incendie, gaz et voie d'eau",
@@ -452,6 +510,9 @@
     },
     {
       "id": "safety-distress",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "Mayday and VHF channel 16",
       "title_fr": "Mayday et canal VHF 16",
@@ -477,6 +538,9 @@
     },
     {
       "id": "safety-limits",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "safety",
       "title_en": "The phone Captain is not the skipper",
       "title_fr": "Le capitaine au téléphone n'est pas le skipper",
@@ -502,6 +566,9 @@
     },
     {
       "id": "transparency-identity",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "transparency",
       "title_en": "The Captain is software",
       "title_fr": "Le capitaine est un logiciel",
@@ -525,6 +592,9 @@
     },
     {
       "id": "transparency-numbers",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "transparency",
       "title_en": "Spoken number guard",
       "title_fr": "Garde-fou des nombres parlés",
@@ -548,6 +618,9 @@
     },
     {
       "id": "transparency-payment",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "transparency",
       "title_en": "No payment by phone",
       "title_fr": "Aucun paiement par téléphone",
@@ -584,6 +657,9 @@
     },
     {
       "id": "hackathon-mission",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "hackathon",
       "title_en": "Twilio Voice AI Hackathon mission",
       "title_fr": "Mission du hackathon Twilio Voice AI",
@@ -607,11 +683,14 @@
     },
     {
       "id": "hackathon-deadline",
+      "source": "",
+      "status": "draft",
+      "date": "2026-12-27",
       "topic": "hackathon",
       "title_en": "Hackathon submission deadline",
       "title_fr": "Date limite de dépôt du hackathon",
-      "text_en": "The submission deadline for the Twilio Voice AI Hackathon is 25 January 2027. The deadline date is 2027-01-25. That deadline is not the departure. The official expedition is still set for 15 May 2027.",
-      "text_fr": "La date limite de dépôt pour le hackathon Twilio Voice AI est le 25 janvier 2027. La date limite est 2027-01-25. Cette date limite n'est pas le départ. L'expédition officielle reste fixée au 15 mai 2027.",
+      "text_en": "The submission deadline for the Twilio Voice AI Hackathon is 25 January 2027. The deadline date is 2027-01-25. That deadline is not the departure. Departure is envisaged from 15 May 2027, once the boat is financed.",
+      "text_fr": "La date limite de dépôt pour le hackathon Twilio Voice AI est le 25 janvier 2027. La date limite est 2027-01-25. Cette date limite n'est pas le départ. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
       "keywords_en": [
         "submission deadline",
         "25 January 2027",
@@ -637,11 +716,14 @@
     },
     {
       "id": "stop-la-rochelle",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=la-rochelle",
+      "status": "validated",
+      "date": "2026-12-27",
       "topic": "stopover",
       "title_en": "La Rochelle",
       "title_fr": "La Rochelle",
-      "text_en": "La Rochelle is on the Berry-Mappemonde route. This call is the departure. The boat leaves from La Rochelle on 15 May 2027.",
-      "text_fr": "La Rochelle est sur la route de Berry-Mappemonde. Cette escale est le départ. Le bateau quitte La Rochelle le 15 mai 2027.",
+      "text_en": "Departure from La Rochelle is envisaged from 15 May 2027, once the boat is financed.",
+      "text_fr": "Le départ de La Rochelle est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
       "keywords_en": [
         "La Rochelle",
         "la rochelle",
@@ -666,11 +748,14 @@
     },
     {
       "id": "stop-ajaccio",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=ajaccio",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Ajaccio (Corsica)",
       "title_fr": "Ajaccio (Corse)",
-      "text_en": "Ajaccio (Corsica) is on the Berry-Mappemonde route. It is call 1 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1819 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 1 June 2027. The stay is 3 days. The berth is Ajaccio port.",
-      "text_fr": "Ajaccio (Corse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 1 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1819 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 1 juin 2027. L'escale dure 3 jours. Le poste indiqué est port d'Ajaccio.",
+      "text_en": "Ajaccio (Corsica) is on the Berry-Mappemonde route. It is call 1 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1819 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Ajaccio port.",
+      "text_fr": "Ajaccio (Corse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 1 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1819 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est port d'Ajaccio.",
       "keywords_en": [
         "Ajaccio (Corsica)",
         "ajaccio",
@@ -694,18 +779,19 @@
         "order": 1,
         "approach_nm": 1819,
         "simulation_year": 2026,
-        "arrival_day": 1,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-fort-de-france",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=fort-de-france",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Fort-de-France (Martinique)",
       "title_fr": "Fort-de-France (Martinique)",
-      "text_en": "Fort-de-France (Martinique) is on the Berry-Mappemonde route. It is call 2 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 5153 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 14 July 2027. The stay is 3 days. The berth is Étang Z'Abricots marina.",
-      "text_fr": "Fort-de-France (Martinique) est sur la route de Berry-Mappemonde. C'est l'escale numéro 2 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 5153 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 14 juillet 2027. L'escale dure 3 jours. Le poste indiqué est marina de l'Étang Z'Abricots.",
+      "text_en": "Fort-de-France (Martinique) is on the Berry-Mappemonde route. It is call 2 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 5153 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Étang Z'Abricots marina.",
+      "text_fr": "Fort-de-France (Martinique) est sur la route de Berry-Mappemonde. C'est l'escale numéro 2 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 5153 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est marina de l'Étang Z'Abricots.",
       "keywords_en": [
         "Fort-de-France (Martinique)",
         "fort de france",
@@ -729,18 +815,19 @@
         "order": 2,
         "approach_nm": 5153,
         "simulation_year": 2026,
-        "arrival_day": 14,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-pointe-a-pitre",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=pointe-a-pitre",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Pointe-à-Pitre (Guadeloupe)",
       "title_fr": "Pointe-à-Pitre (Guadeloupe)",
-      "text_en": "Pointe-à-Pitre (Guadeloupe) is on the Berry-Mappemonde route. It is call 3 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 192 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 18 July 2027. The stay is 3 days. The berth is Baie-Mahault marina.",
-      "text_fr": "Pointe-à-Pitre (Guadeloupe) est sur la route de Berry-Mappemonde. C'est l'escale numéro 3 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 192 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 18 juillet 2027. L'escale dure 3 jours. Le poste indiqué est marina de Baie-Mahault.",
+      "text_en": "Pointe-à-Pitre (Guadeloupe) is on the Berry-Mappemonde route. It is call 3 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 192 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Baie-Mahault marina.",
+      "text_fr": "Pointe-à-Pitre (Guadeloupe) est sur la route de Berry-Mappemonde. C'est l'escale numéro 3 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 192 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est marina de Baie-Mahault.",
       "keywords_en": [
         "Pointe-à-Pitre (Guadeloupe)",
         "pointe a pitre",
@@ -764,18 +851,19 @@
         "order": 3,
         "approach_nm": 192,
         "simulation_year": 2026,
-        "arrival_day": 18,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-gustavia",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=gustavia",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Gustavia (Saint-Barthélemy)",
       "title_fr": "Gustavia (Saint-Barthélemy)",
-      "text_en": "Gustavia (Saint-Barthélemy) is on the Berry-Mappemonde route. It is call 4 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 173 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 23 July 2027. The berth is Gustavia port.",
-      "text_fr": "Gustavia (Saint-Barthélemy) est sur la route de Berry-Mappemonde. C'est l'escale numéro 4 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 173 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 23 juillet 2027. Le poste indiqué est port de Gustavia.",
+      "text_en": "Gustavia (Saint-Barthélemy) is on the Berry-Mappemonde route. It is call 4 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 173 nautical miles. That approach is a simulation leg, not the official route. The berth is Gustavia port.",
+      "text_fr": "Gustavia (Saint-Barthélemy) est sur la route de Berry-Mappemonde. C'est l'escale numéro 4 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 173 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Gustavia.",
       "keywords_en": [
         "Gustavia (Saint-Barthélemy)",
         "gustavia",
@@ -798,18 +886,19 @@
         "transport": "sea",
         "order": 4,
         "approach_nm": 173,
-        "simulation_year": 2026,
-        "arrival_day": 23,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-marigot",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=marigot",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Marigot (Saint Martin)",
       "title_fr": "Marigot (Saint-Martin)",
-      "text_en": "Marigot (Saint Martin) is on the Berry-Mappemonde route. It is call 5 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 41 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 27 July 2027. The berth is Marigot port.",
-      "text_fr": "Marigot (Saint-Martin) est sur la route de Berry-Mappemonde. C'est l'escale numéro 5 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 41 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 27 juillet 2027. Le poste indiqué est port de Marigot.",
+      "text_en": "Marigot (Saint Martin) is on the Berry-Mappemonde route. It is call 5 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 41 nautical miles. That approach is a simulation leg, not the official route. The berth is Marigot port.",
+      "text_fr": "Marigot (Saint-Martin) est sur la route de Berry-Mappemonde. C'est l'escale numéro 5 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 41 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Marigot.",
       "keywords_en": [
         "Marigot (Saint Martin)",
         "marigot",
@@ -832,18 +921,19 @@
         "transport": "sea",
         "order": 5,
         "approach_nm": 41,
-        "simulation_year": 2026,
-        "arrival_day": 27,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-cayenne",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=cayenne",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Cayenne (French Guiana)",
       "title_fr": "Cayenne (Guyane)",
-      "text_en": "Cayenne (French Guiana) is on the Berry-Mappemonde route. It is call 6 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1200 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 15 August 2027. The stay is 3 days. The berth is Dégrad des Cannes marina.",
-      "text_fr": "Cayenne (Guyane) est sur la route de Berry-Mappemonde. C'est l'escale numéro 6 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1200 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 15 août 2027. L'escale dure 3 jours. Le poste indiqué est marina de Dégrad des Cannes.",
+      "text_en": "Cayenne (French Guiana) is on the Berry-Mappemonde route. It is call 6 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1200 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Dégrad des Cannes marina.",
+      "text_fr": "Cayenne (Guyane) est sur la route de Berry-Mappemonde. C'est l'escale numéro 6 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1200 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est marina de Dégrad des Cannes.",
       "keywords_en": [
         "Cayenne (French Guiana)",
         "cayenne",
@@ -867,18 +957,19 @@
         "order": 6,
         "approach_nm": 1200,
         "simulation_year": 2026,
-        "arrival_day": 15,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-halifax",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=halifax",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Halifax (Nova Scotia) by flight",
       "title_fr": "Halifax (Nouvelle-Écosse) par avion",
-      "text_en": "Halifax (Nova Scotia) is on the Berry-Mappemonde route. It is call 7 on the plan. This call is reached by flight, so the 2026 virtual simulation lists no sea approach. The vendored plan lists an arrival on 19 August 2027. The berth is Halifax port.",
-      "text_fr": "Halifax (Nouvelle-Écosse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 7 du plan. Cette escale se fait par avion, et la simulation virtuelle de 2026 n'indique aucune approche par la mer. Le plan enregistré indique une arrivée le 19 août 2027. Le poste indiqué est port d'Halifax.",
+      "text_en": "Halifax (Nova Scotia) is on the Berry-Mappemonde route. It is call 7 on the plan. This call is reached by flight, so the 2026 virtual simulation lists no sea approach. The berth is Halifax port.",
+      "text_fr": "Halifax (Nouvelle-Écosse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 7 du plan. Cette escale se fait par avion, et la simulation virtuelle de 2026 n'indique aucune approche par la mer. Le poste indiqué est port d'Halifax.",
       "keywords_en": [
         "Halifax (Nova Scotia)",
         "halifax",
@@ -900,18 +991,19 @@
         "role": "stop",
         "transport": "flight",
         "order": 7,
-        "simulation_year": 2026,
-        "arrival_day": 19,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-saint-pierre",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=saint-pierre",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Saint-Pierre (Saint Pierre and Miquelon)",
       "title_fr": "Saint-Pierre (Saint-Pierre-et-Miquelon)",
-      "text_en": "Saint-Pierre (Saint Pierre and Miquelon) is on the Berry-Mappemonde route. It is call 8 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 497 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 21 August 2027. The berth is Saint-Pierre port.",
-      "text_fr": "Saint-Pierre (Saint-Pierre-et-Miquelon) est sur la route de Berry-Mappemonde. C'est l'escale numéro 8 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 497 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 21 août 2027. Le poste indiqué est port de Saint-Pierre.",
+      "text_en": "Saint-Pierre (Saint Pierre and Miquelon) is on the Berry-Mappemonde route. It is call 8 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 497 nautical miles. That approach is a simulation leg, not the official route. The berth is Saint-Pierre port.",
+      "text_fr": "Saint-Pierre (Saint-Pierre-et-Miquelon) est sur la route de Berry-Mappemonde. C'est l'escale numéro 8 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 497 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Saint-Pierre.",
       "keywords_en": [
         "Saint-Pierre (Saint Pierre and Miquelon)",
         "saint pierre",
@@ -934,18 +1026,19 @@
         "transport": "sea",
         "order": 8,
         "approach_nm": 497,
-        "simulation_year": 2026,
-        "arrival_day": 21,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-halifax-return",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=halifax-return",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Halifax (Nova Scotia) return",
       "title_fr": "Retour Halifax (Nouvelle-Écosse)",
-      "text_en": "Halifax (Nova Scotia) is on the Berry-Mappemonde route. It is call 9 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 417 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 28 August 2027. The berth is Halifax port.",
-      "text_fr": "Halifax (Nouvelle-Écosse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 9 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 417 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 28 août 2027. Le poste indiqué est port d'Halifax.",
+      "text_en": "Halifax (Nova Scotia) is on the Berry-Mappemonde route. It is call 9 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 417 nautical miles. That approach is a simulation leg, not the official route. The berth is Halifax port.",
+      "text_fr": "Halifax (Nouvelle-Écosse) est sur la route de Berry-Mappemonde. C'est l'escale numéro 9 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 417 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port d'Halifax.",
       "keywords_en": [
         "Halifax (Nova Scotia)",
         "halifax return",
@@ -968,18 +1061,19 @@
         "transport": "sea",
         "order": 9,
         "approach_nm": 417,
-        "simulation_year": 2026,
-        "arrival_day": 28,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-cayenne-return",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=cayenne-return",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Cayenne (French Guiana) return",
       "title_fr": "Retour Cayenne (Guyane)",
-      "text_en": "Cayenne (French Guiana) is on the Berry-Mappemonde route. It is call 10 on the plan. This call is reached by flight, so the 2026 virtual simulation lists no sea approach. The vendored plan lists an arrival on 29 August 2027. The berth is Dégrad des Cannes marina.",
-      "text_fr": "Cayenne (Guyane) est sur la route de Berry-Mappemonde. C'est l'escale numéro 10 du plan. Cette escale se fait par avion, et la simulation virtuelle de 2026 n'indique aucune approche par la mer. Le plan enregistré indique une arrivée le 29 août 2027. Le poste indiqué est marina de Dégrad des Cannes.",
+      "text_en": "Cayenne (French Guiana) is on the Berry-Mappemonde route. It is call 10 on the plan. This call is reached by flight, so the 2026 virtual simulation lists no sea approach. The berth is Dégrad des Cannes marina.",
+      "text_fr": "Cayenne (Guyane) est sur la route de Berry-Mappemonde. C'est l'escale numéro 10 du plan. Cette escale se fait par avion, et la simulation virtuelle de 2026 n'indique aucune approche par la mer. Le poste indiqué est marina de Dégrad des Cannes.",
       "keywords_en": [
         "Cayenne (French Guiana)",
         "cayenne return",
@@ -1001,18 +1095,19 @@
         "role": "stop",
         "transport": "flight",
         "order": 10,
-        "simulation_year": 2026,
-        "arrival_day": 29,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-papeete",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=papeete",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Papeete (French Polynesia)",
       "title_fr": "Papeete (Polynésie française)",
-      "text_en": "Papeete (French Polynesia) is on the Berry-Mappemonde route. It is call 11 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 6671 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 14 October 2027. The stay is 3 days. The berth is Papeete port.",
-      "text_fr": "Papeete (Polynésie française) est sur la route de Berry-Mappemonde. C'est l'escale numéro 11 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 6671 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 14 octobre 2027. L'escale dure 3 jours. Le poste indiqué est port de Papeete.",
+      "text_en": "Papeete (French Polynesia) is on the Berry-Mappemonde route. It is call 11 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 6671 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Papeete port.",
+      "text_fr": "Papeete (Polynésie française) est sur la route de Berry-Mappemonde. C'est l'escale numéro 11 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 6671 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est port de Papeete.",
       "keywords_en": [
         "Papeete (French Polynesia)",
         "papeete",
@@ -1036,18 +1131,19 @@
         "order": 11,
         "approach_nm": 6671,
         "simulation_year": 2026,
-        "arrival_day": 14,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-mata-utu",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=mata-utu",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Mata-Utu (Wallis and Futuna)",
       "title_fr": "Mata-Utu (Wallis-et-Futuna)",
-      "text_en": "Mata-Utu (Wallis and Futuna) is on the Berry-Mappemonde route. It is call 12 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1642 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 27 October 2027. The berth is Mata-Utu port.",
-      "text_fr": "Mata-Utu (Wallis-et-Futuna) est sur la route de Berry-Mappemonde. C'est l'escale numéro 12 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1642 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 27 octobre 2027. Le poste indiqué est port de Mata-Utu.",
+      "text_en": "Mata-Utu (Wallis and Futuna) is on the Berry-Mappemonde route. It is call 12 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1642 nautical miles. That approach is a simulation leg, not the official route. The berth is Mata-Utu port.",
+      "text_fr": "Mata-Utu (Wallis-et-Futuna) est sur la route de Berry-Mappemonde. C'est l'escale numéro 12 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1642 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Mata-Utu.",
       "keywords_en": [
         "Mata-Utu (Wallis and Futuna)",
         "mata utu",
@@ -1070,18 +1166,19 @@
         "transport": "sea",
         "order": 12,
         "approach_nm": 1642,
-        "simulation_year": 2026,
-        "arrival_day": 27,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-noumea",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=noumea",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Noumea (New Caledonia)",
       "title_fr": "Nouméa (Nouvelle-Calédonie)",
-      "text_en": "Noumea (New Caledonia) is on the Berry-Mappemonde route. It is call 13 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1330 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 7 November 2027. The stay is 3 days. The berth is Port Brunelet.",
-      "text_fr": "Nouméa (Nouvelle-Calédonie) est sur la route de Berry-Mappemonde. C'est l'escale numéro 13 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1330 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 7 novembre 2027. L'escale dure 3 jours. Le poste indiqué est Port Brunelet.",
+      "text_en": "Noumea (New Caledonia) is on the Berry-Mappemonde route. It is call 13 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1330 nautical miles. That approach is a simulation leg, not the official route. The stay is 3 days. The berth is Port Brunelet.",
+      "text_fr": "Nouméa (Nouvelle-Calédonie) est sur la route de Berry-Mappemonde. C'est l'escale numéro 13 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1330 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. L'escale dure 3 jours. Le poste indiqué est Port Brunelet.",
       "keywords_en": [
         "Noumea (New Caledonia)",
         "noumea",
@@ -1105,18 +1202,19 @@
         "order": 13,
         "approach_nm": 1330,
         "simulation_year": 2026,
-        "arrival_day": 7,
-        "arrival_year": 2027,
         "stay_days": 3
       }
     },
     {
       "id": "stop-dzaoudzi",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=dzaoudzi",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Dzaoudzi (Mayotte)",
       "title_fr": "Dzaoudzi (Mayotte)",
-      "text_en": "Dzaoudzi (Mayotte) is on the Berry-Mappemonde route. It is call 14 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 9152 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 31 December 2027. The berth is Dzaoudzi port.",
-      "text_fr": "Dzaoudzi (Mayotte) est sur la route de Berry-Mappemonde. C'est l'escale numéro 14 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 9152 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 31 décembre 2027. Le poste indiqué est port de Dzaoudzi.",
+      "text_en": "Dzaoudzi (Mayotte) is on the Berry-Mappemonde route. It is call 14 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 9152 nautical miles. That approach is a simulation leg, not the official route. The berth is Dzaoudzi port.",
+      "text_fr": "Dzaoudzi (Mayotte) est sur la route de Berry-Mappemonde. C'est l'escale numéro 14 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 9152 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Dzaoudzi.",
       "keywords_en": [
         "Dzaoudzi (Mayotte)",
         "dzaoudzi",
@@ -1139,18 +1237,19 @@
         "transport": "sea",
         "order": 14,
         "approach_nm": 9152,
-        "simulation_year": 2026,
-        "arrival_day": 31,
-        "arrival_year": 2027
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-tromelin",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=tromelin",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Tromelin (French Southern and Antarctic Lands)",
       "title_fr": "Tromelin (TAAF)",
-      "text_en": "Tromelin (French Southern and Antarctic Lands) is on the Berry-Mappemonde route. It is call 15 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 925 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 21 January 2028. The berth is Tromelin port.",
-      "text_fr": "Tromelin (TAAF) est sur la route de Berry-Mappemonde. C'est l'escale numéro 15 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 925 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 21 janvier 2028. Le poste indiqué est port de Tromelin.",
+      "text_en": "Tromelin (French Southern and Antarctic Lands) is on the Berry-Mappemonde route. It is call 15 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 925 nautical miles. That approach is a simulation leg, not the official route. The berth is Tromelin port.",
+      "text_fr": "Tromelin (TAAF) est sur la route de Berry-Mappemonde. C'est l'escale numéro 15 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 925 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Tromelin.",
       "keywords_en": [
         "Tromelin (French Southern and Antarctic Lands)",
         "tromelin",
@@ -1173,18 +1272,19 @@
         "transport": "sea",
         "order": 15,
         "approach_nm": 925,
-        "simulation_year": 2026,
-        "arrival_day": 21,
-        "arrival_year": 2028
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-saint-gilles",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=saint-gilles",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Saint-Gilles (Réunion)",
       "title_fr": "Saint-Gilles (La Réunion)",
-      "text_en": "Saint-Gilles (Réunion) is on the Berry-Mappemonde route. It is call 16 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 322 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 27 January 2028. The berth is Saint-Gilles port.",
-      "text_fr": "Saint-Gilles (La Réunion) est sur la route de Berry-Mappemonde. C'est l'escale numéro 16 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 322 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 27 janvier 2028. Le poste indiqué est port de Saint-Gilles.",
+      "text_en": "Saint-Gilles (Réunion) is on the Berry-Mappemonde route. It is call 16 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 322 nautical miles. That approach is a simulation leg, not the official route. The berth is Saint-Gilles port.",
+      "text_fr": "Saint-Gilles (La Réunion) est sur la route de Berry-Mappemonde. C'est l'escale numéro 16 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 322 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port de Saint-Gilles.",
       "keywords_en": [
         "Saint-Gilles (Réunion)",
         "saint gilles",
@@ -1207,18 +1307,19 @@
         "transport": "sea",
         "order": 16,
         "approach_nm": 322,
-        "simulation_year": 2026,
-        "arrival_day": 27,
-        "arrival_year": 2028
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-europa",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=europa",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "Europa (French Southern and Antarctic Lands)",
       "title_fr": "Europa (TAAF)",
-      "text_en": "Europa (French Southern and Antarctic Lands) is on the Berry-Mappemonde route. It is call 17 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1457 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 21 February 2028. The berth is Europa port.",
-      "text_fr": "Europa (TAAF) est sur la route de Berry-Mappemonde. C'est l'escale numéro 17 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1457 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 21 février 2028. Le poste indiqué est port d'Europa.",
+      "text_en": "Europa (French Southern and Antarctic Lands) is on the Berry-Mappemonde route. It is call 17 on the plan. This call is reached by sea. In the 2026 virtual simulation, the approach is 1457 nautical miles. That approach is a simulation leg, not the official route. The berth is Europa port.",
+      "text_fr": "Europa (TAAF) est sur la route de Berry-Mappemonde. C'est l'escale numéro 17 du plan. Cette escale se fait par la mer. Dans la simulation virtuelle de 2026, l'approche fait 1457 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est port d'Europa.",
       "keywords_en": [
         "Europa (French Southern and Antarctic Lands)",
         "europa",
@@ -1241,18 +1342,19 @@
         "transport": "sea",
         "order": 17,
         "approach_nm": 1457,
-        "simulation_year": 2026,
-        "arrival_day": 21,
-        "arrival_year": 2028
+        "simulation_year": 2026
       }
     },
     {
       "id": "stop-la-rochelle-return",
+      "source": "voice_ai/tools/data/expedition.json#stops/id=la-rochelle-return",
+      "status": "draft",
+      "date": "2026-12-28",
       "topic": "stopover",
       "title_en": "La Rochelle return",
       "title_fr": "Retour La Rochelle",
-      "text_en": "La Rochelle is on the Berry-Mappemonde route. It is call 18 on the plan. This call is reached by sea. This call is the return. In the 2026 virtual simulation, the approach is 8393 nautical miles. That approach is a simulation leg, not the official route. The vendored plan lists an arrival on 31 May 2028. The berth is Port de Saint-Martin-de-Ré.",
-      "text_fr": "La Rochelle est sur la route de Berry-Mappemonde. C'est l'escale numéro 18 du plan. Cette escale se fait par la mer. Cette escale est le retour. Dans la simulation virtuelle de 2026, l'approche fait 8393 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le plan enregistré indique une arrivée le 31 mai 2028. Le poste indiqué est Port de Saint-Martin-de-Ré.",
+      "text_en": "La Rochelle is on the Berry-Mappemonde route. It is call 18 on the plan. This call is reached by sea. This call is the return. In the 2026 virtual simulation, the approach is 8393 nautical miles. That approach is a simulation leg, not the official route. The berth is Port de Saint-Martin-de-Ré.",
+      "text_fr": "La Rochelle est sur la route de Berry-Mappemonde. C'est l'escale numéro 18 du plan. Cette escale se fait par la mer. Cette escale est le retour. Dans la simulation virtuelle de 2026, l'approche fait 8393 milles nautiques. Cette approche est une étape de simulation, pas la route officielle. Le poste indiqué est Port de Saint-Martin-de-Ré.",
       "keywords_en": [
         "La Rochelle",
         "la rochelle return",
@@ -1275,13 +1377,14 @@
         "transport": "sea",
         "order": 18,
         "approach_nm": 8393,
-        "simulation_year": 2026,
-        "arrival_day": 31,
-        "arrival_year": 2028
+        "simulation_year": 2026
       }
     },
     {
       "id": "conservation-fort-de-france",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=fort-de-france",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Fort-de-France (Martinique)",
       "title_fr": "Projets marins à Fort-de-France (Martinique)",
@@ -1317,6 +1420,9 @@
     },
     {
       "id": "conservation-pointe-a-pitre",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=pointe-a-pitre",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Pointe-à-Pitre (Guadeloupe)",
       "title_fr": "Projets marins à Pointe-à-Pitre (Guadeloupe)",
@@ -1366,6 +1472,9 @@
     },
     {
       "id": "conservation-gustavia",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=gustavia",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Gustavia (Saint-Barthélemy)",
       "title_fr": "Projets marins à Gustavia (Saint-Barthélemy)",
@@ -1401,6 +1510,9 @@
     },
     {
       "id": "conservation-cayenne",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=cayenne",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Cayenne (French Guiana)",
       "title_fr": "Projets marins à Cayenne (Guyane)",
@@ -1443,6 +1555,9 @@
     },
     {
       "id": "conservation-mata-utu",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=mata-utu",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Mata-Utu (Wallis and Futuna)",
       "title_fr": "Projets marins à Mata-Utu (Wallis-et-Futuna)",
@@ -1492,6 +1607,9 @@
     },
     {
       "id": "conservation-noumea",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=noumea",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Noumea (New Caledonia)",
       "title_fr": "Projets marins à Nouméa (Nouvelle-Calédonie)",
@@ -1534,6 +1652,9 @@
     },
     {
       "id": "conservation-saint-gilles",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=saint-gilles",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Saint-Gilles (Réunion)",
       "title_fr": "Projets marins à Saint-Gilles (La Réunion)",
@@ -1583,6 +1704,9 @@
     },
     {
       "id": "conservation-europa",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=europa",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at Europa (French Southern and Antarctic Lands)",
       "title_fr": "Projets marins à Europa (TAAF)",
@@ -1618,6 +1742,9 @@
     },
     {
       "id": "conservation-la-rochelle-return",
+      "source": "voice_ai/tools/data/expedition.json#projects/stop_id=la-rochelle-return",
+      "status": "draft",
+      "date": "2026-12-02",
       "topic": "conservation",
       "title_en": "Marine projects at La Rochelle",
       "title_fr": "Projets marins à La Rochelle",
@@ -1671,6 +1798,201 @@
           "High Seas: New Hope Beyond National Boundaries"
         ]
       }
+    },
+    {
+      "id": "association-identity",
+      "source": "docs/enterprise-ai/association-sources.md#association-identity",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "The Berry-Mappemonde association",
+      "title_fr": "L'association Berry-Mappemonde",
+      "text_en": "Berry-Mappemonde is a French nonprofit association based in Saint-Maur, in the Indre department. It is planning a sailing expedition to connect Berry with France’s thirteen overseas territories. Departure is envisaged from 15 May 2027, once the boat is financed.",
+      "text_fr": "Berry-Mappemonde est une association loi 1901 basée à Saint-Maur, dans l’Indre. Elle prépare un voyage à la voile pour relier le Berry aux treize territoires français d’outre-mer. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+      "keywords_en": [
+        "what is Berry-Mappemonde",
+        "the association",
+        "nonprofit",
+        "Saint-Maur",
+        "Indre",
+        "how many territories"
+      ],
+      "keywords_fr": [
+        "qu'est-ce que Berry-Mappemonde",
+        "l'association",
+        "loi 1901",
+        "Saint-Maur",
+        "Indre",
+        "combien de territoires"
+      ],
+      "facts": {
+        "association_law_year_fr": 1901,
+        "territory_count": 13,
+        "departure_day": 15,
+        "departure_year": 2027
+      }
+    },
+    {
+      "id": "association-bureau",
+      "source": "docs/enterprise-ai/association-sources.md#association-bureau",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Officers of the association",
+      "title_fr": "Bureau de l'association",
+      "text_en": "Clément Filisetti is the president of Berry-Mappemonde. David Scieux is the treasurer and Nicolas Boiteux is the secretary.",
+      "text_fr": "Clément Filisetti préside Berry-Mappemonde. David Scieux est le trésorier et Nicolas Boiteux est le secrétaire.",
+      "keywords_en": [
+        "president",
+        "treasurer",
+        "secretary",
+        "officers",
+        "board",
+        "who runs the association"
+      ],
+      "keywords_fr": [
+        "président",
+        "trésorier",
+        "secrétaire",
+        "bureau",
+        "qui préside",
+        "qui dirige l'association"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-membership",
+      "source": "docs/enterprise-ai/association-sources.md#association-membership",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Joining the association",
+      "title_fr": "Adhérer à l'association",
+      "text_en": "To join Berry-Mappemonde, visit the association’s page on HelloAsso. Membership costs ten euros and is valid for one year from the day you join. I can’t take payments over the phone.",
+      "text_fr": "Pour adhérer à Berry-Mappemonde, rendez-vous sur la page de l’association sur HelloAsso. La cotisation est de dix euros, valable une année glissante. Je ne prends aucun paiement par téléphone.",
+      "keywords_en": [
+        "membership",
+        "membership fee",
+        "join the association",
+        "become a member",
+        "HelloAsso"
+      ],
+      "keywords_fr": [
+        "l'adhésion",
+        "cotisation",
+        "adhérer",
+        "inscription",
+        "inscrire",
+        "rejoindre l'association",
+        "devenir membre",
+        "HelloAsso"
+      ],
+      "facts": {
+        "membership_fee_eur": 10,
+        "membership_period": "rolling_year",
+        "payment_by_phone": false
+      }
+    },
+    {
+      "id": "association-school-exchange",
+      "source": "docs/enterprise-ai/association-sources.md#association-school-exchange",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Reciprocal school exchange project",
+      "title_fr": "Projet d'échange scolaire réciproque",
+      "text_en": "Berry-Mappemonde aims to connect classes in Berry with classes in France’s overseas territories. Pupils in each class could introduce their home region and ask the other class questions.",
+      "text_fr": "Berry-Mappemonde souhaite mettre en relation des classes du Berry et des territoires d’outre-mer. Les élèves de chaque classe pourraient présenter leur territoire et poser leurs questions à l’autre classe.",
+      "keywords_en": [
+        "school exchange",
+        "schools",
+        "pupils",
+        "students",
+        "teacher"
+      ],
+      "keywords_fr": [
+        "échange scolaire",
+        "écoles",
+        "élèves",
+        "enseignant",
+        "enseignante"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-twinning",
+      "source": "docs/enterprise-ai/association-sources.md#association-twinning",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Town twinning project",
+      "title_fr": "Projet de jumelages entre communes",
+      "text_en": "The association hopes to build twinning links between towns in Berry and towns in France’s overseas territories. The aim is for residents to stay in touch after the stopover.",
+      "text_fr": "L’association souhaite rapprocher des communes du Berry et des communes d’outre-mer. L’idée est que leurs habitants puissent poursuivre les échanges après l’escale.",
+      "keywords_en": [
+        "twinning",
+        "twin towns",
+        "twinned",
+        "towns",
+        "stay in touch"
+      ],
+      "keywords_fr": [
+        "jumelages",
+        "jumelage",
+        "jumelées",
+        "communes",
+        "habitants"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-living-lab",
+      "source": "docs/enterprise-ai/association-sources.md#association-living-lab",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Living Lab project",
+      "title_fr": "Projet de Living Lab",
+      "text_en": "Berry-Mappemonde envisions its Living Lab as a place to explore ideas on board. At each stop, the crew hopes to learn about local solutions and discuss the community’s needs with residents.",
+      "text_fr": "Avec son projet de Living Lab, Berry-Mappemonde imagine un laboratoire d’idées à bord. À chaque escale, l’équipage voudrait découvrir les solutions locales et réfléchir avec les habitants aux besoins de leur territoire.",
+      "keywords_en": [
+        "Living Lab",
+        "ideas",
+        "local solutions",
+        "innovation"
+      ],
+      "keywords_fr": [
+        "Living Lab",
+        "laboratoire d'idées",
+        "solutions locales",
+        "innovation"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-contact",
+      "source": "docs/enterprise-ai/association-sources.md#association-contact",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Writing to the association",
+      "title_fr": "Écrire à l'association",
+      "text_en": "You can email the association at contact at berrymappemonde dot org. Berrymappemonde is one word, with no hyphen.",
+      "text_fr": "Pour écrire à l’association, l’adresse est contact, arobase, berrymappemonde, point org. Berrymappemonde s’écrit en un seul mot, sans tiret.",
+      "keywords_en": [
+        "contact the association",
+        "email address",
+        "email",
+        "write to the association"
+      ],
+      "keywords_fr": [
+        "contacter l'association",
+        "adresse mail",
+        "e-mail",
+        "courriel",
+        "écrire à l'association"
+      ],
+      "facts": {}
     }
   ]
 }

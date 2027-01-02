@@ -6,7 +6,7 @@ here calls a model or opens a socket.
 
 Official facts stay separate from the 2026 virtual simulation:
 
-* departure ``2027-05-15`` (spoken ``15 May 2027`` / ``15 mai 2027``)
+* conditional departure subject to boat financing
 * official route ``38747`` nautical miles, spoken ``38,747`` or ``38 747``
 * crew of ``6``
 * simulated approach sum ``39384``, spoken ``39,384`` or ``39 384``, which is
@@ -18,15 +18,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from voice_ai.offline_pack.facts import DEPARTURE, OFFICIAL_DEPARTURE_DATE
+
 SENTENCE_BUDGET = 160
 MAX_SENTENCES = 4
 
-DEPARTURE_ISO = "2027-05-15"
+DEPARTURE_ISO = OFFICIAL_DEPARTURE_DATE
 DEPARTURE_YEAR = 2027
 DEPARTURE_MONTH = 5
 DEPARTURE_DAY = 15
-DEPARTURE_EN = "15 May 2027"
-DEPARTURE_FR = "15 mai 2027"
+DEPARTURE_EN = DEPARTURE["en"]
+DEPARTURE_FR = DEPARTURE["fr"]
 
 ROUTE_NM = 38747
 ROUTE_NM_GROUPED_EN = "38,747"
@@ -44,7 +46,8 @@ VOICE_RULES_EN: tuple[str, ...] = (
     "Use short spoken sentences, one idea each, with no lists, no markdown, and no stage directions.",
     "Keep each spoken sentence inside the brevity budget.",
     "Use the maritime lexicon instead of help-desk wording or pirate clichés.",
-    "State the official departure as 15 May 2027, the official route as 38,747 nautical miles, and the crew as 6.",
+    DEPARTURE_EN,
+    "State the official route as 38,747 nautical miles, and the crew as 6.",
     "Call the 2026 film a virtual simulation, never the live voyage.",
     "Keep 39,384 nautical miles as the simulated approach sum, separate from the official route.",
     "Never take, confirm, or change a payment, a pledge, a card, or a donation by phone.",
@@ -55,7 +58,8 @@ VOICE_RULES_FR: tuple[str, ...] = (
     "Parle en phrases courtes, une idée par phrase, sans liste, sans markdown et sans didascalie.",
     "Chaque phrase reste dans le budget de brièveté.",
     "Emploie le lexique maritime, pas le langage de standard ni les clichés de pirate.",
-    "Le départ officiel est le 15 mai 2027, la route officielle fait 38 747 milles nautiques, et l'équipage compte 6 personnes.",
+    DEPARTURE_FR,
+    "La route officielle fait 38 747 milles nautiques, et l'équipage compte 6 personnes.",
     "Le film de 2026 est une simulation virtuelle, jamais le voyage réel.",
     "Les 39 384 milles nautiques sont la somme des approches simulées, séparée de la route officielle.",
     "Tu ne prends, ne confirmes et ne modifies aucun paiement, aucune promesse, aucune carte et aucun don par téléphone.",
@@ -257,13 +261,13 @@ def official_fact_sentences(language: str) -> tuple[str, ...]:
         return (
             f"The official route is {ROUTE_NM_GROUPED_EN} nautical miles.",
             f"The crew is {CREW_COUNT}.",
-            f"The official departure is {DEPARTURE_EN}, written {DEPARTURE_ISO}.",
+            DEPARTURE_EN,
         )
     if language == "fr":
         return (
             f"La route officielle fait {ROUTE_NM} milles nautiques.",
             f"L'équipage compte {CREW_COUNT} personnes.",
-            f"Le départ officiel est le {DEPARTURE_FR}.",
+            DEPARTURE_FR,
         )
     raise ValueError(f"unsupported language: {language!r}")
 

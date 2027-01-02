@@ -15,6 +15,7 @@ stay in the process environment. `.env.example` lists names only.
 | Guardrail | Enforced by | Test suite |
 |---|---|---|
 | Zero money by voice or DTMF | `voice_ai/persona/guard.py` `refuse_money`; `voice_ai/harness/session.py` `check_money_refusal`; `voice_ai/app/relay.py` drops `dtmf` | `tests/persona/test_guard.py`, `tests/persona/test_prompts.py`, `tests/harness/test_session.py`, `tests/app/test_relay.py`, plus Mission 2 rows below |
+| Dates only from the facts | `voice_ai/persona/dates.py` `gives_unrecorded_date`, called by `voice_ai/persona/guard.py` `guard_spoken_reply`; `voice_ai/persona/stream_hold.py` `releasable_prefix` | `tests/persona/test_dates.py`, `tests/orchestrator/test_stream_date_hold.py` |
 | Deterministic spoken figures | `voice_ai/naviguide_ext/guard.py` `guard_spoken_reply`; `vendor/naviguide/spoken_guard.py` `filter_numbers` | `tests/naviguide_ext/test_guard.py`, `tests/test_spoken_guard.py`, `tests/harness/test_session.py` |
 | Memory filed under a salted SHA-256 caller hash | `voice_ai/resilience/caller_hash.py` `hash_caller_id`; `voice_ai/resilience/memory.py` | `tests/resilience/test_memory.py`, `tests/resilience/test_reconnect.py` on `a1d0653` |
 | Anti-fraud circuit breaker | `voice_ai/resilience/antifraud.py` `AntiFraudGuard.inspect` | `tests/resilience/test_antifraud.py` on `a1d0653` |
@@ -129,6 +130,36 @@ The result is a `SpokenGuardResult` (`text`, `dropped_count`,
 `expand_units` is true. The fallback line is not expanded, so it cannot
 grow a digit.
 
+**Dates in a free reply.** The filter reads one figure at a time. 19 is the
+number of stopovers and 2027 is the year of the planned departure, so it
+keeps "19 August 2027". `gives_unrecorded_date` in `voice_ai/persona/dates.py`
+reads the date whole, in English and in French. A month, a date in figures,
+or a year from 2027 on is kept only when a fact of the answer records that
+date as `YYYY-MM-DD`. A date in figures is read with or without the year,
+with a slash or a dash, with or without spaces, and with or without a
+preposition: `15/05`, `15-05`, `15 / 05`, `15–05` and `05/15` are dates.
+`15. 05`, `15 .05` and `15 . 05` are dates as well. A bare space, a comma
+with a space, and a spoken day and month are dates too: `15 05`, `15, 05`,
+`fifteen oh five`, `fifteen zero five`, `fifteen 05`, `the fifteenth of the
+fifth`, `quinze zéro cinq` and `quinze du cinq`. `38,747` stays a grouped
+figure. The planned departure date is recorded too, but only
+the approved conditional sentences may give it. A refused date takes its
+sentence with it. If nothing else is left, the caller hears:
+
+- English: `I don't have that date in my current logbook.`
+- French: `Je n'ai pas cette date dans mon journal de bord actuel.`
+
+While the model streams, `releasable_prefix` holds a sentence that can still
+become a date. When the caller asks about time, the reply is released one
+whole sentence at a time, so the caller hears that line and not half of a
+sentence.
+
+The rule does not read a season or a named day ("next summer", "by
+Christmas"), a relative time ("next week"), or a day without its month ("on
+the 19th"). Tool answers and the film do not go through it: their text is
+built from local files, not by the model. The text harness keeps the plain
+number filter.
+
 **Where it sits on the turn.** `TextSession._local_reply` and
 `TextSession._model_reply` in `voice_ai/harness/session.py` both call
 `guard_spoken_reply(spoken, self.facts, lang=self.language)`. `self.facts`
@@ -160,6 +191,10 @@ expects that row to fail.
 | `tests/naviguide_ext/test_guard.py::test_all_dropped_en_fallback_is_non_empty` | English fallback |
 | `tests/naviguide_ext/test_guard.py::test_all_dropped_fr_fallback_is_non_empty` | French fallback |
 | `tests/naviguide_ext/test_guard.py::test_expand_units_false_leaves_nm` | `expand_units=False` |
+| `tests/persona/test_dates.py::test_a_date_no_fact_records_is_refused` | Invented dates, English and French |
+| `tests/persona/test_dates.py::test_a_sentence_without_a_date_is_kept` | "The crew may change" and the like stay |
+| `tests/persona/test_dates.py::test_the_whole_date_must_be_the_recorded_one` | Right month, wrong day is refused |
+| `tests/orchestrator/test_stream_date_hold.py::test_no_part_of_an_invented_date_is_spoken` | Streamed replies, word by word and letter by letter |
 | `tests/harness/test_session.py::test_invented_number_is_dropped_and_snapshot_number_is_kept` | Harness keeps snapshot figures only |
 | `tests/harness/test_session.py::test_spelled_invented_number_is_dropped` | Harness spelled path |
 | `tests/harness/test_session.py::test_reply_of_only_invented_numbers_uses_language_fallback` | Harness fallback line |

@@ -19,7 +19,7 @@ def test_report_covers_the_gate_and_passes():
     assert report["payment_by_voice"] is False
     assert report["ttl_seconds"] == 86_400
     assert report["expedition"]["departure_date"] == "2027-05-15"
-    assert report["expedition"]["departure_en"] == "15 May 2027"
+    assert "from 15 May 2027, once the boat is financed" in report["expedition"]["departure_en"]
     assert report["expedition"]["route_nm"] == 38747
     assert report["expedition"]["crew"] == 6
     assert report["expedition"]["film_year"] == 2026
