@@ -67,10 +67,10 @@ from voice_ai.persona.prompts import normalize_language
 from voice_ai.persona.stream_hold import releasable_prefix
 from voice_ai.resilience import (
     AntiFraudGuard,
+    BackgroundJsonMemoryStore,
     ConversationMemoryStore,
     FallbackLLMProvider,
     FraudDecision,
-    JsonMemoryStore,
     SessionReconnectManager,
     SessionSnapshot,
     canned_captain_reply,
@@ -322,7 +322,7 @@ class CaptainOrchestrator:
             if memory_path is None:
                 self._memory_owner = tempfile.TemporaryDirectory(prefix="captain-memory-")
                 memory_path = Path(self._memory_owner.name) / "callers.json"
-            memory = JsonMemoryStore(memory_path, ttl_seconds=memory_ttl_seconds)
+            memory = BackgroundJsonMemoryStore(memory_path, ttl_seconds=memory_ttl_seconds)
         self.memory = memory
         # Only a call's own bus (handed over by fork_call) ends with it.
         self._owns_bus = owns_bus

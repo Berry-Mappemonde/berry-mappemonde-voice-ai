@@ -24,6 +24,7 @@ from voice_ai.resilience.fallback import (
     canned_captain_reply,
 )
 from voice_ai.resilience.memory import (
+    BackgroundJsonMemoryStore,
     ConversationMemoryStore,
     JsonMemoryStore,
     MemoryRecord,
@@ -45,6 +46,7 @@ __all__ = [
     "RATE_LIMIT",
     "SOCIAL_ENGINEERING",
     "AntiFraudGuard",
+    "BackgroundJsonMemoryStore",
     "ConversationMemoryStore",
     "ConversationTurn",
     "FallbackLLMProvider",

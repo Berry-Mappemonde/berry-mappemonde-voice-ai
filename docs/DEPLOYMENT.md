@@ -96,7 +96,7 @@ Already set by the blueprint, not secrets:
 | `WEBRTC_ENABLED` | Defaults to `false`. Set `true` and redeploy to expose browser calling |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
-| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
+| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it. A thread writes it after each reply, and a normal stop waits up to 5 seconds for the last write |
 
 Before setting `CREW_DIAL_NUMBER` in the web service environment, enable France under **Voice → Settings → Geo Permissions** in the Twilio Console. The Captain uses the Twilio number called as the outbound caller ID and limits the transfer to the time remaining on that call. [Twilio Voice Geo Permissions](https://www.twilio.com/docs/voice/api/dialing-permissions-resources)
 
