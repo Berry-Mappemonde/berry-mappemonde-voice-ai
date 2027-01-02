@@ -41,6 +41,11 @@ SIMULATION_UNTIL_DEPARTURE = {
     "en": "Until confirmed departure we are in simulation mode.",
     "fr": "Jusqu’au départ confirmé, nous sommes en simulation.",
 }
+# The only address in spoken text. It is spelled out, never written as an address.
+SPELLED_CONTACT = {
+    "en": "contact at berrymappemonde dot org",
+    "fr": "contact, arobase, berrymappemonde, point org",
+}
 
 OFFICIAL_ROUTE_NM = 38747
 OFFICIAL_CREW_COUNT = 6

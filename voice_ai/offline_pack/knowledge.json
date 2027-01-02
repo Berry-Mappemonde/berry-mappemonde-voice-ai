@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "provenance": "Curated locally for the offline Captain. Stopovers, berths, project names, and approach distances are copied from the vendored expedition plan already in this repository. Ocean paragraphs are geographic background, not live measurements. Nothing in this pack is fetched over the network.",
+  "provenance": "Curated locally for the offline Captain. Stopovers, berths, project names, and approach distances are copied from the vendored expedition plan already in this repository. Ocean paragraphs are geographic background, not live measurements. Association sheets are texts approved by the association. Nothing in this pack is fetched over the network.",
   "copied_from": "voice_ai/tools/data/expedition.json",
   "invariants": {
     "departure_date": "2027-05-15",
@@ -160,21 +160,25 @@
       "topic": "film",
       "title_en": "Embedded film is the 2026 virtual simulation",
       "title_fr": "Le film intégré est la simulation virtuelle de 2026",
-      "text_en": "The embedded NAVIGUIDE film is the 2026 virtual simulation. The 2026 virtual simulation is not the real departure. Departure is envisaged from 15 May 2027, once the boat is financed. A line that places the boat today belongs to the 2026 virtual simulation, not to a live position.",
-      "text_fr": "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. La simulation virtuelle de 2026 n'est pas le vrai départ. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé. Une phrase qui place le bateau aujourd'hui appartient à la simulation virtuelle de 2026, et non à une position en direct.",
+      "text_en": "The embedded NAVIGUIDE film is the 2026 virtual simulation. The 2026 virtual simulation is not the real departure. Departure is envisaged from 15 May 2027, once the boat is financed. Until confirmed departure we are in simulation mode. A line that places the boat today belongs to the 2026 virtual simulation, not to a live position.",
+      "text_fr": "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. La simulation virtuelle de 2026 n'est pas le vrai départ. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé. Jusqu’au départ confirmé, nous sommes en simulation. Une phrase qui place le bateau aujourd'hui appartient à la simulation virtuelle de 2026, et non à une position en direct.",
       "keywords_en": [
         "virtual simulation film",
         "embedded film",
         "not the real departure",
         "2026 virtual simulation",
-        "live position"
+        "live position",
+        "simulation mode",
+        "is this a simulation"
       ],
       "keywords_fr": [
         "simulation virtuelle film",
         "film intégré",
         "pas le vrai départ",
         "simulation virtuelle de 2026",
-        "position en direct"
+        "position en direct",
+        "en simulation",
+        "est-ce une simulation"
       ],
       "facts": {
         "simulation_year": 2026,
@@ -1830,6 +1834,201 @@
           "High Seas: New Hope Beyond National Boundaries"
         ]
       }
+    },
+    {
+      "id": "association-identity",
+      "source": "docs/enterprise-ai/association-sources.md#association-identity",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "The Berry-Mappemonde association",
+      "title_fr": "L'association Berry-Mappemonde",
+      "text_en": "Berry-Mappemonde is a French nonprofit association based in Saint-Maur, in the Indre department. It is planning a sailing expedition to connect Berry with France’s thirteen overseas territories. Departure is envisaged from 15 May 2027, once the boat is financed.",
+      "text_fr": "Berry-Mappemonde est une association loi 1901 basée à Saint-Maur, dans l’Indre. Elle prépare un voyage à la voile pour relier le Berry aux treize territoires français d’outre-mer. Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+      "keywords_en": [
+        "what is Berry-Mappemonde",
+        "the association",
+        "nonprofit",
+        "Saint-Maur",
+        "Indre",
+        "how many territories"
+      ],
+      "keywords_fr": [
+        "qu'est-ce que Berry-Mappemonde",
+        "l'association",
+        "loi 1901",
+        "Saint-Maur",
+        "Indre",
+        "combien de territoires"
+      ],
+      "facts": {
+        "association_law_year_fr": 1901,
+        "territory_count": 13,
+        "departure_day": 15,
+        "departure_year": 2027
+      }
+    },
+    {
+      "id": "association-bureau",
+      "source": "docs/enterprise-ai/association-sources.md#association-bureau",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Officers of the association",
+      "title_fr": "Bureau de l'association",
+      "text_en": "Clément Filisetti is the president of Berry-Mappemonde. David Scieux is the treasurer and Nicolas Boiteux is the secretary.",
+      "text_fr": "Clément Filisetti préside Berry-Mappemonde. David Scieux est le trésorier et Nicolas Boiteux est le secrétaire.",
+      "keywords_en": [
+        "president",
+        "treasurer",
+        "secretary",
+        "officers",
+        "board",
+        "who runs the association"
+      ],
+      "keywords_fr": [
+        "président",
+        "trésorier",
+        "secrétaire",
+        "bureau",
+        "qui préside",
+        "qui dirige l'association"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-membership",
+      "source": "docs/enterprise-ai/association-sources.md#association-membership",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Joining the association",
+      "title_fr": "Adhérer à l'association",
+      "text_en": "To join Berry-Mappemonde, visit the association’s page on HelloAsso. Membership costs ten euros and is valid for one year from the day you join. I can’t take payments over the phone.",
+      "text_fr": "Pour adhérer à Berry-Mappemonde, rendez-vous sur la page de l’association sur HelloAsso. La cotisation est de dix euros, valable une année glissante. Je ne prends aucun paiement par téléphone.",
+      "keywords_en": [
+        "membership",
+        "membership fee",
+        "join the association",
+        "become a member",
+        "HelloAsso"
+      ],
+      "keywords_fr": [
+        "l'adhésion",
+        "cotisation",
+        "adhérer",
+        "inscription",
+        "inscrire",
+        "rejoindre l'association",
+        "devenir membre",
+        "HelloAsso"
+      ],
+      "facts": {
+        "membership_fee_eur": 10,
+        "membership_period": "rolling_year",
+        "payment_by_phone": false
+      }
+    },
+    {
+      "id": "association-school-exchange",
+      "source": "docs/enterprise-ai/association-sources.md#association-school-exchange",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Reciprocal school exchange project",
+      "title_fr": "Projet d'échange scolaire réciproque",
+      "text_en": "Berry-Mappemonde aims to connect classes in Berry with classes in France’s overseas territories. Pupils in each class could introduce their home region and ask the other class questions.",
+      "text_fr": "Berry-Mappemonde souhaite mettre en relation des classes du Berry et des territoires d’outre-mer. Les élèves de chaque classe pourraient présenter leur territoire et poser leurs questions à l’autre classe.",
+      "keywords_en": [
+        "school exchange",
+        "schools",
+        "pupils",
+        "students",
+        "teacher"
+      ],
+      "keywords_fr": [
+        "échange scolaire",
+        "écoles",
+        "élèves",
+        "enseignant",
+        "enseignante"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-twinning",
+      "source": "docs/enterprise-ai/association-sources.md#association-twinning",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Town twinning project",
+      "title_fr": "Projet de jumelages entre communes",
+      "text_en": "The association hopes to build twinning links between towns in Berry and towns in France’s overseas territories. The aim is for residents to stay in touch after the stopover.",
+      "text_fr": "L’association souhaite rapprocher des communes du Berry et des communes d’outre-mer. L’idée est que leurs habitants puissent poursuivre les échanges après l’escale.",
+      "keywords_en": [
+        "twinning",
+        "twin towns",
+        "twinned",
+        "towns",
+        "stay in touch"
+      ],
+      "keywords_fr": [
+        "jumelages",
+        "jumelage",
+        "jumelées",
+        "communes",
+        "habitants"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-living-lab",
+      "source": "docs/enterprise-ai/association-sources.md#association-living-lab",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Living Lab project",
+      "title_fr": "Projet de Living Lab",
+      "text_en": "Berry-Mappemonde envisions its Living Lab as a place to explore ideas on board. At each stop, the crew hopes to learn about local solutions and discuss the community’s needs with residents.",
+      "text_fr": "Avec son projet de Living Lab, Berry-Mappemonde imagine un laboratoire d’idées à bord. À chaque escale, l’équipage voudrait découvrir les solutions locales et réfléchir avec les habitants aux besoins de leur territoire.",
+      "keywords_en": [
+        "Living Lab",
+        "ideas",
+        "local solutions",
+        "innovation"
+      ],
+      "keywords_fr": [
+        "Living Lab",
+        "laboratoire d'idées",
+        "solutions locales",
+        "innovation"
+      ],
+      "facts": {}
+    },
+    {
+      "id": "association-contact",
+      "source": "docs/enterprise-ai/association-sources.md#association-contact",
+      "status": "validated",
+      "date": "2026-12-27",
+      "topic": "association",
+      "title_en": "Writing to the association",
+      "title_fr": "Écrire à l'association",
+      "text_en": "You can email the association at contact at berrymappemonde dot org. Berrymappemonde is one word, with no hyphen.",
+      "text_fr": "Pour écrire à l’association, l’adresse est contact, arobase, berrymappemonde, point org. Berrymappemonde s’écrit en un seul mot, sans tiret.",
+      "keywords_en": [
+        "contact the association",
+        "email address",
+        "email",
+        "write to the association"
+      ],
+      "keywords_fr": [
+        "contacter l'association",
+        "adresse mail",
+        "e-mail",
+        "courriel",
+        "écrire à l'association"
+      ],
+      "facts": {}
     }
   ]
 }

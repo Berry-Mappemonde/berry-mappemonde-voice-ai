@@ -16,11 +16,14 @@ REPORT = ROOT / "docs/enterprise-ai/passage-sources.md"
 
 def test_public_catalog_matches_report(knowledge):
     assert knowledge.schema_version == 2
-    assert len(knowledge.passages) == 53
+    assert len(knowledge.passages) == 60
+    sheets = {p.id for p in knowledge.passages if p.topic == "association"}
+    assert len(sheets) == 7
     corrected = {"official-departure", "stop-la-rochelle", "film-simulation", "hackathon-deadline"}
     for p in knowledge.passages:
-        assert p.date == ("2026-12-27" if p.id in corrected else "2026-12-02")
-        assert p.status == ("validated" if p.id in corrected and p.source else "draft")
+        revised = p.id in corrected | sheets
+        assert p.date == ("2026-12-27" if revised else "2026-12-02")
+        assert p.status == ("validated" if revised and p.source else "draft")
         assert date.fromisoformat(p.date).isoformat() == p.date
     unknown = {p.id for p in knowledge.passages if p.source == ""}
     assert len(unknown) == 20
@@ -59,7 +62,8 @@ def test_sources_resolve_to_the_right_records(knowledge):
             for lang in ("en", "fr"):
                 assert group.facts[f"names_{lang}"] == [p[f"name_{lang}"] for p in projects]
 
-    assert {p.id: p.source for p in knowledge.passages if p.source} == {
+    expedition = [p for p in knowledge.passages if p.topic != "association"]
+    assert {p.id: p.source for p in expedition if p.source} == {
         key: f"{knowledge.copied_from}#{selector}" for key, selector in selectors.items()
     }
     for key in ("official-departure", "official-route", "official-crew"):
@@ -126,6 +130,11 @@ def test_unproven_source_never_validated_and_legacy_never_invents_metadata(tmp_p
     legacy = load_knowledge(str(path))
     assert legacy.schema_version == 1
     assert all(not p.source and not p.date and p.status == "draft" for p in legacy.passages)
+    # A real version 1 export has no association sheet.
+    data["passages"] = [card for card in data["passages"] if card["topic"] != "association"]
+    path = tmp_path / "version-1.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert len(load_knowledge(str(path)).passages) == 53
 
 
 @pytest.mark.parametrize(
