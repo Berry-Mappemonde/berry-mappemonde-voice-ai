@@ -103,11 +103,11 @@ def _simulation_lines() -> tuple[list[str], list[str]]:
     simulation = number_token(SIMULATION_YEAR)
     en = [
         f"This film is the {simulation} virtual simulation, not the live voyage.",
-        f"The official departure is {day} May {year}.",
+        f"Departure is envisaged from {day} May {year}, once the boat is financed.",
     ]
     fr = [
         f"Ce film est la simulation virtuelle de {simulation}, pas le voyage en cours.",
-        f"Le départ officiel est le {day} mai {year}.",
+        f"Le départ est envisagé à partir du {day} mai {year}, lorsque le bateau sera financé.",
     ]
     return en, fr
 

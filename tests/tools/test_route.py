@@ -37,6 +37,26 @@ def test_expedition_facts_quote_the_official_figures(grounded):
         assert "20" in text
     assert "The crew is 6." in result.spoken["en"]
     assert "L'équipage compte 6 personnes." in result.spoken["fr"]
+    assert (
+        "Departure is envisaged from 15 May 2027, once the boat is financed."
+        in result.spoken["en"]
+    )
+    assert (
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé."
+        in result.spoken["fr"]
+    )
+    leftover_en = result.spoken["en"].replace(
+        "Departure is envisaged from 15 May 2027, once the boat is financed.",
+        "",
+    )
+    leftover_fr = result.spoken["fr"].replace(
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+        "",
+    )
+    assert "15 May 2027" not in leftover_en
+    assert "2027-05-15" not in leftover_en
+    assert "15 mai 2027" not in leftover_fr
+    assert "2027-05-15" not in leftover_fr
     assert "39384" in result.spoken["en"]
     assert "nautical miles" in result.spoken["en"]
     assert "virtual simulation" in result.spoken["en"]
@@ -78,8 +98,27 @@ def test_next_stops_follow_the_clock(grounded):
         "fort-de-france",
         "pointe-a-pitre",
     ]
-    assert "15 May 2027" in before.spoken["en"]
-    assert "15 mai 2027" in before.spoken["fr"]
+    assert (
+        "Departure from La Rochelle is envisaged from 15 May 2027, once the boat is financed."
+        in before.spoken["en"]
+    )
+    assert (
+        "Le départ de La Rochelle est envisagé à partir du 15 mai 2027, "
+        "lorsque le bateau sera financé."
+        in before.spoken["fr"]
+    )
+    leftover_en = before.spoken["en"].replace(
+        "envisaged from 15 May 2027, once the boat is financed.",
+        "",
+    )
+    leftover_fr = before.spoken["fr"].replace(
+        "envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+        "",
+    )
+    assert "15 May 2027" not in leftover_en
+    assert "2027-05-15" not in leftover_en
+    assert "15 mai 2027" not in leftover_fr
+    assert "2027-05-15" not in leftover_fr
     assert "1819" in before.spoken["en"]
     grounded(before)
 

@@ -68,14 +68,29 @@ def test_packaged_files_state_the_official_2027_route() -> None:
 def test_spoken_lines_keep_the_simulation_apart_from_the_route() -> None:
     english = " ".join(chapter["text"] for chapter in _chapters("film_chapters.en.json"))
     french = " ".join(chapter["text"] for chapter in _chapters("film_chapters.fr.json"))
-    assert "2027-05-15" in english
+    assert "Departure is envisaged from 15 May 2027, once the boat is financed." in english
+    leftover_en = english.replace(
+        "Departure is envisaged from 15 May 2027, once the boat is financed.",
+        "",
+    )
+    assert "15 May 2027" not in leftover_en
+    assert "2027-05-15" not in leftover_en
     assert "38,747 nautical miles" in english
     assert "20 official legs" in english
     assert "crew of 6" in english
     assert "2026 virtual simulation" in english
     assert "39,384 nautical miles" in english
     assert "not the official route" in english
-    assert "2027-05-15" in french
+    assert (
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé."
+        in french
+    )
+    leftover_fr = french.replace(
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.",
+        "",
+    )
+    assert "15 mai 2027" not in leftover_fr
+    assert "2027-05-15" not in leftover_fr
     assert "38 747 milles nautiques" in french
     assert "20 étapes officielles" in french
     assert "équipage de 6" in french
