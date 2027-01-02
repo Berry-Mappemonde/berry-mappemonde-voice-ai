@@ -565,6 +565,8 @@ def _install(driver: _Driver) -> tuple[object, object, list[dict[str, object]]]:
         *args: object,
         **kwargs: object,
     ) -> object:
+        # The fixed demo clock and captions cover the scripted answers only.
+        kwargs.pop("on_model_start", None)
         turn = await original_utterance(self, *args, **kwargs)
         turns.append(_public_turn(turn))
         return turn

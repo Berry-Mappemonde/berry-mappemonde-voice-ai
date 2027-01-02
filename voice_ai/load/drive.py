@@ -279,18 +279,17 @@ async def drive_latency(app: Any, plan: CallerPlan) -> float:
         socket.hear_greeting()
         started = time.perf_counter()
         socket.send_json(plan.prompt(plan.model_voice))
-        while True:
-            frame = await socket.next_frame()
-            token = frame.get("token")
-            if frame.get("type") == "text" and isinstance(token, str) and token:
-                return (time.perf_counter() - started) * 1000.0
+        await _spoken_token(socket)
+        return (time.perf_counter() - started) * 1000.0
 
 
 async def _spoken_token(socket: InProcessSocket) -> dict[str, Any]:
-    """Skip language frames and return the first spoken text token."""
+    """Skip language and presentation frames to time the actual model answer."""
 
     for _ in range(8):
         frame = await socket.next_frame()
+        if frame.get("preemptible") is False:
+            continue
         token = frame.get("token")
         if frame.get("type") == "text" and isinstance(token, str) and token:
             return frame

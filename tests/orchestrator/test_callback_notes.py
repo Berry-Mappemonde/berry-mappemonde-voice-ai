@@ -712,6 +712,45 @@ async def test_the_film_waits_for_the_answer(orchestrator, brevo, monkeypatch):
     assert resumed == ["film"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "fr"])
+async def test_no_reprompt_during_callback_question_or_confirmation(
+    orchestrator, brevo, lang, monkeypatch
+):
+    """The speech timer stays off while the callback question or send is pending."""
+    reprompt = (
+        "I didn't catch that. Please repeat your question."
+        if lang == "en"
+        else "Je n'ai pas entendu votre question. Pouvez-vous la répéter ?"
+    )
+    monkeypatch.setattr("voice_ai.orchestrator.relay._INPUT_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(
+        "voice_ai.orchestrator.relay.estimate_spoken_seconds", lambda *a, **k: 0
+    )
+    call = await start(orchestrator, lang)
+    await call.send(ASK[lang])
+    assert call.session._input_timer is None
+    await asyncio.sleep(0.05)
+    spoken = "".join(message.get("token", "") for message in call.socket.sent)
+    assert reprompt not in spoken
+
+    brevo.hold = asyncio.Event()
+    await call.session.on_message(
+        call.socket, json.dumps(say(YES[lang], call.captain.bcp47))
+    )
+    task = call.session._stream_task
+    assert task is not None
+    await asyncio.sleep(0.06)
+    assert not task.done()
+    assert call.session._input_timer is None
+    spoken = "".join(message.get("token", "") for message in call.socket.sent)
+    assert reprompt not in spoken
+    brevo.hold.set()
+    await asyncio.wait_for(task, 1)
+    spoken = "".join(message.get("token", "") for message in call.socket.sent)
+    assert clean_speech(CALLBACK_SENT[lang], lang) in spoken
+
+
 # ─── The AI notice in front of his words ───
 
 

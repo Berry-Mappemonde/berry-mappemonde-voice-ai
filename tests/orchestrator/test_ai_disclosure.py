@@ -21,6 +21,7 @@ from tests.orchestrator.test_r2_relay_interrupt_resume import _line, _Socket, _t
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.app.signatures import compute_signature
 from voice_ai.app.twiml import (
+    LANGUAGE_MENU_OPTIONS,
     MENU_OPTIONS_EN,
     MENU_OPTIONS_FR,
     build_captain_twiml,
@@ -61,15 +62,15 @@ def _relay(xml: str) -> ElementTree.Element:
 
 
 @pytest.mark.parametrize(
-    ("lang", "greeting", "options", "locale"),
+    ("lang", "greeting", "options", "menu_options", "locale"),
     [
-        (None, GREETING_EN, MENU_OPTIONS_EN, "en-US"),
-        ("de", GREETING_EN, MENU_OPTIONS_EN, "en-US"),
-        ("en", GREETING_EN, MENU_OPTIONS_EN, "en-US"),
-        ("fr", GREETING_FR, MENU_OPTIONS_FR, "fr-FR"),
+        (None, GREETING_EN, MENU_OPTIONS_EN, LANGUAGE_MENU_OPTIONS, "en-US"),
+        ("de", GREETING_EN, MENU_OPTIONS_EN, LANGUAGE_MENU_OPTIONS, "en-US"),
+        ("en", GREETING_EN, MENU_OPTIONS_EN, MENU_OPTIONS_EN, "en-US"),
+        ("fr", GREETING_FR, MENU_OPTIONS_FR, MENU_OPTIONS_FR, "fr-FR"),
     ],
 )
-def test_every_greeting_carries_the_notice(lang, greeting, options, locale) -> None:
+def test_every_greeting_carries_the_notice(lang, greeting, options, menu_options, locale) -> None:
     direct = _relay(build_captain_twiml(websocket_url=WEBSOCKET, lang=lang))
     menu = _relay(
         build_captain_twiml(
@@ -79,7 +80,7 @@ def test_every_greeting_carries_the_notice(lang, greeting, options, locale) -> N
     library = _relay(build_conversation_relay_twiml(websocket_url=WEBSOCKET, lang=lang))
     assert direct.attrib["welcomeGreeting"] == greeting
     assert library.attrib["welcomeGreeting"] == greeting
-    assert menu.attrib["welcomeGreeting"] == f"{greeting} {options}"
+    assert menu.attrib["welcomeGreeting"] == f"{greeting} {menu_options}"
     assert {item.attrib["language"] for item in (direct, menu, library)} == {locale}
 
 
@@ -405,7 +406,7 @@ async def test_a_key_pressed_over_the_notice_brings_it_back(
 ) -> None:
     """Twilio documents ``interrupt`` for speech only, so a key is judged by time."""
 
-    await call.setup(to=MENU_NUMBER)
+    await call.setup(to=MENU_NUMBER, lang="en")
     call.clock.advance(seconds)
     await call.send(type="dtmf", digit="1")
     spoken = "".join(_tokens(call.socket.sent))
@@ -415,7 +416,7 @@ async def test_a_key_pressed_over_the_notice_brings_it_back(
 
 @pytest.mark.asyncio
 async def test_a_key_that_starts_the_story_says_the_notice_first(call: _Call) -> None:
-    await call.setup(to=MENU_NUMBER)
+    await call.setup(to=MENU_NUMBER, lang="en")
     await call.send(type="dtmf", digit="2")
     await call.sleeper.slept.wait()
     assert _tokens(call.socket.sent)[0] == f"{NOTICE_EN} {LINES[0]}"

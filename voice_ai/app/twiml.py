@@ -45,17 +45,19 @@ WELCOME_GREETING_FR = (
 )
 # No usable ``lang``: the session opens with the en-US voice and transcription.
 WELCOME_GREETING = WELCOME_GREETING_EN
-# PSTN welcome menu greetings (when no mode is pre-selected)
-MENU_OPTIONS_EN = (
-    "To chat or ask a question, press 1 or simply speak. "
-    "For the expedition story, say story or press 2."
+# PSTN two-step menu. Step 1 asks the language, English first, in both languages.
+LANGUAGE_MENU_OPTIONS = (
+    "Do you want to talk in English? Press 1. "
+    "Vous voulez parler en français ? Appuyez sur le 2."
 )
+# Step 2, in the chosen language only: 1 to chat, 2 for the story.
+MENU_OPTIONS_EN = "Speak or press 1 to chat, or say story or press 2."
 MENU_OPTIONS_FR = (
-    "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
-    "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
+    "Parlez ou tapez 1 pour discuter, ou dites récit ou appuyez sur 2."
 )
 WELCOME_MENU_EN = f"{WELCOME_GREETING_EN} {MENU_OPTIONS_EN}"
 WELCOME_MENU_FR = f"{WELCOME_GREETING_FR} {MENU_OPTIONS_FR}"
+WELCOME_LANGUAGE_MENU = f"{WELCOME_GREETING_EN} {LANGUAGE_MENU_OPTIONS}"
 TTS_PROVIDER = "ElevenLabs"
 STT_PROVIDER = "Deepgram"
 PRIMARY_LANGUAGE = "en-US"
@@ -232,11 +234,19 @@ def use_pstn_welcome_menu(
 
 
 def welcome_greeting(lang: str | None, *, menu: bool = False) -> str:
-    """The first words of a call for a resolved ``lang`` (``en``, ``fr``, or ``None``)."""
-    if lang == "fr":
-        return WELCOME_MENU_FR if menu else WELCOME_GREETING_FR
+    """The first words of a call for a resolved ``lang`` (``en``, ``fr``, or ``None``).
+
+    A menu call with no language yet starts at step 1, the bilingual language
+    question. With a resolved language it starts at step 2, in that language only.
+    """
     if menu:
-        return WELCOME_MENU_EN
+        if lang == "fr":
+            return WELCOME_MENU_FR
+        if lang == "en":
+            return WELCOME_MENU_EN
+        return WELCOME_LANGUAGE_MENU
+    if lang == "fr":
+        return WELCOME_GREETING_FR
     return WELCOME_GREETING_EN if lang == "en" else WELCOME_GREETING
 
 
@@ -267,8 +277,10 @@ def build_captain_twiml(
     language stays on the following ``<Language>`` element. The validated call
     preferences are forwarded in Twilio's ``setup.customParameters``.
 
-    A mode-less inbound call to ``PSTN_WELCOME_MENU_NUMBER`` hears the DTMF menu
-    (1 chat, 2 story). ``/call`` passes ``mode`` and keeps the direct greeting.
+    A mode-less inbound call to ``PSTN_WELCOME_MENU_NUMBER`` hears the two-step
+    menu: step 1 chooses the language (1 English, 2 French), then step 2 chooses
+    chat or story in that language (1 chat, 2 story). ``/call`` passes ``mode``
+    and keeps the direct greeting.
     """
     profiles = load_captain_voices()
     params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
@@ -285,6 +297,11 @@ def build_captain_twiml(
     )
     attributes["language"] = primary.locale
     attributes["voice"] = primary.voice_attribute()
+    if menu:
+        # A nested French voice alone leaves the first transcript English-only.
+        attributes["transcriptionLanguage"] = "multi"
+        attributes["reportInputDuringAgentSpeech"] = "any"
+        attributes["partialPrompts"] = "true"
     response = ElementTree.Element("Response")
     connect = ElementTree.SubElement(response, "Connect")
     if crew_transfer:

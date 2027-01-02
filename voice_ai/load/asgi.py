@@ -162,6 +162,10 @@ class InProcessSocket:
         parts: list[str] = []
         for _ in range(40):
             frame = await self.next_frame()
+            # Keep the presentation in the trace but wait for the actual answer.
+            if frame.get("preemptible") is False:
+                self.release()
+                continue
             if frame.get("type") == "text":
                 token = frame.get("token")
                 if isinstance(token, str):

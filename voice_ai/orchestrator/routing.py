@@ -599,6 +599,8 @@ _FR_CUES = frozenset(
         "petite",
         "vite",
         "histoire",
+        "récit",
+        "recit",
         "courte",
         "breve",
         "brève",
@@ -624,6 +626,60 @@ _FR_CUES = frozenset(
         "avec",
         "raconte",
         "en",
+        "ça",
+        "ca",
+        "va",
+        "vas",
+        "allez",
+        "tu",
+        "es",
+        "êtes",
+        "etes",
+        "on",
+        "ce",
+        "cette",
+        "ces",
+        "et",
+        "projet",
+        "faites",
+        "fais",
+        "fait",
+        "faire",
+        "fonctionne",
+        "marche",
+        "dit",
+        "dites",
+        "dis",
+        "avez",
+        "pouvez",
+        "peux",
+        "voulez",
+        "veux",
+        "voudrais",
+        "suis",
+        "discuter",
+        "beaucoup",
+        "pourquoi",
+        "quand",
+        "partez",
+        "savez",
+        "sais",
+        "parlez",
+        "parles",
+        "parle",
+        "appelez",
+        "appelle",
+        "bonsoir",
+        "salut",
+        "bienvenue",
+        "français",
+        "francais",
+        "oublie",
+        "oubliez",
+        "oublions",
+        "efface",
+        "effacez",
+        "effacer",
     }
 )
 _EN_CUES = frozenset(
@@ -651,6 +707,59 @@ _EN_CUES = frozenset(
         "in",
         "for",
         "during",
+        "i",
+        "you",
+        "are",
+        "is",
+        "do",
+        "does",
+        "did",
+        "to",
+        "of",
+        "and",
+        "it",
+        "this",
+        "that",
+        "these",
+        "those",
+        "who",
+        "what",
+        "where",
+        "when",
+        "why",
+        "how",
+        "can",
+        "could",
+        "will",
+        "would",
+        "should",
+        "have",
+        "has",
+        "was",
+        "were",
+        "from",
+        "with",
+        "at",
+        "by",
+        "not",
+        "yes",
+        "okay",
+        "no",
+        "below",
+        "section",
+        "english",
+        "speak",
+        "talk",
+        "want",
+        "know",
+        "say",
+        "again",
+        "more",
+        "project",
+        "boat",
+        "ship",
+        "weather",
+        "crew",
     }
 )
 # Longer phrases first is unnecessary: the latest, then the longest, wins.
@@ -983,6 +1092,112 @@ def _minute_language(match: re.Match[str], text: str) -> DurationLanguage | None
     if before.endswith(("version de", "histoire de")):
         return "fr"
     return _utterance_language(text)
+
+
+_FR_QUESTION_STARTS = {
+    "pourquoi", "comment", "combien", "quel", "quelle", "quoi", "qui", "où", "ou",
+    "êtes", "etes", "es", "est", "avez", "pouvez", "voulez", "savez", "faites",
+    "fais", "allez", "vas", "dites", "dis", "parlez", "parles", "appelez", "appelle",
+    "que", "qu",
+}
+# French subject+verb and question openings, checked before the word cues.
+_FR_QUESTION_PAIRS = frozenset(
+    {
+        ("c", "est"),
+        ("est", "ce"),
+        ("qu", "est"),
+        ("vous", "êtes"),
+        ("vous", "etes"),
+        ("tu", "es"),
+        ("vous", "faites"),
+        ("tu", "fais"),
+        ("que", "faites"),
+        ("que", "fais"),
+        ("qui", "êtes"),
+        ("qui", "etes"),
+        ("qui", "es"),
+        ("avez", "vous"),
+        ("as", "tu"),
+        ("pouvez", "vous"),
+        ("peux", "tu"),
+        ("voulez", "vous"),
+        ("veux", "tu"),
+        ("savez", "vous"),
+        ("sais", "tu"),
+        ("parlez", "vous"),
+        ("parles", "tu"),
+        ("dites", "vous"),
+        ("dis", "tu"),
+        ("appelez", "vous"),
+        ("appelles", "tu"),
+        ("allez", "vous"),
+        ("vas", "tu"),
+        ("comment", "ça"),
+        ("comment", "ca"),
+        ("comment", "va"),
+        ("comment", "vas"),
+        ("comment", "allez"),
+        ("comment", "est"),
+        ("comment", "faire"),
+        ("comment", "fonctionne"),
+        ("comment", "marche"),
+        ("comment", "dit"),
+    }
+)
+# Clearly French words that can follow "comment". "on" is left out: "Comment on this" is English.
+_FR_COMMENT_FOLLOWERS = frozenset(
+    {
+        "ca", "ça", "va", "vas", "allez", "est", "sont", "fait", "faire", "fonctionne",
+        "marche", "dit", "appelle", "appelez", "vous", "tu", "je", "nous", "ils", "elles",
+        "le", "la", "les", "l", "un", "une", "des", "du", "se", "s", "mon", "ma",
+        "mes", "ton", "ta", "tes", "son", "sa", "ses", "ce", "cette", "ces", "quand",
+        "pourquoi", "combien", "quel", "quelle", "veut", "voulez", "peut", "pouvez",
+        "doit", "devez",
+    }
+)
+
+
+def opens_in_french(text: str) -> bool:
+    """Recover clear French when a transcription has no tag or echoes English."""
+    words = normalize_utterance(text).replace("-", " ").split()
+    if not words:
+        return False
+    if words[0] in {"bonjour", "bonsoir", "salut", "français", "francais", "récit", "recit"}:
+        return True
+    if tuple(words[:2]) in _FR_QUESTION_PAIRS:
+        return True
+    if words[0] == "comment":
+        # English "Comment below.", "Comment on this." and "Comment section" stay English.
+        if any(word in _FR_COMMENT_FOLLOWERS for word in words[1:]):
+            return True
+        return _utterance_language(" ".join(words)) == "fr" and any(
+            word in _FR_CUES and word != "on" for word in words[1:]
+        )
+    if words[0] in _FR_QUESTION_STARTS:
+        return True
+    # A single French article or place name in an English question is not enough.
+    return sum(word in _FR_CUES for word in words) >= 2 and _utterance_language(
+        " ".join(words)
+    ) == "fr"
+
+
+_EN_UNCLEAR_SINGLE = frozenset({"okay", "ok", "yes", "no", "please", "thanks", "thank", "hmm", "um", "uh"})
+
+
+def opens_in_english(text: str) -> bool:
+    """Recover clear English when a transcription tag is stale or missing."""
+    words = normalize_utterance(text).replace("-", " ").split()
+    if not words or opens_in_french(text):
+        return False
+    if len(words) == 1 and words[0] in _EN_UNCLEAR_SINGLE:
+        return False
+    if words[0] in {"hello", "hi", "hey", "welcome", "english"}:
+        return True
+    if tuple(words[:2]) in {("good", "morning"), ("good", "evening")}:
+        return True
+    if words[0] == "comment":
+        return True
+    return _utterance_language(" ".join(words)) == "en"
 
 
 def _utterance_language(text: str) -> DurationLanguage | None:

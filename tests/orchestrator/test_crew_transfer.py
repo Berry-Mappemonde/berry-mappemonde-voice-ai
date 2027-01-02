@@ -131,7 +131,8 @@ def test_a_repeated_ai_notice_does_not_cut_the_announcement_short(
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
-        await real_sleep(0)
+        # Fast-forward the announcement only. Chat's input timer must remain cancellable.
+        await real_sleep(0 if seconds == pytest.approx(7.6) else seconds)
 
     monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 4.0)
     monkeypatch.setattr("voice_ai.orchestrator.relay.asyncio.sleep", sleep)

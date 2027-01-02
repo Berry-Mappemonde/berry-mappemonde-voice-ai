@@ -60,6 +60,16 @@ _INTENT_PHRASES: tuple[tuple[str, str], ...] = (
     ("passe a l'anglais", PRIMARY_LANGUAGE),
 )
 
+_LANGUAGE_NAMES = frozenset({"français", "francais", "english"})
+_POLITE_SUFFIXES = (
+    "s'il vous plaît",
+    "s'il vous plait",
+    "s'il te plaît",
+    "s'il te plait",
+    "svp",
+    "please",
+)
+
 _DIRECTIVE_TYPES = {"directive", "switch_language"}
 
 
@@ -75,7 +85,15 @@ def language_intent(voice: str) -> str | None:
     """Return the language a caller asked to switch to, if the request is unambiguous."""
     if not voice.strip():
         return None
-    folded = voice.casefold()
+    folded = voice.casefold().strip(" \t\n.!?,")
+    bare = folded
+    for suffix in _POLITE_SUFFIXES:
+        ending = f" {suffix}"
+        if bare.endswith(ending):
+            bare = bare[: -len(ending)].rstrip(" ,")
+            break
+    if bare in _LANGUAGE_NAMES:
+        return canonical_language(bare)
     found: list[str] = []
     for phrase, code in _INTENT_PHRASES:
         if phrase.casefold() in folded and code not in found:
