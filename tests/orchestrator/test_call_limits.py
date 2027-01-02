@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import threading
@@ -402,6 +403,30 @@ def test_a_trip_during_a_disk_stall_ends_the_call_once_written(
         assert json.loads(state_path.read_text(encoding="utf-8"))["active"] is True
         assert not _is_admitted(client)
         _wait_for_the_end(call)
+
+
+def test_a_trip_on_a_full_disk_ends_calls_and_is_written_once_there_is_room(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, state_path: Path
+) -> None:
+    disk = StateDisk(monkeypatch)
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client, client.websocket_connect(f"/ws?token={tokens.issue()}") as call:
+        call.send_json({"type": "setup", "callSid": "CA-first", "from": CALLER_ID})
+        disk.refusal = errno.ENOSPC
+        trigger = client.post(
+            _USAGE_TRIGGER, data=_USAGE, headers=_signed(_USAGE_TRIGGER, _USAGE)
+        )
+        assert trigger.status_code == 200
+        assert not _is_admitted(client)
+        _wait_for_the_end(call)
+        assert client.get("/health/cost-guard").json()["active"] is True
+        assert not state_path.exists()
+
+        disk.refusal = None
+        assert eventually(state_path.exists)
+        assert json.loads(state_path.read_text(encoding="utf-8"))["active"] is True
+        assert not _is_admitted(client)
 
 
 @pytest.mark.asyncio
