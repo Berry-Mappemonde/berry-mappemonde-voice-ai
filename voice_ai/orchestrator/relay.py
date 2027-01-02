@@ -410,6 +410,10 @@ class CaptainRelaySession:
             self.preferences = call_parameters(parameters) if isinstance(parameters, dict) else {}
         if lang := self.preferences.get("lang"):
             # The parent TwiML already selected the same TTS and STT language.
+            # Lock the caller's language so a stale tag cannot flip it back.
+            code = canonical_language(lang)
+            if code is not None:
+                self.chosen_language = code
             self.orchestrator.switch_language(lang)
         if duration := self.preferences.get("duration"):
             self.orchestrator.select_story_duration(duration)
@@ -442,6 +446,7 @@ class CaptainRelaySession:
 
     async def _on_directive(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
         resume = self._narrating
+        had_timer = self._input_timer is not None
         await self._cancel_stream()
         requested = directive_language(message)
         if requested is None:
@@ -451,6 +456,10 @@ class CaptainRelaySession:
         if resume:
             generation = self._generation
             self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+        elif had_timer:
+            # A language directive cancels the stream and its reprompt timer; re-arm
+            # so a caller who says nothing still gets a nudge in the new language.
+            self._listen(websocket)
 
     def _listen(self, websocket: WebSocket, prompt: str = "") -> None:
         """One recovery prompt if STT never delivers a final turn. Never store partials."""

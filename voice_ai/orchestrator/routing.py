@@ -987,6 +987,7 @@ def _minute_language(match: re.Match[str], text: str) -> DurationLanguage | None
 
 _FR_QUESTION_STARTS = {
     "pourquoi", "comment", "combien", "quel", "quelle", "quoi", "qui", "où", "êtes",
+    "es", "fais", "faites",
 }
 
 
@@ -999,9 +1000,12 @@ def opens_in_french(text: str) -> bool:
         return True
     if words[:2] in (["c", "est"], ["est", "ce"]):
         return True
-    if words[0] in _FR_QUESTION_STARTS:
-        # "Comment on the project" is English.
-        return words[0] != "comment" or _utterance_language(" ".join(words)) != "en"
+    if any(word in _FR_QUESTION_STARTS for word in words):
+        # "Comment on the project" is English; need a French cue to accept.
+        if "comment" in words:
+            return sum(word in _FR_CUES for word in words) >= 1
+        # Other French question words are positive evidence unless English cues appear.
+        return sum(word in _EN_CUES for word in words) == 0
     # A single French article or place name in an English question is not enough.
     return sum(word in _FR_CUES for word in words) >= 2 and _utterance_language(
         " ".join(words)
