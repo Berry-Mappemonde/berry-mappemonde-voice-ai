@@ -1,9 +1,9 @@
 """Typed events for live film narration and map sync.
 
-Every event carries ``type``, ``chapter_id``, ``sentence_index``, and ``lang``.
-``waypoint`` and ``coordinates`` are added only when the chapter snapshot has
-them. Frames are plain JSON. Nothing in this module opens a socket or writes
-to the network.
+Every map event carries ``type``, ``chapter_id``, ``sentence_index``, and
+``lang``. ``waypoint`` and ``coordinates`` are added only when the chapter
+snapshot has them. A call event carries ``type`` and ``lang`` only. Frames are
+plain JSON. Nothing in this module opens a socket or writes to the network.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ EVENT_TYPES: tuple[str, ...] = (
     "narration_interrupted",
 )
 _EVENT_TYPE_SET = frozenset(EVENT_TYPES)
+# What the Captain did that the caller's own page shows. Not part of the film.
+CALL_EVENT_TYPES: tuple[str, ...] = ("membership_offered",)
 _WAYPOINT_KEYS = ("fromName", "toName", "anchors")
 _SYNC_KEYS = ("tA", "tB", "sentenceCharIdx")
 _LATITUDE_KEYS = ("latitude", "lat")
@@ -166,10 +168,33 @@ class NarrationEvent:
         return payload
 
 
-def event_from_payload(payload: Mapping[str, Any]) -> NarrationEvent:
+@dataclass(frozen=True)
+class CallEvent:
+    """One event about the call itself. It has no place in the film or on the map."""
+
+    type: str
+    lang: str
+
+    def __post_init__(self) -> None:
+        if self.type not in CALL_EVENT_TYPES:
+            raise ValueError(f"unknown call event type: {self.type}")
+        if self.lang not in {"en", "fr"}:
+            raise ValueError(f"unsupported language: {self.lang}")
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON object for a WebSocket text frame or an SSE ``data`` line."""
+        return {"type": self.type, "lang": self.lang}
+
+
+Event = NarrationEvent | CallEvent
+
+
+def event_from_payload(payload: Mapping[str, Any]) -> Event:
     """Build an event from a decoded JSON object."""
     if not isinstance(payload, Mapping):
         raise TypeError("event payload must be a JSON object")
+    if payload.get("type") in CALL_EVENT_TYPES:
+        return CallEvent(type=payload["type"], lang=payload.get("lang", ""))
     missing = [
         key for key in ("type", "chapter_id", "sentence_index", "lang") if key not in payload
     ]
@@ -269,21 +294,21 @@ def _validate_sync(char_idx: int | None, instant: str | None) -> None:
         raise ValueError("t must be a non-empty string")
 
 
-def _dumps(event: NarrationEvent) -> str:
+def _dumps(event: Event) -> str:
     body = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
     if "\n" in body or "\r" in body:
         raise ValueError("event JSON must be a single line")
     return body
 
 
-def encode_websocket(event: NarrationEvent) -> str:
+def encode_websocket(event: Event) -> str:
     """Encode one event as a WebSocket text frame."""
-    if not isinstance(event, NarrationEvent):
-        raise TypeError("event must be a NarrationEvent")
+    if not isinstance(event, Event):
+        raise TypeError("event must be a NarrationEvent or a CallEvent")
     return _dumps(event)
 
 
-def decode_websocket(frame: str) -> NarrationEvent:
+def decode_websocket(frame: str) -> Event:
     """Decode one WebSocket text frame."""
     if not isinstance(frame, str):
         raise TypeError("websocket frame must be a string")
@@ -291,14 +316,14 @@ def decode_websocket(frame: str) -> NarrationEvent:
     return event_from_payload(payload)
 
 
-def encode_sse(event: NarrationEvent) -> str:
+def encode_sse(event: Event) -> str:
     """Encode one event as a single SSE message, including the trailing blank line."""
-    if not isinstance(event, NarrationEvent):
-        raise TypeError("event must be a NarrationEvent")
+    if not isinstance(event, Event):
+        raise TypeError("event must be a NarrationEvent or a CallEvent")
     return f"event: {event.type}\ndata: {_dumps(event)}\n\n"
 
 
-def decode_sse(frame: str) -> NarrationEvent:
+def decode_sse(frame: str) -> Event:
     """Decode one SSE message. Comment lines are ignored."""
     if not isinstance(frame, str):
         raise TypeError("SSE frame must be a string")

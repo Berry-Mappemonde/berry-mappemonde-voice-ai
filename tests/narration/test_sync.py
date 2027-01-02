@@ -10,6 +10,7 @@ import pytest
 
 from voice_ai.narration import (
     EVENT_TYPES,
+    CallEvent,
     EventBus,
     LiveNarration,
     MapSyncProtocol,
@@ -67,6 +68,30 @@ def test_websocket_and_sse_round_trip(event_type: str):
     if event.waypoint is not None:
         assert "\\u00e0" not in websocket_frame
         assert "Pointe-à-Pitre" in sse_frame
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_call_event_uses_the_same_frames_without_a_place_in_the_film(language: str):
+    event = CallEvent("membership_offered", language)
+    assert event.to_dict() == {"type": "membership_offered", "lang": language}
+    assert decode_websocket(encode_websocket(event)) == event
+    assert decode_sse(encode_sse(event)) == event
+
+
+@pytest.mark.parametrize("fields", [("chapter_started", "en"), ("membership_offered", "de")])
+def test_a_call_event_rejects_film_types_and_other_languages(fields: tuple[str, str]):
+    with pytest.raises(ValueError, match="unknown call event type|unsupported language"):
+        CallEvent(*fields)
+
+
+def test_the_bus_delivers_only_known_event_kinds():
+    bus = EventBus()
+    queue = bus.subscribe()
+    event = CallEvent("membership_offered", "fr")
+    bus.publish(event)
+    assert queue.get_nowait() == event
+    with pytest.raises(TypeError, match="NarrationEvent or a CallEvent"):
+        bus.publish({"type": "membership_offered", "lang": "fr"})
 
 
 def test_sse_rejects_a_mismatched_event_name():

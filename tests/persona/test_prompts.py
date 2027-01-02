@@ -3,6 +3,7 @@
 import pytest
 
 from voice_ai.persona import CAPTAIN_SYSTEM_PROMPTS, normalize_language, system_prompt
+from voice_ai.persona.prompts import BROWSER_CALL_NOTES
 
 # Ideas the spoken-voice prompt must carry. Checked case-insensitively.
 _REQUIRED = {
@@ -81,3 +82,21 @@ def test_the_model_never_claims_to_have_deleted_caller_data():
     assert "tell them to say forget me" in system_prompt("en")
     assert "Tu ne peux pas effacer ni oublier ce qui est gardé sur l'appelant." in system_prompt("fr")
     assert "dis-lui de dire oubliez-moi" in system_prompt("fr")
+
+
+@pytest.mark.parametrize(
+    ("language", "ideas"),
+    [
+        ("en", ("web page", "no sms", "no handoff", "membership link is on this page", "no price")),
+        ("fr", ("page web", "ni sms", "ni passage", "lien d'adhésion est sur cette page", "prix")),
+    ],
+)
+def test_browser_note_takes_back_sms_and_crew_and_names_the_link(
+    language: str, ideas: tuple[str, ...]
+):
+    note = BROWSER_CALL_NOTES[language]
+    for idea in ideas:
+        assert idea in note.casefold(), idea
+    # A figure here would be repeated by the model, then dropped by the number guard.
+    assert not any(char.isdigit() for char in note)
+    assert note not in system_prompt(language)
