@@ -350,14 +350,14 @@ async def test_the_notice_never_lands_inside_a_sentence(call: _Call) -> None:
 
 @pytest.mark.parametrize(("cut", "extra"), [(False, 0.0), (True, 3.6)])
 @pytest.mark.asyncio
-async def test_a_crew_transfer_waits_for_the_notice_too(
+async def test_a_reply_behind_the_notice_starts_later(
     call: _Call, cut: bool, extra: float
 ) -> None:
-    """The announcement follows the notice, so the hand-over leaves time for both."""
+    """A crew hand-over and the callback question leave time for both."""
 
     await call.setup(mode="chat")
     call.session.disclosure_due = cut
-    assert call.session._crew_announcement_seconds() == pytest.approx(4.0 + extra)
+    assert call.session._due_notice_seconds() == pytest.approx(extra)
 
 
 @pytest.mark.parametrize(("seconds", "due"), [(0.3, True), (12, False)])

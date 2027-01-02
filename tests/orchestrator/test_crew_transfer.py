@@ -143,7 +143,7 @@ def test_a_repeated_ai_notice_does_not_cut_the_announcement_short(
 
 
 @pytest.mark.parametrize("number", [None, "", "invalid +447700900000", "+44770090000３"])
-def test_disabled_transfer_opens_existing_callback(
+def test_disabled_transfer_keeps_nothing_without_the_email_settings(
     orchestrator: CaptainOrchestrator,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -155,9 +155,8 @@ def test_disabled_transfer_opens_existing_callback(
         monkeypatch.setenv("CREW_DIAL_NUMBER", number)
     with TestClient(create_captain_app(orchestrator=orchestrator)) as client:
         spoken, _ = _request_crew(client, transfer=False)
-    assert "I will leave a callback note for the crew." in spoken
-    ticket, = orchestrator.handoff.tickets
-    assert ticket.callback_number == CALLER_ID
+    assert spoken == "I can't take a callback note on this call."
+    assert orchestrator.handoff.tickets == []
     assert bool(number) == ("CREW_DIAL_NUMBER must be E.164" in caplog.text)
     assert CREW_NUMBER not in caplog.text
     if number:
@@ -237,7 +236,8 @@ def test_dial_time_limit_uses_remaining_budget(
             xml = ElementTree.fromstring(response.text)
             if time_limit is None:
                 assert [verb.tag for verb in xml] == ["Say", "Say", "Hangup"]
-                assert len(orchestrator.handoff.tickets) == 1
+                assert "Please call again later." in response.text
+                assert orchestrator.handoff.tickets == []
                 finish.assert_called_once_with()
                 _post(client, CREW_TRANSFER_ACTION, form)
             else:
@@ -248,7 +248,7 @@ def test_dial_time_limit_uses_remaining_budget(
 
 
 @pytest.mark.parametrize("status", ["no-answer", "busy", "failed", "canceled", "completed"])
-def test_dial_result_opens_at_most_one_callback(
+def test_an_unanswered_transfer_leaves_no_note(
     orchestrator: CaptainOrchestrator, usage_slot: tuple[CallUsage, Mock], status: str
 ) -> None:
     usage, finish = usage_slot
@@ -273,11 +273,9 @@ def test_dial_result_opens_at_most_one_callback(
     else:
         assert [verb.tag for verb in xml] == ["Say", "Say", "Hangup"]
         assert [verb.attrib["language"] for verb in xml[:2]] == ["en-US", "fr-FR"]
-        ticket, = orchestrator.handoff.tickets
-        assert ticket.reason == "human_requested"
-        assert ticket.call_id == INBOUND["CallSid"]
-        assert ticket.callback_number == CALLER_ID
-        assert ticket.summary == EN_REQUEST
+        assert "Please call again later." in result.text
+        assert "note" not in result.text
+        assert orchestrator.handoff.tickets == []
     assert [verb.tag for verb in ElementTree.fromstring(repeat.text)] == ["Hangup"]
 
 
@@ -288,7 +286,7 @@ def test_browser_caller_gets_no_transfer(orchestrator: CaptainOrchestrator) -> N
     assert orchestrator.handoff.tickets == []
 
 
-def test_explicit_callback_stays_a_note(
+def test_an_explicit_callback_is_not_a_transfer(
     orchestrator: CaptainOrchestrator, usage_slot: tuple[CallUsage, Mock]
 ) -> None:
     usage, finish = usage_slot
@@ -298,8 +296,8 @@ def test_explicit_callback_stays_a_note(
             transfer=False, offer_action=True,
         )
         finish.assert_called_once_with()
-    assert "I will leave a callback note for the crew." in spoken
-    assert len(orchestrator.handoff.tickets) == 1
+    assert spoken == "I can't take a callback note on this call."
+    assert orchestrator.handoff.tickets == []
 
 
 def test_kill_switch_blocks_pending_transfer(

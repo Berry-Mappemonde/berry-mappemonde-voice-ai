@@ -323,18 +323,18 @@ def build_crew_dial_twiml(*, caller_id: str, remaining_seconds: int) -> str | No
 
 
 def build_crew_hangup_twiml(
-    *, callback: bool = False, goodbye: str = "", language: str = "en"
+    *, unavailable: bool = False, goodbye: str = "", language: str = "en"
 ) -> str:
     response = ElementTree.Element("Response")
     if goodbye:
         locale = "fr-FR" if language.startswith("fr") else "en-US"
         ElementTree.SubElement(response, "Say", {"language": locale}).text = goodbye
-    if callback:
+    if unavailable:
         ElementTree.SubElement(response, "Say", {"language": "en-US"}).text = (
-            "The crew is unavailable. I'll leave a callback note."
+            "The crew is not available right now. Please call again later."
         )
         ElementTree.SubElement(response, "Say", {"language": "fr-FR"}).text = (
-            "L'équipage est indisponible. Je laisse une note de rappel."
+            "L'équipage n'est pas disponible pour le moment. Rappelez plus tard."
         )
     ElementTree.SubElement(response, "Hangup")
     return _XML_DECLARATION + ElementTree.tostring(response, encoding="unicode")
