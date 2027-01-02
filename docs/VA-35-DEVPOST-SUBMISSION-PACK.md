@@ -49,7 +49,7 @@ Related notes: [ARCHITECTURE.md](ARCHITECTURE.md), [DEMO-SCRIPT.md](DEMO-SCRIPT.
 | Track | Track 1: The Voice AI Agent |
 | License | Apache-2.0 |
 | Repository | https://github.com/Berry-Mappemonde/berry-mappemonde-voice-ai |
-| Built with | Twilio Conversation Relay, Deepgram, ElevenLabs, Gemini |
+| Built with | Twilio Conversation Relay, Deepgram, ElevenLabs, Microsoft Azure, Nebius |
 | Existed before 1 December 2026 | Existed & Updated |
 | Submission deadline | Monday 25 January 2027, 8:00 PM ET |
 | Judge line window | 25 January 2027, 8:00 PM ET through 16 February 2027, 5:00 PM PT |
@@ -71,7 +71,7 @@ Call the Captain. He answers "Captain speaking. I am an AI, and this call is tra
 
 ### How we built it
 
-The voice plane is Twilio Conversation Relay, Gemini, ElevenLabs, and Deepgram, with local snapshots and vendored NAVIGUIDE helpers. `POST /twiml` returns Conversation Relay. One Captain orchestrator serves each call. The judge path reads JSON on disk. The snapshot worker, off the call, writes the film from the embedded chapters and the weather from Open-Meteo. This submission does not call the other submitted expedition sites at runtime. The 2026 film is the 2026 virtual simulation. A 2026 date in a spoken line is that simulation. The simulation legs add up to 39,384 nautical miles (39384). 39,384 nautical miles is not the official route.
+The voice plane is Twilio Conversation Relay, ElevenLabs, and Deepgram, with local snapshots and vendored NAVIGUIDE helpers. Whatever the fixed rules and the tools do not answer goes to a language model on Microsoft Azure. Microsoft says that our type of Azure deployment processes the text only inside its EU data zone. Nebius is only a reserve, for when Azure does not answer. Zero Data Retention is on at Nebius, but processing in Europe is not guaranteed there. `POST /twiml` returns Conversation Relay. One Captain orchestrator serves each call. The judge path reads JSON on disk. The snapshot worker, off the call, writes the film from the embedded chapters and the weather from Open-Meteo. This submission does not call the other submitted expedition sites at runtime. The 2026 film is the 2026 virtual simulation. A 2026 date in a spoken line is that simulation. The simulation legs add up to 39,384 nautical miles (39384). 39,384 nautical miles is not the official route.
 
 ### Challenges
 
@@ -83,7 +83,7 @@ One FastAPI Captain: signed webhook, per-call WebSocket, barge-in, and an Englis
 
 ### What we learned
 
-The prompt is a script. The gate is the product. Figures have to be boring: if the number is not in the snapshot, the sentence does not ship. A film is a document with a date. Playing it on a phone does not make that date now. Film playback, a rules refusal, and a Gemini sentence are different kinds of speech, and the turn log says which one it is.
+The prompt is a script. The gate is the product. Figures have to be boring: if the number is not in the snapshot, the sentence does not ship. A film is a document with a date. Playing it on a phone does not make that date now. Film playback, a rules refusal, and a model sentence are different kinds of speech, and the turn log says which one it is.
 
 ### What's next
 
@@ -159,7 +159,7 @@ Five criteria, equally weighted. The weight column is 20% on every row, and the 
 
 | Criterion | Weight | Evidence |
 | --- | --- | --- |
-| Technological Implementation | 20% | Twilio Conversation Relay in voice_ai/app/twiml.py handles the live call. A barge-in trims history in the per-call orchestrator. Gemini streams from voice_ai/app/llm.py. python -m voice_ai.eval scores that path with a fake model and zero network calls. |
+| Technological Implementation | 20% | Twilio Conversation Relay in voice_ai/app/twiml.py handles the live call. A barge-in trims history in the per-call orchestrator. Model answers stream through voice_ai/llm/router.py. python -m voice_ai.eval scores the call path with a fake model and no network. |
 | Design | 20% | The call opens on "Captain speaking", and the Captain says at once that he is an AI and that the call is transcribed. He speaks one idea per sentence, and a caller can interrupt. en-US and fr-FR switch together on "Can you speak French?" A payment request is refused in character before the model is called. |
 | Potential Impact | 20% | Berry-Mappemonde gives expedition followers a phone line for the voyage itself. The caller hears the film and can ask for the weather or the next stop. The demo shows the Captain delivering the log rather than an invented figure. |
 | Innovation/Idea | 20% | Track 1, The Voice AI Agent: the Captain is the expedition, not a support bot on a phone line. The 2026 film is the virtual simulation, and a barge-in returns to the same sentence. |

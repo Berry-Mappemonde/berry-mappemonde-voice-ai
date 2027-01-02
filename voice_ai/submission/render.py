@@ -95,7 +95,8 @@ def build_manifest() -> dict[str, Any]:
             "Twilio Conversation Relay",
             "Deepgram",
             "ElevenLabs",
-            "Gemini",
+            "Microsoft Azure",
+            "Nebius",
         ],
         "facts": {
             "crew": OFFICIAL_CREW,
