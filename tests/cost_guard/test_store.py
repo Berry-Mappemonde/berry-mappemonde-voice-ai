@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
+from tests.cost_guard.conftest import eventually, watches
 from voice_ai.cost_guard.errors import CostGuardConfigError, CostGuardStateError, UsagePayloadError
 from voice_ai.cost_guard.store import KillSwitchStore, parse_usd
 
@@ -140,6 +145,93 @@ def test_corrupt_file_is_not_rewritten_as_idle(tmp_path) -> None:
     with pytest.raises(CostGuardStateError):
         store.reset()
     assert path.read_text(encoding="utf-8") == "{"
+
+
+@pytest.fixture
+def watched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[KillSwitchStore]:
+    monkeypatch.setattr("voice_ai.cost_guard.store._WATCH_SECONDS", 0.01)
+    store = KillSwitchStore("10.00", path=tmp_path / "state.json")
+    store.start_watching()
+    yield store
+    store.stop_watching()
+
+
+def _is_unreadable(store: KillSwitchStore) -> bool:
+    try:
+        store.status()
+    except CostGuardStateError:
+        return True
+    return False
+
+
+def test_a_watched_file_changed_by_another_process_is_seen(
+    watched: KillSwitchStore, tmp_path: Path
+) -> None:
+    path = tmp_path / "state.json"
+    other = KillSwitchStore("10.00", path=path)
+    assert watched.status().active is False
+    other.observe("10.00", triggered_at="2026-12-02T16:00:00Z")
+    assert eventually(lambda: watched.status().active)
+    other.reset()
+    assert eventually(lambda: not watched.status().active)
+    path.write_text("{", encoding="utf-8")
+    assert eventually(lambda: _is_unreadable(watched))
+    path.unlink()
+    assert eventually(lambda: not _is_unreadable(watched))
+    assert watched.status().trigger_count == 0
+
+
+def test_a_watched_store_sees_its_own_writes_before_the_next_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("voice_ai.cost_guard.store._WATCH_SECONDS", 60)
+    store = KillSwitchStore("10.00", path=tmp_path / "state.json")
+    store.start_watching()
+    try:
+        store.observe("10.00")
+        assert store.status().active is True
+        store.reset()
+        assert store.status().active is False
+    finally:
+        store.stop_watching()
+
+
+def test_the_watch_ends_and_status_reads_the_file_again(
+    watched: KillSwitchStore, tmp_path: Path
+) -> None:
+    assert eventually(lambda: watches() == 1)
+    watched.stop_watching()
+    assert eventually(lambda: watches() == 0)
+    (tmp_path / "state.json").write_text("{", encoding="utf-8")
+    assert _is_unreadable(watched)
+
+
+def test_a_store_without_a_file_has_nothing_to_watch(store: KillSwitchStore) -> None:
+    store.start_watching()
+    assert eventually(lambda: watches() == 0)
+    store.observe("10.00")
+    assert store.status().active is True
+
+
+def test_a_slow_disk_shows_in_the_server_log(tmp_path: Path) -> None:
+    # In a new process, with the logging of uvicorn: pytest adds handlers of its own.
+    script = f"""
+import logging.config
+import uvicorn.config
+from voice_ai.cost_guard import store
+logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)
+store._SLOW_ANSWER_SECONDS = -1
+store.KillSwitchStore("10.00", path={str(tmp_path / "state.json")!r}).start_watching()
+"""
+    server = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert "to give the cost guard state" in server.stderr
 
 
 def test_from_env_reads_names_only(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

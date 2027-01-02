@@ -150,6 +150,25 @@ creates a fresh idle switch on the next read.
 Changing `VOICE_AI_COST_CAP_USD` does not clear a latch. The new process
 reports the new cap and keeps `active` as stored.
 
+### Reading the file during calls
+
+All calls in the Captain process share one event loop, and each call checks
+the switch four times a second. While the app is up, a thread reads the file
+every quarter of a second, and the calls use the last record it read. A slow
+disk therefore does not hold a call.
+
+- A reset, or any other change made by another process, applies at the next
+  read.
+- An unreadable file blocks new calls and ends the calls in progress.
+- So does a disk that has not answered for 10 seconds, until it answers. An
+  answer slower than one second is logged.
+- A callback that trips the switch is written to the file first, in a worker
+  thread, and applies as soon as it is written. On a slow disk the calls in
+  progress go on until then, for 10 seconds at most.
+
+The Captain app starts and stops this thread with `store.start_watching()` and
+`store.stop_watching()`. Without them, `status()` reads the file each time.
+
 ### Unavailable TwiML
 
 While the switch is active the package returns this document and no other

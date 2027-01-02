@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import urlsplit
@@ -12,10 +14,12 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from tests.cost_guard.conftest import StateDisk, eventually, watches
 from tests.orchestrator.conftest import AUTH_TOKEN, CALLER_ID, PUBLIC_BASE_URL
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.app.relay import CallTokenStore
 from voice_ai.app.signatures import compute_signature
+from voice_ai.cost_guard.usage import apply_usage_trigger
 from voice_ai.narration.controller import LiveNarration
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
 from voice_ai.orchestrator.app import _max_call_seconds
@@ -285,6 +289,119 @@ def test_cost_guard_terminates_an_idle_active_socket(
             assert response.status_code == 200
         assert socket.receive_json() == {"type": "end"}
         assert socket.receive()["type"] == "websocket.close"
+
+
+@pytest.fixture
+def state_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    path = tmp_path / "state.json"
+    monkeypatch.setenv("VOICE_AI_COST_GUARD_STATE_PATH", str(path))
+    # A call that a regression leaves open ends here instead of hanging the test.
+    monkeypatch.setenv("MAX_CALL_SECONDS", "30")
+    return path
+
+
+def _ask_where_the_boat_is(call) -> None:
+    call.send_json(
+        {"type": "prompt", "voicePrompt": "Where is the boat?", "lang": "en-US", "last": True}
+    )
+    spoken = ""
+    while "near Fort-de-France" not in spoken:
+        spoken += call.receive_json().get("token", "")
+
+
+def _wait_for_the_end(call) -> None:
+    while call.receive_json() != {"type": "end"}:
+        pass
+    assert call.receive()["type"] == "websocket.close"
+
+
+def _is_admitted(client: TestClient) -> bool:
+    reply = client.post("/twiml", data=_INBOUND, headers=_signed("/twiml", _INBOUND))
+    return ElementTree.fromstring(reply.text).find("./Connect/ConversationRelay") is not None
+
+
+def test_a_stalled_state_disk_holds_no_call(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, state_path: Path
+) -> None:
+    disk = StateDisk(monkeypatch)
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client, client.websocket_connect(f"/ws?token={tokens.issue()}") as call:
+        call.send_json({"type": "setup", "callSid": "CA-first", "from": CALLER_ID})
+        disk.stall()
+        _ask_where_the_boat_is(call)
+        assert disk.stalled, "the call waited for the disk"
+
+        assert _is_admitted(client)
+        with client.websocket_connect(f"/ws?token={tokens.issue()}") as other:
+            other.send_json({"type": "setup", "callSid": "CA-second", "from": CALLER_ID})
+            _ask_where_the_boat_is(other)
+        assert disk.stalled, "a new call waited for the disk"
+        disk.answer()
+    assert eventually(lambda: watches() == 0)
+
+
+def test_a_disk_silent_for_too_long_blocks_calls_until_it_answers(
+    orchestrator: CaptainOrchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    state_path: Path,
+) -> None:
+    tick = 1_000.0
+    monkeypatch.setattr("voice_ai.cost_guard.store.monotonic", lambda: tick)
+    disk = StateDisk(monkeypatch)
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with TestClient(app) as client, client.websocket_connect(f"/ws?token={tokens.issue()}") as call:
+        call.send_json({"type": "setup", "callSid": "CA-first", "from": CALLER_ID})
+        disk.stall()
+        tick += 9.9
+        _ask_where_the_boat_is(call)
+        assert disk.stalled, "the call waited for the disk"
+
+        tick += 0.2
+        _wait_for_the_end(call)
+        assert "active relay ended: cost guard state is unreadable" in caplog.text
+        assert not _is_admitted(client)
+        assert client.get("/health/cost-guard").status_code == 503
+
+        disk.answer()
+        assert eventually(lambda: _is_admitted(client))
+        assert eventually(lambda: "the disk took 10.1 s" in caplog.text)
+
+
+def test_a_trip_during_a_disk_stall_ends_the_call_once_written(
+    orchestrator: CaptainOrchestrator, monkeypatch: pytest.MonkeyPatch, state_path: Path
+) -> None:
+    received = threading.Event()
+
+    def apply(*args):
+        received.set()
+        return apply_usage_trigger(*args)
+
+    monkeypatch.setattr("voice_ai.cost_guard.router.apply_usage_trigger", apply)
+    disk = StateDisk(monkeypatch)
+    tokens = CallTokenStore()
+    app = create_captain_app(orchestrator=orchestrator, tokens=tokens)
+    with (
+        ThreadPoolExecutor() as twilio,
+        TestClient(app) as client,
+        client.websocket_connect(f"/ws?token={tokens.issue()}") as call,
+    ):
+        call.send_json({"type": "setup", "callSid": "CA-first", "from": CALLER_ID})
+        disk.stall()
+        trigger = twilio.submit(
+            client.post, _USAGE_TRIGGER, data=_USAGE, headers=_signed(_USAGE_TRIGGER, _USAGE)
+        )
+        assert received.wait(timeout=5)
+        _ask_where_the_boat_is(call)
+        assert disk.stalled, "the call waited for the trip to be written"
+
+        disk.answer()
+        assert trigger.result(timeout=5).status_code == 200
+        assert json.loads(state_path.read_text(encoding="utf-8"))["active"] is True
+        assert not _is_admitted(client)
+        _wait_for_the_end(call)
 
 
 @pytest.mark.asyncio
