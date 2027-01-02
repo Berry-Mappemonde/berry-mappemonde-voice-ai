@@ -187,7 +187,16 @@ def _asks_for_chat(voice: str) -> bool:
 _OPENING_GREETINGS = frozenset(
     {"bonjour", "bonsoir", "salut", "hello", "hi", "hey", "good", "welcome", "bienvenue"}
 )
-_OPENING_STARTS = (("je", "m"), ("je", "suis"), ("i", "am"), ("my", "name"))
+_OPENING_STARTS = (
+    ("je", "m"),
+    ("je", "suis"),
+    ("c", "est"),
+    ("i", "am"),
+    ("i", "m"),
+    ("my", "name"),
+    ("this", "is"),
+    ("it", "s"),
+)
 
 
 def _after_greeting(voice: str) -> str:
@@ -544,15 +553,13 @@ class CaptainRelaySession:
         self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
     async def _on_directive(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
-        resume = self._narrating
-        listening = self._input_timer is not None and not self._input_timer.done()
-        await self._cancel_stream()
         requested = directive_language(message)
         if requested is None:
             logger.warning("ignored conversation relay language directive")
-            if listening and not resume:
-                self._listen(websocket)
             return
+        resume = self._narrating
+        listening = self._input_timer is not None and not self._input_timer.done()
+        await self._cancel_stream()
         await self.switch_language(websocket, requested)
         if resume:
             generation = self._generation

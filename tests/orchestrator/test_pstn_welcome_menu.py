@@ -1009,6 +1009,54 @@ async def test_single_language_word_switches_at_step_one(orchestrator, fake_llm,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phrase", "target"),
+    [
+        ("Français s'il vous plaît.", "fr-FR"),
+        ("Français, s'il vous plaît.", "fr-FR"),
+        ("English please.", "en-US"),
+    ],
+)
+async def test_polite_language_answer_at_step_one_shows_step_two(
+    orchestrator, fake_llm, phrase, target
+):
+    """A polite language-only answer selects the language and shows step 2."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    stale = "en-US" if target == "fr-FR" else "fr-FR"
+    welcome = "Bienvenue à bord." if target == "fr-FR" else "Welcome aboard."
+    options = MENU_OPTIONS_FR if target == "fr-FR" else MENU_OPTIONS_EN
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, phrase, stale)
+        assert session.language == session.chosen_language == target
+        assert session._welcome_menu and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        assert "mode" not in session.preferences
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag", ["en-US", "fr-FR"])
+async def test_french_chat_request_at_step_one_starts_chat(orchestrator, fake_llm, tag):
+    """A clear French chat request skips both steps and locks French."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "Je voudrais discuter.", tag)
+        assert session.language == session.chosen_language == "fr-FR"
+        assert session._welcome_menu is False
+        assert session.preferences.get("mode") == "chat"
+        assert "Je vous écoute" in _spoken(socket.sent)
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
 async def test_doubt_question_locks_nothing_until_clear_speech(orchestrator, fake_llm):
     """An unclear answer at step 1 repeats the bilingual question and locks no language."""
     session = CaptainRelaySession(orchestrator)
@@ -1038,6 +1086,9 @@ async def test_doubt_question_locks_nothing_until_clear_speech(orchestrator, fak
     [
         ("Bonjour Captain.", "en-US", "fr-FR", "Bienvenue à bord.", MENU_OPTIONS_FR),
         ("Hello Captain.", "fr-FR", "en-US", "Welcome aboard.", MENU_OPTIONS_EN),
+        ("Je suis Clément.", "en-US", "fr-FR", "Bienvenue à bord.", MENU_OPTIONS_FR),
+        ("I'm Clément.", "fr-FR", "en-US", "Welcome aboard.", MENU_OPTIONS_EN),
+        ("C'est Clément.", "en-US", "fr-FR", "Bienvenue à bord.", MENU_OPTIONS_FR),
     ],
 )
 async def test_clear_opening_skips_step_one_but_not_step_two(
@@ -1214,6 +1265,14 @@ def test_english_questions_do_not_select_french(opening):
 def test_short_french_questions_are_detected(question):
     assert opens_in_french(question)
     assert not opens_in_english(question)
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Et pourquoi ?", "Quand partez-vous ?", "Merci beaucoup", "Je voudrais discuter."]
+)
+def test_common_french_forms_are_detected(phrase):
+    assert opens_in_french(phrase)
+    assert not opens_in_english(phrase)
 
 
 @pytest.mark.asyncio
@@ -1460,6 +1519,22 @@ async def test_reprompt_once_without_final_transcript(orchestrator, quick_reprom
         await asyncio.sleep(0.05)
         assert _spoken(socket.sent) == expected
         assert session._input_timer is None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_invalid_directive_leaves_the_armed_timer_untouched(orchestrator, quick_reprompt):
+    """An unknown directive does not cancel or re-arm the current listening timer."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        first = session._input_timer
+        assert first is not None and not first.done()
+        await session.on_message(socket, json.dumps({"type": "directive"}))
+        assert session._input_timer is first and not first.done()
+        assert session._welcome_menu and session._menu_step == 1
     finally:
         await session.aclose()
 
