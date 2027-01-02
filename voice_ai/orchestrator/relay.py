@@ -12,8 +12,9 @@ interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
 sentence that was actually heard, and any chunk still queued is discarded.
 A resume then starts with a short English or French cue.
 
-DTMF 1 or 2 is the welcome menu on the configured PSTN number when mode is
-absent. While that menu is open, a bare ``story``, ``the story``, ``récit``,
+DTMF 1 and 2 select chat and story on the configured PSTN number when mode is
+absent. Key 3 switches to French and keeps both options open.
+While that menu is open, a bare ``story``, ``the story``, ``récit``,
 or ``le récit`` starts the film the same way digit 2 does, including a polite
 "please" / "s'il vous plaît", a leading "tell me" / "raconte-moi", or a plain
 request such as "I'd like the story" / "je voudrais le récit". The first
@@ -54,6 +55,7 @@ from voice_ai.app.language import (
     canonical_language,
     directive_language,
     is_language_directive,
+    language_intent,
     language_message,
     prompt_language,
 )
@@ -97,16 +99,19 @@ from voice_ai.orchestrator.captain import (
     language_only_request,
     redact_stored_text,
 )
+from voice_ai.orchestrator.holding import CONTINUATION, introduction, is_holding_speech
 from voice_ai.orchestrator.routing import (
     mentions_contact,
     menu_names_story,
     menu_selects_story,
+    opens_in_french,
     story_duration_preference,
     wants_narration,
 )
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.persona import is_money_request
 from voice_ai.persona.film import SpokenLine
+from voice_ai.resilience.fallback import canned_captain_reply
 from voice_ai.security.signatures import signature_is_valid, signatures_required
 from voice_ai.voice.glossary import normalize_lang
 
@@ -151,6 +156,14 @@ _INTRO_SLACK_SECONDS = 3.0
 # Callers talk faster than the Captain. A slower guess would place the start of a
 # long question inside a greeting that they heard to the end.
 _CALLER_WORDS_PER_MINUTE = 230.0
+_MODEL_DEADLINE_S = 16.0
+_INPUT_TIMEOUT_S = 6.0
+# Queue just before the estimated end to allow for synthesis and a faster voice.
+_QUEUE_AHEAD_S = 2.0
+_REPEAT = {
+    "en-US": "I didn't catch that. Please repeat your question.",
+    "fr-FR": "Je n'ai pas entendu votre question. Pouvez-vous la répéter ?",
+}
 
 
 @dataclass
@@ -253,12 +266,16 @@ class CaptainRelaySession:
         self._crew_called_number = ""
         self.transfer_sent = False
         self._stream_task: asyncio.Task[None] | None = None
+        self._input_timer: asyncio.Task[None] | None = None
         self._generation = 0
         self._reply_unsettled = False
         self._narrating = False
         self._resume_after_answer = False
         self._resume_cue = False
         self._welcome_menu = False
+        self._french_selected = False
+        self._previous_intro = ""
+        self._model_turn = False
         self._clock = clock if clock is not None else SystemClock()
         # The greeting, or a repeated notice, until the caller reacts to it.
         self._intro = ""
@@ -295,6 +312,7 @@ class CaptainRelaySession:
         if code is None or code == self.orchestrator.bcp47:
             return False
         self.orchestrator.switch_language(code)
+        self._french_selected = False
         await self._send_json(websocket, language_message(self.orchestrator.bcp47))
         logger.info("conversation relay language updated")
         return True
@@ -327,7 +345,10 @@ class CaptainRelaySession:
             return
         if kind == "interrupt":
             logger.info("conversation relay interrupt received")
+            listening = self._input_timer is not None or self._model_turn
             await self._on_interrupt(message)
+            if listening and not self._narrating:
+                self._listen(websocket)
             return
         if is_language_directive(message):
             await self._on_directive(websocket, message)
@@ -401,7 +422,10 @@ class CaptainRelaySession:
             self._start_intro(
                 welcome_greeting(self.preferences.get("lang"), menu=self._welcome_menu)
             )
-        if mode == "chat" or self._welcome_menu:
+        if self._welcome_menu:
+            self._listen(websocket, self._intro)
+            return
+        if mode == "chat":
             return
         self._resume_after_answer = False
         self._resume_cue = False
@@ -421,8 +445,26 @@ class CaptainRelaySession:
             generation = self._generation
             self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
 
+    def _listen(self, websocket: WebSocket, prompt: str = "") -> None:
+        """One recovery prompt if STT never delivers a final turn. Never store partials."""
+        if self._input_timer is not None:
+            self._input_timer.cancel()
+        generation = self._generation
+
+        async def remind() -> None:
+            await asyncio.sleep(estimate_spoken_seconds(prompt) + _INPUT_TIMEOUT_S)
+            logger.warning("conversation relay received no final transcript")
+            line = _REPEAT[self.language]
+            if self._welcome_menu and self.language == "en-US":
+                line += " Pour le français, tapez 3."
+            await self._send_text(websocket, generation, line, last=True)
+
+        self._input_timer = asyncio.create_task(remind())
+
     async def _on_prompt(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
         if message.get("last") is False:
+            if self._input_timer is not None:
+                self._listen(websocket)
             return
         voice = message.get("voicePrompt")
         if not isinstance(voice, str) or not voice.strip():
@@ -432,8 +474,20 @@ class CaptainRelaySession:
         answer_window = self.orchestrator.take_question()
         resume_film = await self._stop_speaking(over_intro=self._spoke_over_intro(voice))
         requested = prompt_language(message, voice)
+        french_opening = (
+            not self.history and opens_in_french(voice) and not language_intent(voice)
+        )
+        if self._french_selected:
+            # An English tag still in flight must not undo French, whether the
+            # caller pressed 3 or opened in French.
+            requested = language_intent(voice)
+        elif french_opening:
+            requested = "fr-FR"
         if requested is not None:
             await self.switch_language(websocket, requested)
+        if french_opening:
+            # switch_language clears the flag; keep French across later stale en-US tags.
+            self._french_selected = True
         if detect_opt_out(voice).opted_out:
             await self._forget_caller(websocket, resume_film)
             return
@@ -461,7 +515,7 @@ class CaptainRelaySession:
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
-        """9 forgets the caller on every call. 1 and 2 answer the welcome menu.
+        """9 forgets the caller on every call. 1, 2 and 3 answer the welcome menu.
 
         On any call, a digit pressed over the AI notice makes it due again.
         """
@@ -501,9 +555,17 @@ class CaptainRelaySession:
                 else "I'm listening. What would you like to know?"
             )
             await self._send_text(websocket, self._generation, token, last=True)
+            self._listen(websocket, token)
             return
         if digit == "2":
             await self._begin_menu_story(websocket)
+            return
+        if digit == "3":
+            await self.switch_language(websocket, "fr-FR")
+            self._french_selected = True
+            token = f"Bienvenue à bord. {MENU_OPTIONS_FR}"
+            await self._send_text(websocket, self._generation, token, last=True)
+            self._listen(websocket, token)
             return
         logger.info("dtmf digit ignored")
 
@@ -520,6 +582,7 @@ class CaptainRelaySession:
         if over_intro and was_narrating:
             self._rewind_unheard_film()
         self._reply_unsettled = False
+        self._model_turn = False
         return resume_film
 
     async def _forget_after_transfer(self, message: Mapping[str, object]) -> None:
@@ -647,6 +710,8 @@ class CaptainRelaySession:
         except Exception:
             logger.debug("speech timing was not logged", exc_info=True)
         of_reply = self._without_notice(heard)
+        if self._model_turn and is_holding_speech(of_reply, self.orchestrator.language):
+            of_reply = ""
         self.orchestrator.reply_cut(of_reply)
         self._trim_interrupted_reply(of_reply)
         after_intro = self._heard_after_intro(heard)
@@ -685,23 +750,65 @@ class CaptainRelaySession:
             and (self._call_block_reason is None or self._call_block_reason() is None)
         )
 
+        ready = asyncio.Event()
+        deadline = asyncio.timeout(None)
+
+        async def continue_waiting(delay: float) -> None:
+            # ConversationRelay queues non-preemptible messages in order. Estimate
+            # only when to queue a second passage, never when to send the answer.
+            try:
+                await asyncio.wait_for(ready.wait(), delay)
+            except TimeoutError:
+                if not ready.is_set():
+                    await self._send_text(
+                        websocket, generation, CONTINUATION[self.orchestrator.language],
+                        last=True, interruptible=True, preemptible=False,
+                    )
+
+        async def start_model() -> None:
+            self._model_turn = True
+            line = introduction(self.orchestrator.language, self._previous_intro)
+            self._previous_intro = line
+            await self._send_text(
+                websocket, generation, line, last=True, interruptible=True, preemptible=False
+            )
+            deadline.reschedule(asyncio.get_running_loop().time() + _MODEL_DEADLINE_S)
+            seconds = estimate_spoken_seconds(line, words_per_minute=self._words_per_minute)
+            tasks.create_task(continue_waiting(notice_seconds + seconds - _QUEUE_AHEAD_S))
+
         async def sink(delta: str) -> None:
             self._ensure_current(generation)
             if token := speech.feed(delta):
+                ready.set()
                 await self._send_text(websocket, generation, token)
 
         film = self.orchestrator.narration
-        turn = await self.orchestrator.handle_utterance(
-            voice,
-            caller_id=self.caller_id,
-            call_id=self.call_id,
-            sms_to=callback_number,
-            history_override=prior,
-            token_sink=sink,
-            commit=False,
-            crew_transfer_available=crew_transfer_available,
-            answer_window=answer_window,
-        )
+        try:
+            async with deadline, asyncio.TaskGroup() as tasks:
+                turn = await self.orchestrator.handle_utterance(
+                    voice,
+                    caller_id=self.caller_id,
+                    call_id=self.call_id,
+                    sms_to=callback_number,
+                    history_override=prior,
+                    token_sink=sink,
+                    on_model_start=start_model,
+                    commit=False,
+                    crew_transfer_available=crew_transfer_available,
+                    answer_window=answer_window,
+                )
+                ready.set()
+        except Exception as exc:  # noqa: BLE001 - keep a failed background turn audible
+            # A failed background turn used to leave the socket open but silent.
+            # Do not include exception messages, which can contain caller text.
+            self._ensure_current(generation)
+            logger.warning(
+                "captain turn failed timeout=%s error=%s", deadline.expired(), type(exc).__name__
+            )
+            await self._send_fixed(
+                websocket, generation, canned_captain_reply(self.language), resume_film
+            )
+            return
         narration = self.orchestrator.narration
         if turn.story_duration is not None:
             self._story_duration_selected(turn.story_duration, restarted=narration is not film)
@@ -722,6 +829,13 @@ class CaptainRelaySession:
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}
         )
         token = speech.finish() if speech.received else clean_speech(turn.text, self.language)
+        if turn.llm_invoked and not self._mid_reply and not token.strip():
+            # For example, the entire model answer was markup removed by the TTS cleaner.
+            logger.warning("model reply contained no speakable text")
+            await self._send_fixed(
+                websocket, generation, canned_captain_reply(self.language), resume_film
+            )
+            return
         if token:
             await self._send_text(websocket, generation, token, **extra)
         if menu_kept:
@@ -1037,6 +1151,9 @@ class CaptainRelaySession:
         """Invalidate this turn, cancel the stream task, and wait until it stops."""
 
         self._generation += 1
+        if self._input_timer is not None:
+            self._input_timer.cancel()
+            self._input_timer = None
         self._mid_reply = False
         task = self._stream_task
         self._stream_task = None

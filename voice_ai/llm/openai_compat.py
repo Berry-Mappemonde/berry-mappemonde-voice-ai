@@ -142,9 +142,11 @@ class OpenAICompatProvider:
                         status_code=response.status_code,
                         retry_after_s=retry_after_seconds(response),
                     )
+                complete = False
                 async for line in response.aiter_lines():
                     payload = _sse_payload(line)
                     if payload is _DONE:
+                        complete = True
                         break
                     reasoning = _has_reasoning(payload)
                     for text in texts_from_openai_payload(payload):
@@ -157,11 +159,15 @@ class OpenAICompatProvider:
                     if reasoning and self.on_reasoning is not None:
                         self.on_reasoning()
                     finish = _finish_reason(payload)
+                    if finish == "stop":
+                        complete = True
                     if self.on_finish is not None and finish is not None:
                         self.on_finish(finish)
                     usage = payload.get("usage") if isinstance(payload, dict) else None
                     if self.on_usage is not None and isinstance(usage, dict):
                         self.on_usage(usage)
+                if self.source in {"azure", "nebius"} and not complete:
+                    raise LLMResponseError("live reply ended before the final event")
                 tail = think.flush()
                 if guard is not None:
                     tail = guard.feed(tail) + guard.flush()

@@ -69,6 +69,7 @@ _FIGURE_UNITS = {
     "℃", "℉", "c", "f", "n", "s", "e", "w", "beaufort",
 }
 _PHRASES = {
+    "territoires": {"ultramarins"},
     "berry": {"mappemonde"},
     # Hold "à la date" with the date after it, so the date is spoken as "du …".
     "à": {"la"},
@@ -315,6 +316,10 @@ def clean_speech(text: str, language: str, *, fragment: bool = False, before: st
     if lang == "en":
         # A comma within a coordinate is a decimal separator in either call language.
         plain = _COORD_COMMA.sub(".", plain)
+    else:
+        plain = re.sub(
+            r"\bterritoires\s+ultramarins\b", "territoires d'outre-mer", plain, flags=re.IGNORECASE
+        )
     expanded = apply_maritime_glossary(plain, lang)
     # The sanitizer otherwise closes each fragment and drops trailing clause punctuation.
     if fragment:

@@ -453,7 +453,8 @@ async def test_interrupt_trims_history_and_drops_ghost_tokens() -> None:
     try:
         await session.on_message(socket, json.dumps({"type": "prompt", "voicePrompt": "Start.", "last": True}))
         await asyncio.wait_for(llm.buffered.wait(), timeout=2)
-        spoken = [{"type": "text", "token": "Hello ", "last": False}]
+        assert socket.sent[0]["preemptible"] is False
+        spoken = [socket.sent[0], {"type": "text", "token": "Hello ", "last": False}]
         assert socket.sent == spoken
         task = session._stream_task
         await session.on_message(
@@ -471,7 +472,8 @@ async def test_interrupt_trims_history_and_drops_ghost_tokens() -> None:
         await _wait_turn(session)
         assert llm.histories[-1] == session.history[:2]
         assert "GHOST" not in json.dumps(session.history)
-        assert _spoken(socket.sent[1:]) == "next"
+        assert socket.sent[2]["preemptible"] is False
+        assert _spoken(socket.sent[3:]) == "next"
     finally:
         await session.aclose()
 
@@ -532,6 +534,10 @@ async def test_streamed_figures_are_cleaned_once_and_the_first_word_is_sent_earl
             json.dumps({"type": "prompt", "voicePrompt": "Tell me more.", "lang": language}),
         )
         await asyncio.wait_for(mid_number.wait(), timeout=2)
+        # The presentation has its own completed talk cycle before the answer.
+        intro = next(frame for frame in socket.sent if frame["type"] == "text")
+        assert intro["last"] and intro["preemptible"] is False
+        socket.sent.remove(intro)
         assert _spoken(socket.sent) == opening
         assert not any(frame.get("last") for frame in socket.sent)
 

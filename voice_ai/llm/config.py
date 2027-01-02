@@ -56,6 +56,9 @@ MAX_FIRST_TOKEN_TIMEOUT_S = 30.0
 # The outer FallbackLLMProvider keeps today's 5 s when there is no router.
 BASE_OUTER_TIMEOUT_S = 5.0
 OUTER_TIMEOUT_MARGIN_S = 1.0
+# During the spoken introduction the entire short answer can be checked before
+# any of it is queued. Leave room for both live providers inside the relay deadline.
+LIVE_REPLY_TIMEOUT_S = 7.5
 
 
 @dataclass(frozen=True)
@@ -288,7 +291,10 @@ def _build_live(raw: str, env: Mapping[str, str], problems: list[str]) -> LLMPro
     if not slots:
         problems.append("no usable live provider; every answer will be the safe reply")
         return UnavailableProvider()
-    return TieredRouter(slots, first_token_timeout_s=first_token_timeout(env, problems))
+    return TieredRouter(
+        slots, first_token_timeout_s=first_token_timeout(env, problems),
+        reply_timeout_s=LIVE_REPLY_TIMEOUT_S,
+    )
 
 
 def _slot(
@@ -317,10 +323,10 @@ def _slot(
 def outer_timeout_seconds(provider: object) -> float:
     """First-token budget for ``FallbackLLMProvider`` around ``provider``.
 
-    For a router, every attempt must fit before the canned reply:
-    ``n × first_token_timeout + 1 s``, never below today's 5 s.
+    Cover each provider's first token, or its whole reply on the live chain.
     """
     if isinstance(provider, TieredRouter):
-        budget = len(provider.slots) * provider.first_token_timeout_s + OUTER_TIMEOUT_MARGIN_S
+        attempt = provider.reply_timeout_s or provider.first_token_timeout_s
+        budget = len(provider.slots) * attempt + OUTER_TIMEOUT_MARGIN_S
         return max(BASE_OUTER_TIMEOUT_S, budget)
     return BASE_OUTER_TIMEOUT_S

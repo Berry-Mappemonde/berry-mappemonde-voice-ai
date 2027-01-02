@@ -47,12 +47,11 @@ WELCOME_GREETING_FR = (
 WELCOME_GREETING = WELCOME_GREETING_EN
 # PSTN welcome menu greetings (when no mode is pre-selected)
 MENU_OPTIONS_EN = (
-    "To chat or ask a question, press 1 or simply speak. "
-    "For the expedition story, say story or press 2."
+    "Speak or press 1 to chat, or say story or press 2. "
+    "Pour parler au Captain en français, tapez 3."
 )
 MENU_OPTIONS_FR = (
-    "Pour discuter ou poser une question, appuyez sur 1 ou parlez simplement. "
-    "Pour le récit de l'expédition, dites récit ou appuyez sur 2."
+    "Parlez ou tapez 1 pour discuter, ou dites récit ou appuyez sur 2."
 )
 WELCOME_MENU_EN = f"{WELCOME_GREETING_EN} {MENU_OPTIONS_EN}"
 WELCOME_MENU_FR = f"{WELCOME_GREETING_FR} {MENU_OPTIONS_FR}"
@@ -268,7 +267,7 @@ def build_captain_twiml(
     preferences are forwarded in Twilio's ``setup.customParameters``.
 
     A mode-less inbound call to ``PSTN_WELCOME_MENU_NUMBER`` hears the DTMF menu
-    (1 chat, 2 story). ``/call`` passes ``mode`` and keeps the direct greeting.
+    (1 chat, 2 story, 3 French). ``/call`` passes ``mode`` and keeps the direct greeting.
     """
     profiles = load_captain_voices()
     params = call_parameters({"lang": lang, "mode": mode, "duration": duration})
@@ -285,6 +284,11 @@ def build_captain_twiml(
     )
     attributes["language"] = primary.locale
     attributes["voice"] = primary.voice_attribute()
+    if menu:
+        # A nested French voice alone leaves the first transcript English-only.
+        attributes["transcriptionLanguage"] = "multi"
+        attributes["reportInputDuringAgentSpeech"] = "any"
+        attributes["partialPrompts"] = "true"
     response = ElementTree.Element("Response")
     connect = ElementTree.SubElement(response, "Connect")
     if crew_transfer:

@@ -985,6 +985,19 @@ def _minute_language(match: re.Match[str], text: str) -> DurationLanguage | None
     return _utterance_language(text)
 
 
+def opens_in_french(text: str) -> bool:
+    """Recover clear French when the first transcription has no tag or echoes English."""
+    words = normalize_utterance(text).replace("-", " ").split()
+    if not words:
+        return False
+    if words[0] in {"bonjour", "bonsoir", "salut", "français", "francais", "récit", "recit"}:
+        return True
+    # A single French article or place name in an English question is not enough.
+    return sum(word in _FR_CUES for word in words) >= 2 and _utterance_language(
+        " ".join(words)
+    ) == "fr"
+
+
 def _utterance_language(text: str) -> DurationLanguage | None:
     tokens = text.replace("-", " ").split()
     french = sum(token in _FR_CUES for token in tokens)

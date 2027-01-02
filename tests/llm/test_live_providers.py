@@ -313,6 +313,26 @@ def test_a_mistyped_live_chain_never_builds_gemini(raw: str):
     assert isinstance(provider, UnavailableProvider)
 
 
+def test_live_chain_timeout_covers_both_complete_replies():
+    router = build_llm_from_env(ENV)
+    assert isinstance(router, TieredRouter)
+    assert router.reply_timeout_s == 7.5
+    assert outer_timeout_seconds(router) == 16.0
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_azure_fragment_is_replaced_by_the_nebius_reply():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == AZURE_HOST:
+            fragment = {"choices": [{"delta": {"content": "Discard this fragment. "}}]}
+            return httpx.Response(200, text=f"data: {json.dumps(fragment)}\n\n")
+        return sse({"content": "Réponse de secours."})
+
+    spoken = "".join(await speak(router_with(handler), "fr-FR"))
+    assert spoken == "Réponse de secours."
+    assert "Discard" not in spoken
+
+
 @pytest.mark.asyncio
 async def test_blank_text_does_not_count_as_a_first_word():
     def handler(request: httpx.Request) -> httpx.Response:

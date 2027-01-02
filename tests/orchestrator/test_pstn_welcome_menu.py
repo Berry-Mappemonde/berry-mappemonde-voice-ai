@@ -766,7 +766,8 @@ async def test_naming_the_story_keeps_the_menu_open(
         await session.on_message(socket, _pstn_setup())
         await _say(session, socket, phrase, lang)
         assert session._welcome_menu is True
-        answer, repeated = [item["token"] for item in socket.sent if item.get("token")]
+        intro, answer, repeated = [item["token"] for item in socket.sent if item.get("token")]
+        assert "Berry-Mappemonde" in intro
         assert answer.strip()
         assert repeated.strip() == options
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
@@ -818,4 +819,97 @@ async def test_crew_transfer_does_not_repeat_the_options(
     finally:
         for transfer in transfers.values():
             transfer.expiry_timer.cancel()
+        await session.aclose()
+
+
+def test_phone_greeting_listens_in_both_languages(client):
+    from xml.etree import ElementTree
+
+    response = client.post("/twiml", data=FORM_PSTN, headers={"X-Twilio-Signature": SIGNATURE_PSTN})
+    relay = ElementTree.fromstring(response.content).find("./Connect/ConversationRelay")
+    assert relay.get("welcomeGreeting") == (
+        "Captain speaking. I am an AI, and this call is transcribed. "
+        "Welcome aboard Berry-Mappemonde. Speak or press 1 to chat, or say story or press 2. "
+        "Pour parler au Captain en français, tapez 3."
+    )
+    assert relay.get("transcriptionLanguage") == "multi"
+    assert relay.get("reportInputDuringAgentSpeech") == "any"
+    assert relay.find("Language[@code='fr-FR']").get("voice").startswith("capitaineFrancais01-")
+    assert WELCOME_MENU_FR == (
+        "Le capitaine à l'appareil. Je suis une IA, et cet appel est transcrit. "
+        "Bienvenue à bord de Berry-Mappemonde. "
+        "Parlez ou tapez 1 pour discuter, ou dites récit ou appuyez sur 2."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["1", "2"])
+async def test_three_switches_voice_and_keeps_both_choices(orchestrator, fake_llm, choice):
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
+        assert socket.sent[0] == {
+            "type": "language", "ttsLanguage": "fr-FR", "transcriptionLanguage": "fr-FR"
+        }
+        assert _spoken(socket.sent).endswith(f"Bienvenue à bord. {MENU_OPTIONS_FR}")
+        assert session._welcome_menu and not fake_llm.calls
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": choice}))
+        assert session.language == "fr-FR"
+        if choice == "1":
+            assert "Je vous écoute" in _spoken(socket.sent)
+            await _say(session, socket, "Pourquoi ce projet ?", "en-US")
+            assert fake_llm.calls[0]["language"] == "fr-FR"
+            await _say(session, socket, "Please speak English", "fr-FR")
+            assert session.language == "en-US"
+        else:
+            assert session.preferences["mode"] == "story"
+            assert orchestrator.narration.language == "fr"
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag", ["fr", "en-US", ""])
+async def test_french_opening_reaches_model_in_french(orchestrator, fake_llm, tag):
+    question = "Bonjour Captain. Explique-moi en deux phrases le but de votre association."
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, question, tag)
+        assert socket.sent[0]["ttsLanguage"] == socket.sent[0]["transcriptionLanguage"] == "fr-FR"
+        assert fake_llm.calls[0]["user"] == question
+        assert fake_llm.calls[0]["language"] == "fr-FR"
+        assert "Tu es le capitaine" in fake_llm.calls[0]["system"]
+        assert session.preferences["mode"] == "chat"
+        await _say(session, socket, "Et le bateau ?", "en-US")
+        assert session.language == "fr-FR"
+        assert fake_llm.calls[1]["language"] == "fr-FR"
+        await _say(session, socket, "Please speak English", "en-US")
+        assert session.language == "en-US"
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_exact_january_french_question_reaches_the_model(orchestrator, fake_llm):
+    question = (
+        "Bonjour Captain. Je suis Clément. Explique-moi en deux phrases ce qu'est "
+        "Berry-Mappemonde, et pourquoi le Berry veut relier les territoires ultramarins français."
+    )
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, question, "en-US")
+        assert session.language == "fr-FR"
+        assert fake_llm.calls[0]["user"] == question
+        assert fake_llm.calls[0]["language"] == "fr-FR"
+        spoken = _spoken(socket.sent)
+        assert "territoires d'outre-mer" in spoken
+        assert "ultramarins" not in spoken
+        assert session.history[0]["role"] == "user"
+    finally:
         await session.aclose()

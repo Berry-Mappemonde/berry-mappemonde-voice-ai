@@ -1,10 +1,9 @@
 """Ordered LLM chain with first-token failover and per-provider circuit breakers.
 
 ``TieredRouter.stream`` tries each provider in order until one yields a first
-token within ``first_token_timeout_s``. After that token the reply belongs to
-that provider: a later error, or a silence as long as that timeout, ends the reply
-and is not retried elsewhere. Only a reply that kept coming counts as a success for
-the circuit breaker.
+token within ``first_token_timeout_s``. Live calls set ``reply_timeout_s`` to
+keep a partial answer private until it finishes. A stall can then fail over
+without speaking two different answers. Other clients still stream immediately.
 
 Each attempt logs one info line with the provider label, model id, elapsed
 milliseconds, and an outcome. Prompts, replies, keys, and bodies are never
@@ -178,14 +177,18 @@ class TieredRouter:
         slots: Sequence[RouteSlot],
         *,
         first_token_timeout_s: float = DEFAULT_FIRST_TOKEN_TIMEOUT_S,
+        reply_timeout_s: float | None = None,
         clock: Clock = time.perf_counter,
     ) -> None:
         if not slots:
             raise ValueError("at least one provider is required")
         if first_token_timeout_s <= 0:
             raise ValueError("first_token_timeout_s must be positive")
+        if reply_timeout_s is not None and reply_timeout_s <= 0:
+            raise ValueError("reply_timeout_s must be positive")
         self.slots = tuple(slots)
         self.first_token_timeout_s = float(first_token_timeout_s)
+        self.reply_timeout_s = reply_timeout_s
         self._elapsed_clock = clock
 
     @property
@@ -242,9 +245,11 @@ class TieredRouter:
                 _log_attempt(slot, self._ms_since(started), _failure_outcome(exc))
                 continue
             try:
-                first = await asyncio.wait_for(
-                    _first_token(agen), self.first_token_timeout_s
-                )
+                async with asyncio.timeout(self.reply_timeout_s):
+                    first = await asyncio.wait_for(_first_token(agen), self.first_token_timeout_s)
+                    first_ms = self._ms_since(started)
+                    if first and self.reply_timeout_s is not None:
+                        first = await _complete_reply(agen, first, self.first_token_timeout_s)
             except asyncio.CancelledError:
                 # Barge-in or hang-up. A quick one says nothing about the provider.
                 if self._too_long(started):
@@ -259,7 +264,7 @@ class TieredRouter:
                 _log_attempt(slot, self._ms_since(started), "timeout")
                 await _close(agen)
                 continue
-            except Exception as exc:  # noqa: BLE001 - any pre-token failure fails over
+            except Exception as exc:  # noqa: BLE001 - nothing has been spoken yet
                 slot.breaker.record_failure(openings)
                 if (
                     isinstance(exc, ProviderHTTPError)
@@ -276,8 +281,13 @@ class TieredRouter:
                 await _close(agen)
                 continue
 
-            _log_attempt(slot, self._ms_since(started), "ok")
+            _log_attempt(slot, first_ms, "ok")
             routed.answered_by = (slot.source, slot.model)
+            if self.reply_timeout_s is not None:
+                await _close(agen)
+                slot.breaker.record_success(openings)
+                yield first
+                return
             waiting_since: float | None = None
             try:
                 yield first
@@ -321,6 +331,16 @@ class TieredRouter:
 
     def _ms_since(self, started: float) -> float:
         return (self._elapsed_clock() - started) * 1000.0
+
+
+async def _complete_reply(agen: AsyncIterator[str], first: str, gap: float) -> str:
+    """Keep the idle limit between tokens inside the deadline for this attempt."""
+    parts = [first]
+    while True:
+        try:
+            parts.append(await asyncio.wait_for(anext(agen), gap))
+        except StopAsyncIteration:
+            return "".join(parts)
 
 
 async def _first_token(agen: AsyncIterator[str]) -> str | None:

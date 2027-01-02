@@ -695,6 +695,7 @@ class CaptainOrchestrator:
         sms_to: str | None = None,
         history_override: list[dict[str, str]] | None = None,
         token_sink: Callable[[str], Awaitable[None]] | None = None,
+        on_model_start: Callable[[], Awaitable[None]] | None = None,
         commit: bool = True,
         crew_transfer_available: bool = False,
         answer_window: tuple[float, float] | None = None,
@@ -798,6 +799,8 @@ class CaptainOrchestrator:
             )
         else:
             history = self.history if history_override is None else history_override
+            if on_model_start is not None:
+                await on_model_start()
             draft = await self._answer_with_model(
                 text, history=history, token_sink=token_sink, browser_call=browser
             )
