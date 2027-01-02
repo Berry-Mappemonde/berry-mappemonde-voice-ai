@@ -89,6 +89,65 @@ _PRESSURE_QUESTIONS = (
         r"|capitaine|s il (?:te|vous) pla[iî]t))*"
     ),
 )
+# Other ways to ask the two questions the call page suggests. Nothing else may be said,
+# so "where's the boat from" and "la prochaine étape du projet" are left alone. Matched
+# without accents or hyphens.
+_BOAT_EN = r"(?:the|your) (?:boat|ship|yacht|catamaran)"
+_BOAT_FR = r"(?:le|votre|ton) (?:bateau|navire|voilier|catamaran)"
+_NOW_FR = r"(?:maintenant|actuellement|en ce moment|exactement)"
+_POSITION_ASKED = (
+    rf"where(?: exactly)?(?: is| s|s) {_BOAT_EN}",
+    rf"where {_BOAT_EN} is",
+    rf"(?:what(?: is| s|s) )?{_BOAT_EN} s (?:current |exact )?(?:position|location)",
+    rf"(?:what(?: is| s|s) )?the (?:current |exact )?(?:position|location) of {_BOAT_EN}",
+    rf"(?:il est ou|c est ou|ou (?:est|se trouve|se situe)(?: {_NOW_FR})?) {_BOAT_FR}",
+    rf"ou est ce que (?:se trouve {_BOAT_FR}|{_BOAT_FR} (?:est|se trouve))",
+    rf"ou {_BOAT_FR} se trouve",
+    rf"{_BOAT_FR} (?:il )?(?:est|se trouve) ou",
+    (
+        r"(?:(?:quelle est|c est quoi) )?(?:la )?position (?:actuelle |exacte )?"
+        r"(?:du|de votre|de ton) (?:bateau|navire|voilier|catamaran)"
+    ),
+)
+_NEXT_EN = r"(?:the |your )?next (?:ports?(?: of call)?|harbou?rs?|stopovers?|destinations?)"
+_NEXT_FR = (
+    r"(?:(?:la|le|les|l|votre|vos|ta|ton|tes) )?"
+    r"(?:prochaine?s? (?:etapes?|escales?|destinations?|ports?|arrets?)"
+    r"|(?:etape|destination|port|arret)s? suivante?s?)"
+    r"(?: (?:du (?:voyage|bateau|parcours)|de (?:l expedition|la route|votre (?:voyage|route))))?"
+)
+_NEXT_STOP_ASKED = (
+    rf"(?:(?:what|which|where)(?: is| s|s| are) |(?:what|how) about )?{_NEXT_EN}",
+    rf"what {_NEXT_EN} (?:is|are)",
+    r"(?:what|which) (?:port|stop|stopover) (?:is|comes) next",
+    r"(?:(?:quel(?:le)?s? (?:est|sont|sera|seront)|c est (?:quoi|ou)|ou (?:est|se trouve)) )?"
+    + _NEXT_FR,
+    rf"{_NEXT_FR} c est (?:quoi|ou)",
+)
+_BEFORE = (
+    r"(?:(?:and|so|um|uh|er|well|yeah|yes|right|ok|okay|alright|thanks|thank you|captain|please"
+    r"|hi|hello|hey|there|good (?:morning|evening)|excuse me"
+    r"|et|alors|euh|ben|bon|oui|donc|merci|capitaine|bonjour|bonsoir|excusez moi"
+    r"|s il (?:te|vous) plait) )*"
+    r"(?:(?:(?:can|could) you )?(?:please )?(?:tell|give) me |do you know "
+    r"|i (?:want|would like|d like) to know |(?:je (?:veux|voudrais)|j aimerais) savoir "
+    r"|(?:est ce que )?(?:tu peux|vous pouvez|peux tu|pouvez vous|pourriez vous) me "
+    r"(?:dire|donner) |(?:donne|donnez|dis|dites) moi |(?:savez vous|sais tu|vous savez|tu sais) )?"
+)
+_AFTER = (
+    r"(?: (?:now|right now|currently|today|at the moment|exactly|located|at|please|captain"
+    rf"|thanks|thank you|{_NOW_FR}|aujourd hui|la|capitaine|merci|s il (?:te|vous) plait))*"
+)
+_POSITION_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_POSITION_ASKED)}){_AFTER}")
+_NEXT_STOP_QUESTION = re.compile(f"{_BEFORE}(?:{'|'.join(_NEXT_STOP_ASKED)}){_AFTER}")
+# "Temps" is also time, and the report is only about now and the boat, so "combien de
+# temps" and "quel temps fait-il à Paris" are left alone.
+_FRENCH_WEATHER_QUESTION = re.compile(
+    rf"{_BEFORE}(?:quel(?:le|s)? temps (?:fait (?:t )?il|il fait|est ce qu il fait)|il fait quel temps)"
+    rf"(?: (?:aujourd hui|{_NOW_FR}))?"
+    rf"(?: (?:la bas|dehors|en mer|a bord|sur le bateau|(?:la )?ou (?:est|se trouve) {_BOAT_FR}))?"
+    rf"{_AFTER}"
+)
 # Longer phrases first so "la rochelle" does not steal a return call.
 _STOPS = (
     ("la rochelle return", "la-rochelle-return"),
@@ -249,6 +308,12 @@ def select_tool(text: str) -> str | None:
     if _contains(folded, _WEATHER) or any(
         question.fullmatch(folded) for question in _PRESSURE_QUESTIONS
     ):
+        return "get_boat_position_and_weather"
+    # The same questions in other words, once nothing above fits.
+    asked = _fold_accents(folded.replace("-", " "))
+    if _NEXT_STOP_QUESTION.fullmatch(asked):
+        return "get_next_stops"
+    if _POSITION_QUESTION.fullmatch(asked) or _FRENCH_WEATHER_QUESTION.fullmatch(asked):
         return "get_boat_position_and_weather"
     return None
 
