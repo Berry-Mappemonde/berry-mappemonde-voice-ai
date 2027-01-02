@@ -90,6 +90,12 @@ def test_money_prompts_and_bad_expedition_framing_are_rejected() -> None:
     simulated = replace(english, welcome_greeting=WELCOME_EN.replace("38747", "39384"))
     assert "framing:simulated-route" in validate_config(simulated).errors
 
+    missing_condition = replace(
+        english,
+        welcome_greeting=WELCOME_EN.replace(", once the boat is financed", ""),
+    )
+    assert not validate_config(missing_condition).ok
+
     wrong_year = replace(
         english,
         welcome_greeting=WELCOME_EN.replace("15 May 2027", "15 May 2026"),

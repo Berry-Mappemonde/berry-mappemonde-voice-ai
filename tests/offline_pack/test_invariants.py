@@ -13,6 +13,7 @@ from voice_ai.offline_pack import (
     official_facts,
     speech_base_facts,
 )
+from voice_ai.offline_pack.facts import MARITIME_DEPARTURE
 from voice_ai.tools.catalog import (
     CREW_COUNT,
     DEPARTURE_DATE,
@@ -99,6 +100,19 @@ def test_stop_cards_match_the_vendored_calls(knowledge):
     assert sum(approaches) != 38747
 
 
+def test_stop_cards_give_no_arrival_date(knowledge):
+    """The plan's dates assume a confirmed departure, so no card repeats them."""
+
+    plan = load_expedition()
+    assert sum(stop.arrival_utc is not None for stop in plan.stops) == 18
+    for stop in plan.stops:
+        card = knowledge.passage(f"stop-{stop.id}")
+        assert not any(key.startswith("arrival") for key in card.facts)
+        for language, text in (("en", card.text_en), ("fr", card.text_fr)):
+            rest = text.replace(MARITIME_DEPARTURE[language], "")
+            assert "2027" not in rest and "2028" not in rest
+
+
 def test_conservation_cards_match_the_vendored_projects(knowledge):
     plan = load_expedition()
     seen: set[str] = set()
@@ -139,11 +153,15 @@ def test_every_spoken_sentence_frames_p0_3_numbers(knowledge):
 
 def test_departure_crew_and_film_use_the_official_wording(knowledge):
     departure = knowledge.passage("official-departure")
-    assert "15 May 2027" in departure.text_en
-    assert "2027-05-15" in departure.text_en
-    assert "real departure" in departure.text_en
-    assert "15 mai 2027" in departure.text_fr
-    assert "départ réel" in departure.text_fr
+    assert departure.title_en == "Planned departure"
+    assert departure.title_fr == "Départ envisagé"
+    assert departure.text_en == "Departure is envisaged from 15 May 2027, once the boat is financed."
+    assert departure.text_fr == (
+        "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé."
+    )
+    port = knowledge.passage("stop-la-rochelle")
+    assert port.text_en == departure.text_en.replace("Departure", "Departure from La Rochelle")
+    assert port.text_fr == departure.text_fr.replace("départ", "départ de La Rochelle")
     assert "2026" not in departure.text_en
     assert "39384" not in departure.text_en
     crew = knowledge.passage("official-crew")
@@ -155,13 +173,15 @@ def test_departure_crew_and_film_use_the_official_wording(knowledge):
     assert "not the real departure" in film.text_en
     assert "simulation virtuelle de 2026" in film.text_fr
     assert "pas le vrai départ" in film.text_fr
-    assert "15 May 2027" in film.text_en
+    assert departure.text_en in film.text_en
+    assert departure.text_fr in film.text_fr
     assert "38747" not in film.text_en + film.text_fr
     assert "39384" not in film.text_en + film.text_fr
     deadline = knowledge.passage("hackathon-deadline")
     assert "25 January 2027" in deadline.text_en
     assert "not the departure" in deadline.text_en
-    assert "15 May 2027" in deadline.text_en
+    assert deadline.text_en.endswith(departure.text_en)
+    assert deadline.text_fr.endswith(departure.text_fr)
     assert "25 janvier 2027" in deadline.text_fr
     assert "n'est pas le départ" in deadline.text_fr
 

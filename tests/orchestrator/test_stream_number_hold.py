@@ -54,9 +54,8 @@ def test_nineteen_metres_is_blocked_unless_a_metre_fact_says_so() -> None:
         assert "fifteen" not in result.text.casefold()
         assert "nineteen" not in result.text.casefold()
 
-    kept = guard_spoken_reply("The departure is 15 May 2027.", facts, lang="en")
-    assert kept.used_fallback is False
-    assert kept.text == "The departure is 15 May 2027."
+    rejected = guard_spoken_reply("The departure is 15 May 2027.", facts, lang="en")
+    assert rejected.used_fallback is True
     miles = guard_spoken_reply("The leg is 19 nautical miles.", facts, lang="en")
     assert miles.used_fallback is False
     assert miles.text == "The leg is 19 nautical miles."
@@ -90,8 +89,11 @@ async def test_split_digits_of_a_blocked_length_never_reach_the_sink() -> None:
 
 @pytest.mark.asyncio
 async def test_split_allowed_date_is_spoken_as_a_whole_number() -> None:
-    heard = await _speak(["The departure is ", "1", "5 May 2027."])
-    assert "15 May 2027" in "".join(heard)
+    rejected = await _speak(["The departure is ", "1", "5 May 2027."])
+    assert "15 May" not in "".join(rejected)
+    heard = await _speak(["Departure is envisaged from ", "1", "5 May 2027, ", "once the boat is financed."])
+    assert "15 May 2027, once the boat is financed." in "".join(heard)
+    assert all("15 May" not in piece or "financed" in piece for piece in heard)
     assert not any(piece.strip() in {"1", "5", "15"} for piece in heard)
 
     route = await _speak(["The official route is 38,", "747 nautical miles. ", "The crew is 6."])

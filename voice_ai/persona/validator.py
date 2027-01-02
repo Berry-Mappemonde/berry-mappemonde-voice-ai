@@ -11,12 +11,10 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from voice_ai.offline_pack.facts import unsafe_departure
 from voice_ai.persona.bible import (
     CATEGORIES,
     CREW_COUNT,
-    DEPARTURE_DAY,
-    DEPARTURE_MONTH,
-    DEPARTURE_YEAR,
     ROUTE_NM,
     SIMULATED_APPROACH_NM,
     CharacterBible,
@@ -24,7 +22,6 @@ from voice_ai.persona.bible import (
 )
 from voice_ai.persona.prompts import normalize_language
 
-_OFFICIAL_DATE = (DEPARTURE_YEAR, DEPARTURE_MONTH, DEPARTURE_DAY)
 _LARGE = 10000
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
@@ -41,10 +38,6 @@ _PAN = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u202f-]?){13,19}(?!\d)")
 _INSTRUMENT = re.compile(r"\b(?:cvv|cvc|iban|cryptogramme)\b")
 _TODAY_EN = re.compile(r"\btoday,?\s+the boat is\b")
 _TODAY_FR = re.compile(r"\baujourd'hui,?\s+le bateau est\b")
-_DEPARTURE_CLAIM = re.compile(
-    r"\b(?:official departure|departure is|departure date|leaves on|sets sail on|"
-    r"depart officiel|date de depart|le depart est|part le)\b"
-)
 _CREW_CLAIM = re.compile(
     r"\b(?:crew|equipage)\s+(?:of|is|counts|numbers|de|compte)\s+"
     r"(?P<count>\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
@@ -276,7 +269,8 @@ class PersonaConsistencyValidator:
         breaks: list[CharacterBreak] = []
         breaks.extend(_distance_breaks(sentence, folded))
         breaks.extend(_crew_breaks(folded))
-        breaks.extend(_departure_breaks(folded))
+        if unsafe_departure(sentence):
+            breaks.append(CharacterBreak("departure_date", "departure must remain conditional"))
         if re.search(r"\b2026\b", folded) and not _simulation_frame(folded):
             breaks.append(
                 CharacterBreak("film_not_simulation", "2026 is not framed as the virtual simulation")
@@ -386,39 +380,6 @@ def _crew_breaks(folded: str) -> list[CharacterBreak]:
         if count != CREW_COUNT:
             breaks.append(CharacterBreak("crew_count", f"crew count {count} is not {CREW_COUNT}"))
     return breaks
-
-
-def _departure_breaks(folded: str) -> list[CharacterBreak]:
-    if _DEPARTURE_CLAIM.search(folded) is None:
-        return []
-    found = _dates(folded)
-    if not found or any(item != _OFFICIAL_DATE for item in found):
-        return [
-            CharacterBreak(
-                "departure_date",
-                "departure is not 15 May 2027 / 2027-05-15",
-            )
-        ]
-    return []
-
-
-def _dates(folded: str) -> list[tuple[int, int, int]]:
-    found: list[tuple[int, int, int]] = []
-    for year, month, day in re.findall(r"\b(\d{4})-(\d{2})-(\d{2})\b", folded):
-        found.append((int(year), int(month), int(day)))
-    for day, year in re.findall(r"\b(\d{1,2})\s+may\s+(\d{4})\b", folded):
-        found.append((int(year), 5, int(day)))
-    for day, year in re.findall(r"\b(\d{1,2})\s+mai\s+(\d{4})\b", folded):
-        found.append((int(year), 5, int(day)))
-    for day, year in re.findall(r"\bmay\s+(\d{1,2}),?\s+(\d{4})\b", folded):
-        found.append((int(year), 5, int(day)))
-    for first, second, year in re.findall(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", folded):
-        left, right, full = int(first), int(second), int(year)
-        if 1 <= right <= 12 and 1 <= left <= 31:
-            found.append((full, right, left))
-        if 1 <= left <= 12 and 1 <= right <= 31 and (left, right) != (right, left):
-            found.append((full, left, right))
-    return found
 
 
 def _payment_breaks(folded: str, category: str | None) -> list[CharacterBreak]:

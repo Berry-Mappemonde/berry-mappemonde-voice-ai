@@ -44,7 +44,7 @@ SUBMITTED_URLS: tuple[str, ...] = (
 
 CATALOG_SOURCE = '''\
 """Official figures are fixed: the route is 38747 nautical miles, the crew is 6,
-and departure is 15 May 2027. The 2026 virtual simulation is a different sum.
+and the planning reference is 15 May 2027. The 2026 virtual simulation is a different sum.
 """
 
 ROUTE_NM = 38747
@@ -60,12 +60,14 @@ PROMPTS_SOURCE = '''\
 """Captain prompts."""
 
 CAPTAIN_SYSTEM_EN = """
-The official expedition leaves on 15 May 2027, covers 38747 nautical miles, and has a crew of 6.
+Departure is envisaged from 15 May 2027, once the boat is financed.
+The official expedition covers 38747 nautical miles and has a crew of 6.
 The embedded film is the 2026 virtual simulation.
 """.strip()
 
 CAPTAIN_SYSTEM_FR = """
-L'expédition officielle part le 15 mai 2027, couvre 38747 milles nautiques,
+Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé.
+L'expédition officielle couvre 38747 milles nautiques
 et compte un équipage de 6 personnes.
 Le film intégré est la simulation virtuelle de 2026.
 """.strip()
@@ -74,7 +76,7 @@ Le film intégré est la simulation virtuelle de 2026.
 FRAMING_SOURCE = '''\
 """Speak the embedded film as the 2026 virtual simulation.
 
-The official departure is 15 May 2027.
+The planning reference is 15 May 2027.
 """
 '''
 

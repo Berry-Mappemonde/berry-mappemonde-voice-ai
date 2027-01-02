@@ -72,7 +72,8 @@ from voice_ai.persona import (
     is_money_request,
     system_prompt,
 )
-from voice_ai.persona.guard import guard_spoken_reply, verified_expedition_facts
+from voice_ai.persona.dates import asks_when
+from voice_ai.persona.guard import departure_answer, guard_spoken_reply, verified_expedition_facts
 from voice_ai.persona.prompts import normalize_language
 from voice_ai.persona.stream_hold import releasable_prefix
 from voice_ai.resilience import (
@@ -318,7 +319,7 @@ _GROUNDING_K = 3
 _GROUNDING_LEAD = {
     "en": (
         "Offline logbook passages follow. Speak a figure only when it appears "
-        "there or in the official record: departure 15 May 2027, route 38747 "
+        "there or in the official record. Keep the full conditional departure sentence. Route 38747 "
         "nautical miles, 20 legs, crew of 6. The first and the last leg go by road "
         "between Saint-Maur and La Rochelle. The embedded NAVIGUIDE film is the "
         "2026 virtual simulation. 39384 nautical miles is the simulated approach "
@@ -326,7 +327,7 @@ _GROUNDING_LEAD = {
     ),
     "fr": (
         "Des passages du journal hors ligne suivent. Ne cite un chiffre que s'il "
-        "y figure ou dans le dossier officiel : départ le 15 mai 2027, route de "
+        "y figure ou dans le dossier officiel. Garde toute la condition du départ. Route de "
         "38747 milles nautiques, 20 étapes, équipage de 6. La première et la "
         "dernière étape se font par la route entre Saint-Maur et La Rochelle. "
         "Le film NAVIGUIDE intégré est la simulation virtuelle de 2026. 39384 "
@@ -716,6 +717,8 @@ class CaptainOrchestrator:
                 self.select_story_duration(duration)
             draft = self._narration_ack()
             draft.story_duration = duration
+        elif (planned := departure_answer(text, self.language)) is not None:
+            draft = self._logbook_answer(planned)
         elif (tool := select_tool(text)) is not None:
             draft = self._answer_with_tool(tool, text)
         elif (
@@ -1128,10 +1131,12 @@ class CaptainOrchestrator:
         )
 
     def _unavailable(self) -> _Draft:
-        spoken = _UNAVAILABLE_REPLY[self.language]
+        logger.info("caller asked for data that is not in the logbook")
+        return self._logbook_answer(_UNAVAILABLE_REPLY[self.language])
+
+    def _logbook_answer(self, spoken: str) -> _Draft:
         guard = guard_spoken_reply(spoken, verified_expedition_facts(), lang=self.language)
         transparency = _mark(guard.text, source="logbook", model=None, engine="logbook")
-        logger.info("caller asked for data that is not in the logbook")
         return _Draft(
             text=guard.text,
             guard=guard,
@@ -1263,6 +1268,9 @@ class CaptainOrchestrator:
         sent = ""
         accepted = ""
         spoken_facts = facts if facts is not None else verified_expedition_facts()
+        # A refused date takes its sentence with it. When the question is about
+        # time, wait for whole sentences, so the caller never hears half of one.
+        whole_sentences = asks_when(text)
         stream = self.fallback.stream(
             system=system if system is not None else system_prompt(self.language),
             user=text,
@@ -1284,7 +1292,7 @@ class CaptainOrchestrator:
                 # figure, and the sentence that contains it, until a following
                 # word closes it or the stream ends. ``SpeechBuffer`` still
                 # holds a word or a figure for TTS after this gate.
-                candidate = releasable_prefix(raw_so_far)
+                candidate = releasable_prefix(raw_so_far, whole_sentences=whole_sentences)
                 if len(candidate) <= len(accepted):
                     continue
                 guarded_now = guard_spoken_reply(

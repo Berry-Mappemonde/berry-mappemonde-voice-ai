@@ -120,7 +120,7 @@ def test_english_three_question_flow() -> None:
     assert welcome.phase == "question"
     assert welcome.question_index == 0
     assert welcome.score == 0
-    assert "15 May 2027" in welcome.speech
+    assert "from 15 May 2027, once the boat is financed" in welcome.speech
     assert "school classes" in welcome.speech
     assert first.correct is True
     assert first.choice == "2"
@@ -138,7 +138,7 @@ def test_english_three_question_flow() -> None:
     assert summary.score == 3
     assert summary.question_id is None
     assert "Your score is 3 out of 3." in summary.speech
-    assert "The official expedition departs on 15 May 2027." in summary.speech
+    assert "Departure is envisaged from 15 May 2027, once the boat is financed." in summary.speech
     assert "The official route is 38747 nautical miles." in summary.speech
     assert "The crew is 6." in summary.speech
     assert "marine conservation" in summary.speech
@@ -154,7 +154,7 @@ def test_french_three_question_flow() -> None:
         _assert_turn_grounded(turn)
     welcome, first, second, summary = turns
     assert welcome.language == "fr"
-    assert "15 mai 2027" in welcome.speech
+    assert "à partir du 15 mai 2027, lorsque le bateau sera financé" in welcome.speech
     assert "classes" in welcome.speech
     assert first.correct is True and first.score == 1
     assert "38747 milles nautiques" in first.speech
@@ -163,7 +163,7 @@ def test_french_three_question_flow() -> None:
     assert summary.finished is True
     assert summary.score == 3
     assert "Votre score est 3 sur 3." in summary.speech
-    assert "L'expédition officielle part le 15 mai 2027." in summary.speech
+    assert "Le départ est envisagé à partir du 15 mai 2027, lorsque le bateau sera financé." in summary.speech
     assert "La route officielle fait 38747 milles nautiques." in summary.speech
     assert "L'équipage compte 6 personnes." in summary.speech
     assert "conservation marine" in summary.speech
@@ -194,7 +194,10 @@ def test_french_three_question_flow() -> None:
         ("departure", "15 May two thousand twenty seven", "2"),
         ("departure", "2026", "3"),
         ("departure", "the 2026 virtual simulation", "3"),
-        ("departure", "still open", "1"),
+        ("departure", "no date has been proposed", "1"),
+        ("departure", "aucune date proposée", "1"),
+        ("departure", "once the boat is financed", "2"),
+        ("departure", "lorsque le bateau sera financé", "2"),
         ("departure", "6", None),
         ("route", "3", "3"),
         ("route", "38747", "3"),
@@ -231,7 +234,7 @@ def test_wrong_keypad_and_keywords_keep_the_official_facts() -> None:
     assert first.correct is False
     assert first.score == 0
     assert first.choice == "1"
-    assert "15 May 2027" in first.speech
+    assert "from 15 May 2027, once the boat is financed" in first.speech
     assert "virtual simulation" in first.speech
     _assert_turn_grounded(first)
     route = engine.answer(caller, "coastal")
@@ -274,7 +277,7 @@ def test_2026_answer_is_the_virtual_simulation() -> None:
     turn = engine.answer(caller, "2026")
     assert turn.correct is False
     assert turn.choice == "3"
-    assert "15 mai 2027" in turn.speech
+    assert "à partir du 15 mai 2027, lorsque le bateau sera financé" in turn.speech
     assert "simulation virtuelle" in turn.speech
     assert "mai 2026" not in turn.speech
     _assert_turn_grounded(turn)

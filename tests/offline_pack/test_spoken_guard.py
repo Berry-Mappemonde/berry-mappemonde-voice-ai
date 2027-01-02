@@ -51,7 +51,7 @@ def test_invented_and_unframed_figures_are_dropped(retriever):
     departure = retriever.retrieve("official departure date", k=1, language="en")
     kept, dropped = filter_numbers("The real departure is in 2026.", departure.facts, spelled=True)
     assert kept == "" and dropped == 1
-    kept, dropped = filter_numbers("The official departure is 15 May 2027.", departure.facts)
+    kept, dropped = filter_numbers(departure.passages[0].text, departure.facts)
     assert dropped == 0 and "2027" in kept
     kept, dropped = filter_numbers(
         "The simulation sum is 39384 nautical miles.",

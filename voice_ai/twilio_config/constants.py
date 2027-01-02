@@ -2,15 +2,17 @@
 
 Nothing in this module is a live credential. Hosts use the reserved
 ``.invalid`` TLD so they cannot be resolved. The official expedition figures
-match the P0-3 record: departure on 15 May 2027, 38747 nautical miles, crew
+include a conditional departure, 38747 nautical miles and a crew
 of 6. The 2026 NAVIGUIDE film is a virtual simulation.
 """
 
 from __future__ import annotations
 
-DEPARTURE_DATE = "2027-05-15"
-DEPARTURE_SPOKEN_EN = "15 May 2027"
-DEPARTURE_SPOKEN_FR = "15 mai 2027"
+from voice_ai.offline_pack.facts import DEPARTURE, OFFICIAL_DEPARTURE_DATE
+
+DEPARTURE_DATE = OFFICIAL_DEPARTURE_DATE
+DEPARTURE_SPOKEN_EN = DEPARTURE["en"]
+DEPARTURE_SPOKEN_FR = DEPARTURE["fr"]
 ROUTE_NM = 38747
 ROUTE_NM_DISPLAY = "38,747"
 CREW = 6
@@ -51,7 +53,7 @@ FORBIDDEN_DOMAINS = (
 
 REQUIRED_SPOKEN_EN = (
     "this is an ai voice",
-    "15 may 2027",
+    DEPARTURE_SPOKEN_EN,
     "38747 nautical miles",
     "crew of 6",
     "2026",
@@ -59,7 +61,7 @@ REQUIRED_SPOKEN_EN = (
 )
 REQUIRED_SPOKEN_FR = (
     "voix artificielle",
-    "15 mai 2027",
+    DEPARTURE_SPOKEN_FR,
     "38747 milles nautiques",
     "équipage de 6",
     "2026",
