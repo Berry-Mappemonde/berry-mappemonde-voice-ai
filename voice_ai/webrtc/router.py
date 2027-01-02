@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from voice_ai.app.twiml import call_parameters, call_seconds
+from voice_ai.webrtc.membership import MEMBERSHIP_URL
 from voice_ai.webrtc.token import sign_voice_token, voice_token_ttl
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,9 @@ def create_webrtc_router(
     if _setting("WEBRTC_ENABLED").casefold() not in {"1", "true", "yes"}:
         return router
 
-    page = _PAGE_PATH.read_text(encoding="utf-8")
+    page = _PAGE_PATH.read_text(encoding="utf-8").replace(
+        "__MEMBERSHIP_URL__", html.escape(MEMBERSHIP_URL, quote=True)
+    )
     allowed_origins = {
         origin
         for value in _setting("WEBRTC_ALLOWED_ORIGINS").split(",")

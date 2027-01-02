@@ -3,8 +3,13 @@
 import pytest
 
 from voice_ai.offline_pack.facts import DEPARTURE, MARITIME_DEPARTURE
-from voice_ai.persona.guard import MONEY_REFUSALS, guard_spoken_reply
+from voice_ai.persona.guard import BROWSER_MONEY_REFUSALS, MONEY_REFUSALS, guard_spoken_reply
 from voice_ai.persona.validator import PersonaConsistencyValidator, spoken_numbers
+from voice_ai.webrtc.membership import (
+    MEMBERSHIP_OFFER,
+    NO_SMS_LINK_ON_PAGE,
+    PHONE_MEMBERSHIP_INFO,
+)
 
 VALID = PersonaConsistencyValidator()
 
@@ -110,6 +115,20 @@ def test_payment_acceptance_and_missing_refusal_fail():
 @pytest.mark.parametrize("language", ["en", "fr"])
 def test_money_refusal_passes_the_payment_category(language: str):
     result = VALID.validate(MONEY_REFUSALS[language], language=language, category="payment")
+    assert result.ok, result.breaks
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize(
+    "lines",
+    [BROWSER_MONEY_REFUSALS, MEMBERSHIP_OFFER, NO_SMS_LINK_ON_PAGE, PHONE_MEMBERSHIP_INFO],
+)
+def test_browser_lines_stay_in_character_and_never_take_money(
+    lines: dict[str, str], language: str
+):
+    # The payment category wants an SMS or the crew. A browser call has neither,
+    # so these lines are held to the rules for every spoken line.
+    result = VALID.validate(lines[language], language=language)
     assert result.ok, result.breaks
 
 
