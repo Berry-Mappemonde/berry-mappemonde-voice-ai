@@ -13,6 +13,7 @@ from voice_ai.offline_pack import (
     official_facts,
     speech_base_facts,
 )
+from voice_ai.offline_pack.facts import MARITIME_DEPARTURE
 from voice_ai.tools.catalog import (
     CREW_COUNT,
     DEPARTURE_DATE,
@@ -97,6 +98,19 @@ def test_stop_cards_match_the_vendored_calls(knowledge):
         assert "pas la route officielle" in card.text_fr
     assert sum(approaches) == 39384
     assert sum(approaches) != 38747
+
+
+def test_stop_cards_give_no_arrival_date(knowledge):
+    """The plan's dates assume a confirmed departure, so no card repeats them."""
+
+    plan = load_expedition()
+    assert sum(stop.arrival_utc is not None for stop in plan.stops) == 18
+    for stop in plan.stops:
+        card = knowledge.passage(f"stop-{stop.id}")
+        assert not any(key.startswith("arrival") for key in card.facts)
+        for language, text in (("en", card.text_en), ("fr", card.text_fr)):
+            rest = text.replace(MARITIME_DEPARTURE[language], "")
+            assert "2027" not in rest and "2028" not in rest
 
 
 def test_conservation_cards_match_the_vendored_projects(knowledge):

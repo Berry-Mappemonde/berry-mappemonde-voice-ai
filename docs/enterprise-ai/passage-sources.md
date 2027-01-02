@@ -5,11 +5,13 @@ Seven are about the association and have [their own note](association-sources.md
 This page covers the other 53. The date is that of the passage text. It conveys
 no editorial approval. Update it when the text changes.
 
-- 49 records carry the Git author date 2026-12-02, from
+- 31 records carry the Git author date 2026-12-02, from
   `b2cafd9fa0a794baa5bbd25c053c5d0d9091ba4d`.
 - Four records were corrected on 2026-12-27 so that the departure stays
   conditional: `official-departure`, `stop-la-rochelle`, `film-simulation` and
   `hackathon-deadline`. The first two have a source and are validated.
+- The 18 calls after La Rochelle were revised on 2026-12-28. They give no
+  arrival date, because the plan's dates assume a confirmed departure.
 
 The other 51 records are drafts. No record is superseded.
 
@@ -21,7 +23,7 @@ The fragment selects a field or a group by stable identifier.
 
 | Selector | Records | Evidence |
 | --- | ---: | --- |
-| `#stops/id=<id>` | 19 | One call and its recorded attributes |
+| `#stops/id=<id>` | 19 | One call and its recorded attributes, except its arrival date |
 | `#projects/stop_id=<id>` | 9 | Projects grouped by approach, with names and distances |
 | `#stops` | 1 | Ordered calls for the overview |
 | `#boat`, `#crew_count`, `#route_nm`, `#departure_date` | 4 | The primary field for each card, with vessel type and simulation figures in the same plan |
