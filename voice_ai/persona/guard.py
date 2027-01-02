@@ -188,10 +188,11 @@ _PLAIN_WORDS: tuple[tuple[re.Pattern[str], str], ...] = (
             r"thanks|thank you|captain|(?:(?:can|could|would) you )?(?:tell|give) me|do you know|"
             r"i (?:would like|d like|want|wanted) to know|(?:what|which) (?:is|s|about)|"
             r"(?:plan|planning|going|hope|hoping|expect|expecting) to"
-            r"(?= (?:leave|depart|sail|set|cast)\b)|"
+            r"(?= (?:leave|depart|sail|set|cast|start|begin)\b)|"
             r"bonjour|bonsoir|allo|pardon|excusez moi|merci|capitaine|s il (?:vous|te) plait|"
             r"(?:pouvez vous |pourriez vous |peux tu )?(?:me dire|me donner|dites moi|donnez moi)|"
-            r"savez vous|(?:je (?:voudrais|veux|voulais)|j aimerais) (?:savoir|connaitre))\b"
+            r"savez vous|connaissez vous|vous connaissez|"
+            r"(?:je (?:voudrais|veux|voulais)|j aimerais) (?:savoir|connaitre))\b"
         ),
         " ",
     ),
@@ -223,6 +224,58 @@ _PLAIN_WORDS: tuple[tuple[re.Pattern[str], str], ...] = (
         " when ",
     ),
 )
+# The same questions in other words: a final date is a confirmed one, and a boat
+# that is at sea has left.
+_OTHER_WORDS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:final|firm|definite|definitive) (?=date\b|departure\b)"), ""),
+    (
+        re.compile(
+            r"\b(date|depart(?:ure)?)((?: \w+){0,3}) (?:finale?|firm|definite|definitive|settled|"
+            r"decided|chosen|announced|known|locked(?: in)?|set in stone|"
+            r"definitif|ferme|arretee?|decidee?|choisie?|annoncee?|connue?)\b"
+        ),
+        r"\1\2 confirmed",
+    ),
+    (
+        re.compile(
+            r"\b(?:are|is|re|s|etes|es|est|sommes)((?: \w+){0,3}) "
+            r"(?:at sea|under ?way|on your way|on the water|en (?:pleine )?mer|sur l eau)\b"
+        ),
+        r"have\1 left",
+    ),
+    (re.compile(r"\b(?:etes|es)((?: \w+){0,2}) en route\b"), r"have\1 left"),
+    (re.compile(r"\bbe (?:at sea|under ?way)\b"), "sail"),
+    (re.compile(r"\b(?:serez|sera|seront)((?: \w+){0,3}) en (?:pleine )?mer\b"), r"partez\1"),
+)
+# The voyage starts when the boat leaves. "Start the story" names no voyage.
+_VOYAGE = re.compile(r"\b(?:expedition|voyage|journey|trip|adventure|aventure)\b")
+_VOYAGE_WORDS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:start|starting|beginning|debut) (?=(?:date|of|de|du)\b)"), "departure "),
+    (re.compile(r"\b(?:started|begun)\b"), "sailed"),
+    (
+        re.compile(
+            r"\b((?:a|as|avez|est) (?:t )?(?:(?:il|elle|vous|tu|on) )?"
+            r"(?:(?:deja|bien|vraiment|enfin|officiellement) )*)(?:commence|debute|demarre)\b"
+        ),
+        r"\1parti",
+    ),
+    (
+        re.compile(
+            r"\b(?:start(?:s|ing)?|begin(?:s|ning)?|commence(?:r|z|ra|nt)?|"
+            r"debut(?:e|er|era|ent)|demarre(?:r|ra)?)\b"
+        ),
+        "sail",
+    ),
+    (re.compile(r"\best((?: \w+){0,2}) en cours\b"), r"have\1 left"),
+    # "When is the voyage?" and nothing else.
+    (
+        re.compile(
+            r"^(?=.*\bwhen\b)(?:(?:when|is|s|will|be|c|est|ce|sera|pour|the|your|le|la|l|votre|"
+            r"expedition|voyage|journey|trip|adventure|aventure)(?: |$))+$"
+        ),
+        r"departure \g<0>",
+    ),
+)
 # The rule takes a turn only when every remaining word is on this list. A word
 # about a message, another stop, a partner or a passenger is not on it, so that
 # turn keeps its usual route: the crew note, the stop card or the model.
@@ -232,8 +285,8 @@ leave leaves leaving left sail sails sailing sailed set setting cast casting off
 financed funded financing funding fully secured complete confirmed enough
 do does did is are was will can could has have had been be get got s re ve ll
 you your we our they it the a any all or and not so then in on at for of to
-boat ship catamaran crew expedition voyage journey trip berry mappemonde
-la rochelle saint maur france yet already still now really actually finally
+boat ship catamaran crew expedition voyage journey trip adventure aventure berry mappemonde
+la rochelle saint maur france yet already still now currently really actually finally
 exact exactly officially official planned scheduled fixed certain sure right next
 partez partiez pars part partir partirez partira partons partirons parti partie partis parties
 appareillez appareiller appareille larguez larguer largue amarres levez lever leve ancre
@@ -244,7 +297,7 @@ ce c qu que quel quelle quoi vous tu on nous il elle votre vos ton notre
 de du d le l les un une en au t y si et ou pour
 bateau navire equipage mer alors donc pas non oui deja bien vraiment toujours encore enfin
 tout exacte exactement officiel officielle officiellement prevu prevue fixe fixee sur certaine
-maintenant entierement
+maintenant actuellement entierement
 """
 _PLAN_WORDS = frozenset(_PLAN_VOCABULARY.split())
 _FINANCING = re.compile(r"\b(?:financed|funded|financing|funding|finance(?:e|s|ment)?)\b")
@@ -260,6 +313,12 @@ _NOT_THE_PLAN = re.compile(
     r"\b(?:(?:leav(?:e|es|ing)|left|quitte\w*)(?: vous| t il| t elle)? (?:the|your|le|l|votre) "
     r"(?:boat|ship|catamaran|crew|expedition|bateau|navire|equipage)|"
     r"get the crew|c est (?:bien )?parti)\b"
+)
+# "Sailing to France" is the way back. From Saint-Maur to La Rochelle is not.
+_HOMEWARD = re.compile(
+    r"(?:(?<!rochelle )(?<!maur )(?<!france )\b(?:to|for|pour)|"
+    r"\b(?:pars|part(?:ez|iez|ir|irez|ira|ons|irons)?)(?: (?:vous|tu|on|t il|t elle))? (?:a|en)) "
+    r"(?:la )?(?:france|rochelle|saint maur)\b"
 )
 _HAS_LEFT = re.compile(
     r"\b(?:(?:has|have|ve) (?!to\b).*(?:left|departed|sailed|set sail|(?:set|cast) off)|"
@@ -296,6 +355,8 @@ def departure_answer(text: str, language: str) -> str | None:
     for pattern, plain in _PLAIN_WORDS:
         words = pattern.sub(plain, words)
     words = " ".join(words.split())
+    for pattern, plain in _OTHER_WORDS + (_VOYAGE_WORDS if _VOYAGE.search(words) else ()):
+        words = pattern.sub(plain, words)
     if not _PLAN_WORDS.issuperset(words.split()) or _NOT_THE_PLAN.search(words):
         return None
     lang = normalize_language(language)
@@ -314,7 +375,7 @@ def departure_answer(text: str, language: str) -> str | None:
             "fr": "Je n’ai pas de confirmation du départ. Nous sommes en simulation.",
         }[lang]
     asks_date = _ASKS_DATE.search(words) or _ASKS_IF_LEAVING.search(words)
-    if leaving and not asks_place and asks_date:
+    if leaving and not asks_place and asks_date and not _HOMEWARD.search(words):
         return f"{DATE_UNSET[lang]} {DEPARTURE[lang]}"
     return None
 
