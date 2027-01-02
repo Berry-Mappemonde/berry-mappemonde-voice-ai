@@ -11,9 +11,11 @@ from starlette.testclient import TestClient
 from tests.orchestrator.conftest import AUTH_TOKEN, PUBLIC_BASE_URL
 from voice_ai.app.signatures import compute_signature
 from voice_ai.app.twiml import (
+    LANGUAGE_MENU_OPTIONS,
     MENU_OPTIONS_EN,
     MENU_OPTIONS_FR,
     WELCOME_GREETING,
+    WELCOME_LANGUAGE_MENU,
     WELCOME_MENU_EN,
     WELCOME_MENU_FR,
     captain_twiml_problems,
@@ -21,9 +23,14 @@ from voice_ai.app.twiml import (
 )
 from voice_ai.cost_guard.usage import CallUsage
 from voice_ai.orchestrator import CaptainOrchestrator, create_captain_app
-from voice_ai.orchestrator.holding import INTRODUCTIONS
+from voice_ai.orchestrator.holding import CONTINUATION, INTRODUCTIONS
 from voice_ai.orchestrator.relay import CaptainRelaySession, CrewTransfer, RelayReconnect
-from voice_ai.orchestrator.routing import menu_names_story, menu_selects_story, opens_in_french
+from voice_ai.orchestrator.routing import (
+    menu_names_story,
+    menu_selects_story,
+    opens_in_english,
+    opens_in_french,
+)
 
 _CALLER = "+15550001111"
 _MENU_NUMBER = "+15550003333"
@@ -94,10 +101,11 @@ def test_pstn_twiml_without_mode_shows_menu_greeting(client):
     response = client.post("/twiml", data=FORM_PSTN, headers={"X-Twilio-Signature": SIGNATURE_PSTN})
     assert response.status_code == 200
     relay = response.text.split('welcomeGreeting="', 1)[1].split('"', 1)[0]
-    # Should contain menu options (case-insensitive)
+    assert relay == WELCOME_LANGUAGE_MENU
     relay_lower = relay.lower()
-    assert "press 1" in relay_lower and "speak" in relay_lower
-    assert "press 2" in relay_lower or "appuyez sur 2" in relay_lower
+    assert relay_lower.index("press 1") < relay_lower.index("appuyez sur le 2")
+    assert "press 2" not in relay_lower
+    assert "tapez 3" not in relay_lower
 
 
 def test_pstn_twiml_with_mode_chat_shows_direct_greeting(client):
@@ -165,7 +173,7 @@ async def test_pstn_setup_without_mode_waits_for_dtmf_or_voice(orchestrator: Cap
 
 @pytest.mark.asyncio
 async def test_pstn_dtmf_1_selects_chat_mode(orchestrator: CaptainOrchestrator):
-    """DTMF 1 selects chat mode and sends availability prompt."""
+    """Step 1 key 1 picks English, then step 2 key 1 selects chat."""
     session = CaptainRelaySession(orchestrator)
     socket = _ListSocket()
     try:
@@ -173,18 +181,26 @@ async def test_pstn_dtmf_1_selects_chat_mode(orchestrator: CaptainOrchestrator):
             socket,
             _pstn_setup(),
         )
+        assert session.chosen_language is None and session._menu_step == 1
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
-        # Should have sent an availability prompt
+        assert session.language == session.chosen_language == "en-US"
+        assert session._welcome_menu and session._menu_step == 2
+        assert session.preferences.get("menu_step") == "2"
+        assert "mode" not in session.preferences
+        assert _spoken(socket.sent).endswith(f"Welcome aboard. {MENU_OPTIONS_EN}")
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
+        assert session._welcome_menu is False
         assert session.preferences.get("mode") == "chat"
+        assert "menu_step" not in session.preferences
         spoken = _spoken(socket.sent)
-        assert "listening" in spoken.lower() or "écoute" in spoken.lower()
+        assert spoken.endswith("I'm listening. What would you like to know?")
     finally:
         await session.aclose()
 
 
 @pytest.mark.asyncio
 async def test_pstn_dtmf_2_selects_story_mode(orchestrator: CaptainOrchestrator):
-    """DTMF 2 selects story mode and starts narration."""
+    """Step 1 key 2 picks French, then step 2 key 2 starts the French story."""
     session = CaptainRelaySession(orchestrator)
     socket = _ListSocket()
     try:
@@ -193,8 +209,13 @@ async def test_pstn_dtmf_2_selects_story_mode(orchestrator: CaptainOrchestrator)
             _pstn_setup(),
         )
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
-        # Should have started narration
+        assert session.language == session.chosen_language == "fr-FR"
+        assert session._welcome_menu and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"Bienvenue à bord. {MENU_OPTIONS_FR}")
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        assert session._welcome_menu is False
         assert session.preferences.get("mode") == "story"
+        assert orchestrator.narration.language == "fr"
         assert session._stream_task is not None
         assert not session._stream_task.done()
     finally:
@@ -429,8 +450,19 @@ def test_startup_names_an_invalid_menu_number_without_its_value(monkeypatch, set
     assert "506 555 0133" not in problems
 
 
+def test_language_menu_copy_is_exact_and_bilingual():
+    """Step 1 asks the language, English first, and offers no key 3."""
+    assert LANGUAGE_MENU_OPTIONS == (
+        "Do you want to talk in English? Press 1. "
+        "Vous voulez parler en français ? Appuyez sur le 2."
+    )
+    assert WELCOME_LANGUAGE_MENU == f"{WELCOME_GREETING} {LANGUAGE_MENU_OPTIONS}"
+    for line in (LANGUAGE_MENU_OPTIONS, WELCOME_MENU_EN, WELCOME_MENU_FR):
+        assert "3" not in line
+
+
 def test_welcome_menu_copy_names_the_bare_story_words():
-    """The greetings tell the caller the words that select the story."""
+    """The step-2 greetings tell the caller the words that select the story."""
     assert "say story" in WELCOME_MENU_EN
     assert "dites récit" in WELCOME_MENU_FR
 
@@ -648,16 +680,16 @@ async def _say(session: CaptainRelaySession, socket: _ListSocket, text: str, lan
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("phrase", "lang", "menu_open"),
+    ("phrase", "lang", "menu_open", "has_turn"),
     [
-        ("Where is the boat?", "en-US", False),
-        ("En français, où est le bateau en ce moment ?", "fr-FR", False),
-        ("En français", "fr-FR", True),
-        ("How long is the story?", "en-US", True),
+        ("Where is the boat?", "en-US", False, True),
+        ("En français, où est le bateau en ce moment ?", "fr-FR", False, True),
+        ("En français", "fr-FR", True, False),
+        ("How long is the story?", "en-US", True, True),
     ],
 )
 async def test_spoken_menu_choice_survives_reconnect(
-    orchestrator: CaptainOrchestrator, phrase: str, lang: str, menu_open: bool
+    orchestrator: CaptainOrchestrator, phrase: str, lang: str, menu_open: bool, has_turn: bool
 ):
     """A new socket for the same call accepts 2 only if the menu was still open."""
     first = CaptainRelaySession(orchestrator.fork_call())
@@ -672,13 +704,20 @@ async def test_spoken_menu_choice_survives_reconnect(
 
     now = asyncio.get_running_loop().time()
     reconnect = RelayReconnect(
-        first.call_id, first.preferences, deadline_at=now + 60, expires_at=now + 30
+        first.call_id,
+        first.preferences,
+        deadline_at=now + 60,
+        expires_at=now + 30,
+        chosen_language=first.chosen_language,
     )
     resumed = CaptainRelaySession(orchestrator.fork_call(), reconnect=reconnect)
     socket = _ListSocket()
     try:
         await resumed.on_message(socket, _pstn_setup(connectionType="reconnect"))
-        assert resumed.history[0]["content"] == phrase
+        if has_turn:
+            assert resumed.history[0]["content"] == phrase
+        else:
+            assert resumed.history == []
         assert resumed.language == lang
         assert resumed.preferences is not None
         assert resumed._welcome_menu is menu_open
@@ -799,7 +838,7 @@ async def test_options_after_a_money_refusal_can_be_interrupted(orchestrator: Ca
 
 @pytest.mark.asyncio
 async def test_crew_transfer_does_not_repeat_the_options(
-    orchestrator: CaptainOrchestrator, monkeypatch
+    orchestrator: CaptainOrchestrator, quick_reprompt, monkeypatch
 ):
     """The call is leaving for the crew, so nothing may follow the announcement."""
     monkeypatch.setattr("voice_ai.orchestrator.relay._CREW_ANNOUNCEMENT_SECONDS", 0.0)
@@ -816,7 +855,10 @@ async def test_crew_transfer_does_not_repeat_the_options(
         await _say(session, socket, "I want to talk to the crew about the story", "en-US")
         assert session.transfer_sent is True
         assert session._welcome_menu is False
+        assert session._input_timer is None
         assert MENU_OPTIONS_EN not in _spoken(socket.sent)
+        await asyncio.sleep(0.05)
+        assert _REPEAT_EN not in _spoken(socket.sent)
     finally:
         for transfer in transfers.values():
             transfer.expiry_timer.cancel()
@@ -830,12 +872,18 @@ def test_phone_greeting_listens_in_both_languages(client):
     relay = ElementTree.fromstring(response.content).find("./Connect/ConversationRelay")
     assert relay.get("welcomeGreeting") == (
         "Captain speaking. I am an AI, and this call is transcribed. "
-        "Welcome aboard Berry-Mappemonde. Speak or press 1 to chat, or say story or press 2. "
-        "Pour parler au Captain en français, tapez 3."
+        "Welcome aboard Berry-Mappemonde. "
+        "Do you want to talk in English? Press 1. "
+        "Vous voulez parler en français ? Appuyez sur le 2."
     )
     assert relay.get("transcriptionLanguage") == "multi"
     assert relay.get("reportInputDuringAgentSpeech") == "any"
     assert relay.find("Language[@code='fr-FR']").get("voice").startswith("capitaineFrancais01-")
+    assert WELCOME_MENU_EN == (
+        "Captain speaking. I am an AI, and this call is transcribed. "
+        "Welcome aboard Berry-Mappemonde. "
+        "Speak or press 1 to chat, or say story or press 2."
+    )
     assert WELCOME_MENU_FR == (
         "Le capitaine à l'appareil. Je suis une IA, et cet appel est transcrit. "
         "Bienvenue à bord de Berry-Mappemonde. "
@@ -844,32 +892,237 @@ def test_phone_greeting_listens_in_both_languages(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("choice", ["1", "2"])
-async def test_three_switches_voice_and_keeps_both_choices(orchestrator, fake_llm, choice):
+@pytest.mark.parametrize(
+    ("language_key", "lang", "welcome", "options"),
+    [
+        ("1", "en-US", "Welcome aboard.", MENU_OPTIONS_EN),
+        ("2", "fr-FR", "Bienvenue à bord.", MENU_OPTIONS_FR),
+    ],
+)
+@pytest.mark.parametrize(("choice", "mode"), [("1", "chat"), ("2", "story")])
+async def test_two_step_menu_dtmf_steps(
+    orchestrator, fake_llm, language_key, lang, welcome, options, choice, mode
+):
+    """Step 1 chooses the language, step 2 chooses chat or story."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": language_key}))
+        assert session.language == session.chosen_language == lang
+        assert session._welcome_menu and session._menu_step == 2
+        assert session.preferences.get("menu_step") == "2"
+        assert "mode" not in session.preferences
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        if lang == "fr-FR":
+            assert {"type": "language", "ttsLanguage": lang, "transcriptionLanguage": lang} in socket.sent
+        assert not fake_llm.calls
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": choice}))
+        assert session._welcome_menu is False
+        assert "menu_step" not in session.preferences
+        assert session.preferences.get("mode") == mode
+        if mode == "chat":
+            assert "I'm listening" in _spoken(socket.sent) if lang == "en-US" else "Je vous écoute" in _spoken(socket.sent)
+            assert session._stream_task is None
+            assert not fake_llm.calls
+        else:
+            assert orchestrator.narration.language == lang[:2]
+            assert session._stream_task is not None
+            assert not session._stream_task.done()
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_key_3_is_ignored_at_both_menu_steps(orchestrator):
+    """The old key 3 is gone: only 1 and 2 answer the menu."""
     session = CaptainRelaySession(orchestrator)
     socket = _ListSocket()
     try:
         await session.on_message(socket, _pstn_setup())
         await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
-        assert socket.sent[0] == {
-            "type": "language", "ttsLanguage": "fr-FR", "transcriptionLanguage": "fr-FR"
-        }
+        assert session._menu_step == 1 and session.chosen_language is None
+        assert session.language == "en-US"
+        assert "mode" not in session.preferences
+        sent = len(socket.sent)
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        assert session._menu_step == 2 and session.language == "fr-FR"
+        sent = len(socket.sent)
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
+        assert len(socket.sent) == sent
+        assert session._welcome_menu and session._menu_step == 2
+        assert "mode" not in session.preferences
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en-US", "fr-FR"])
+@pytest.mark.parametrize("word", ["english", "français"])
+async def test_single_language_word_switches_at_both_steps(
+    orchestrator, fake_llm, lang, word
+):
+    """A single language name switches the call and repeats the current step."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    target = "fr-FR" if word == "français" else "en-US"
+    welcome = "Bienvenue à bord." if target == "fr-FR" else "Welcome aboard."
+    options = MENU_OPTIONS_FR if target == "fr-FR" else MENU_OPTIONS_EN
+    try:
+        await session.on_message(
+            socket, _pstn_setup(customParameters={"lang": lang})
+        )
+        assert session._menu_step == 2 and session.chosen_language == lang
+        socket.sent.clear()
+        await _say(session, socket, word, lang)
+        assert session.language == session.chosen_language == target
+        assert session._welcome_menu and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        assert not fake_llm.calls
+        socket.sent.clear()
+        await _say(session, socket, word, target)
+        assert session.language == target and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("word", ["english", "français"])
+async def test_single_language_word_switches_at_step_one(orchestrator, fake_llm, word):
+    """At step 1 a single clear language name chooses the language and shows step 2."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    target = "fr-FR" if word == "français" else "en-US"
+    welcome = "Bienvenue à bord." if target == "fr-FR" else "Welcome aboard."
+    options = MENU_OPTIONS_FR if target == "fr-FR" else MENU_OPTIONS_EN
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, word, "en-US" if target == "fr-FR" else "fr-FR")
+        assert session.language == session.chosen_language == target
+        assert session._welcome_menu and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_doubt_question_locks_nothing_until_clear_speech(orchestrator, fake_llm):
+    """An unclear answer at step 1 repeats the bilingual question and locks no language."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "Okay.", "en-US")
+        assert session.chosen_language is None
+        assert session.language == "en-US"
+        assert session._welcome_menu and session._menu_step == 1
+        assert _spoken(socket.sent).endswith(LANGUAGE_MENU_OPTIONS)
+        assert "mode" not in session.preferences
+        assert not fake_llm.calls
+        socket.sent.clear()
+        await _say(session, socket, "français", "en-US")
+        assert session.chosen_language == session.language == "fr-FR"
+        assert session._menu_step == 2
         assert _spoken(socket.sent).endswith(f"Bienvenue à bord. {MENU_OPTIONS_FR}")
-        assert session._welcome_menu and not fake_llm.calls
-        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": choice}))
-        assert session.language == "fr-FR"
-        if choice == "1":
-            assert "Je vous écoute" in _spoken(socket.sent)
-            before = list(socket.sent)
-            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "3"}))
-            assert socket.sent == before
-            await _say(session, socket, "Pourquoi ce projet ?", "en-US")
-            assert fake_llm.calls[0]["language"] == "fr-FR"
-            await _say(session, socket, "Please speak English", "fr-FR")
-            assert session.language == "en-US"
-        else:
-            assert session.preferences["mode"] == "story"
-            assert orchestrator.narration.language == "fr"
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("opening", "lang", "target", "welcome", "options"),
+    [
+        ("Bonjour Captain.", "en-US", "fr-FR", "Bienvenue à bord.", MENU_OPTIONS_FR),
+        ("Hello Captain.", "fr-FR", "en-US", "Welcome aboard.", MENU_OPTIONS_EN),
+    ],
+)
+async def test_clear_opening_skips_step_one_but_not_step_two(
+    orchestrator, fake_llm, opening, lang, target, welcome, options
+):
+    """A clear greeting picks the language and shows step 2, without starting chat."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, opening, lang)
+        assert session.language == session.chosen_language == target
+        assert session._welcome_menu and session._menu_step == 2
+        assert _spoken(socket.sent).endswith(f"{welcome} {options}")
+        assert "mode" not in session.preferences
+        assert not fake_llm.calls
+        socket.sent.clear()
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "1"}))
+        assert session._welcome_menu is False
+        assert session.preferences.get("mode") == "chat"
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_clear_opening_with_a_chat_request_closes_the_menu(orchestrator, fake_llm):
+    """The caller asked for chat with the opening, so step 2 is not needed."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, "Hello Captain, I would like to chat.", "fr-FR")
+        assert session.language == session.chosen_language == "en-US"
+        assert session._welcome_menu is False
+        assert session.preferences.get("mode") == "chat"
+        assert "listening" in _spoken(socket.sent).lower()
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("phrase", "lang", "target"),
+    [
+        ("Bonjour Captain, je voudrais le récit.", "en-US", "fr-FR"),
+        ("Hello Captain, tell me the story.", "fr-FR", "en-US"),
+    ],
+)
+async def test_clear_opening_with_a_story_request_starts_the_story(
+    orchestrator, fake_llm, phrase, lang, target
+):
+    """A greeting plus a story request skips both menu steps in the spoken language."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, phrase, lang)
+        assert session.language == session.chosen_language == target
+        assert session._welcome_menu is False
+        assert session.preferences.get("mode") == "story"
+        assert orchestrator.narration.language == target[:2]
+        assert session._stream_task is not None
+        assert not fake_llm.calls
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phrase", ["Comment below.", "Comment on this.", "Comment section"]
+)
+async def test_english_comment_openers_keep_the_session_in_english(
+    orchestrator, fake_llm, phrase
+):
+    """English comment phrases never count as French, even on a stale tag."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        assert not opens_in_french(phrase)
+        await _say(session, socket, phrase, "fr-FR")
+        assert session.language == session.chosen_language == "en-US"
+        assert session.preferences.get("mode") == "chat"
+        assert fake_llm.calls[-1]["language"] == "en-US"
     finally:
         await session.aclose()
 
@@ -878,13 +1131,20 @@ async def test_three_switches_voice_and_keeps_both_choices(orchestrator, fake_ll
 @pytest.mark.parametrize(
     ("question", "tag"),
     [
-        ("Bonjour Captain. Explique-moi en deux phrases le but de votre association.", tag)
+        (
+            "Bonjour Captain. Explique-moi en deux phrases le but de votre association.",
+            tag,
+        )
         for tag in ("fr", "en-US", "")
     ] + [
         ("Pourquoi ce projet ?", "en-US"),
         ("Quel temps fait-il ?", "en-US"),
         ("C'est quoi le projet ?", "en-US"),
         ("Qui êtes-vous ?", "en-US"),
+        ("Vous êtes qui ?", "en-US"),
+        ("Tu es qui ?", "en-US"),
+        ("Vous faites quoi ?", "en-US"),
+        ("Tu fais quoi ?", "en-US"),
     ],
 )
 async def test_french_opening_reaches_model_in_french(orchestrator, fake_llm, question, tag):
@@ -938,10 +1198,41 @@ async def test_exact_january_french_question_reaches_the_model(orchestrator, fak
 
 @pytest.mark.parametrize("opening", [
     "Why this project?", "What's the weather like?", "What is the project?",
-    "Who are you?", "Comment on the project.", "How far is Saint-Maur?",
+    "Who are you?", "Comment on the project.", "Comment below.",
+    "Comment on this.", "Comment section", "How far is Saint-Maur?",
+    "Who is this?", "What do you do?", "What are you doing?",
 ])
 def test_english_questions_do_not_select_french(opening):
     assert not opens_in_french(opening)
+    assert opens_in_english(opening)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Vous êtes qui ?", "Tu es qui ?", "Vous faites quoi ?", "Tu fais quoi ?"],
+)
+def test_short_french_questions_are_detected(question):
+    assert opens_in_french(question)
+    assert not opens_in_english(question)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "question", ["Who are you?", "Who is this?", "What do you do?", "What are you doing?"]
+)
+async def test_short_english_questions_keep_the_session_in_english(
+    orchestrator, fake_llm, question
+):
+    """English equivalents never trigger French on a stale fr-FR tag."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup())
+        await _say(session, socket, question, "fr-FR")
+        assert session.language == session.chosen_language == "en-US"
+        assert fake_llm.calls[-1]["language"] == "en-US"
+    finally:
+        await session.aclose()
 
 
 @pytest.mark.asyncio
@@ -997,7 +1288,7 @@ def test_language_choice_survives_socket_reconnect(client, monkeypatch):
     headers = {"X-Twilio-Signature": compute_signature(AUTH_TOKEN, "wss://voice.example.com" + path)}
     with client.websocket_connect(path, headers=headers) as socket:
         socket.send_text(_pstn_setup())
-        socket.send_json({"type": "dtmf", "digit": "3"})
+        socket.send_json({"type": "dtmf", "digit": "2"})
         assert socket.receive_json()["ttsLanguage"] == "fr-FR"
         assert MENU_OPTIONS_FR in socket.receive_json()["token"]
         socket.close(code=1006)
@@ -1006,6 +1297,92 @@ def test_language_choice_survives_socket_reconnect(client, monkeypatch):
         assert socket.receive_json()["ttsLanguage"] == "fr-FR"
         socket.send_json({"type": "prompt", "voicePrompt": "Et ce projet ?", "lang": "en-US"})
         assert "territoires d'outre-mer" in socket.receive_json()["token"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag", ["en-US", "fr-FR"])
+async def test_initial_lang_fr_locks_against_stale_en_us_tag(orchestrator, fake_llm, tag):
+    """A call started with lang=fr answers French even when STT echoes en-US."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(socket, _pstn_setup(customParameters={"lang": "fr"}))
+        assert session.chosen_language == session.language == "fr-FR"
+        assert session._welcome_menu and session._menu_step == 2
+        await _say(session, socket, "Why this project?", tag)
+        assert session.language == "fr-FR"
+        assert fake_llm.calls[-1]["language"] == "fr-FR"
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_without_chosen_language_reseeds_lang_fr(orchestrator, fake_llm):
+    """A reconnect with no saved choice keeps the canonical initial French lock."""
+    first = CaptainRelaySession(orchestrator.fork_call())
+    socket = _ListSocket()
+    try:
+        await first.on_message(
+            socket, _pstn_setup(customParameters={"lang": "fr"})
+        )
+        await _say(first, socket, "Et ce projet ?", "en-US")
+        assert first.preferences is not None
+        assert first.preferences.get("lang") == "fr"
+        assert first.chosen_language == "fr-FR"
+    finally:
+        await first.aclose()
+
+    now = asyncio.get_running_loop().time()
+    reconnect = RelayReconnect(
+        first.call_id,
+        first.preferences,
+        deadline_at=now + 60,
+        expires_at=now + 30,
+        chosen_language=None,
+    )
+    resumed = CaptainRelaySession(orchestrator.fork_call(), reconnect=reconnect)
+    socket = _ListSocket()
+    try:
+        await resumed.on_message(socket, _pstn_setup(connectionType="reconnect"))
+        assert resumed.chosen_language == resumed.language == "fr-FR"
+        await _say(resumed, socket, "Why this project?", "en-US")
+        assert resumed.language == "fr-FR"
+        assert fake_llm.calls[-1]["language"] == "fr-FR"
+    finally:
+        await resumed.aclose()
+
+
+def test_initial_lang_fr_survives_signed_reconnect(client, monkeypatch):
+    """The lang=fr lock holds before and after a signed Twilio reconnect."""
+    monkeypatch.setenv("TWILIO_VALIDATE_SIGNATURES", "true")
+    path = _ws_url_from_twiml(client)
+    headers = {"X-Twilio-Signature": compute_signature(AUTH_TOKEN, "wss://voice.example.com" + path)}
+
+    def next_token(socket) -> str:
+        for _ in range(6):
+            message = socket.receive_json()
+            if message.get("token"):
+                return message["token"]
+        raise AssertionError("no spoken token received")
+
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_text(_pstn_setup(customParameters={"lang": "fr"}))
+        socket.send_json(
+            {"type": "prompt", "voicePrompt": "Comment below.", "lang": "en-US", "last": True}
+        )
+        token = next_token(socket)
+        assert any(line in token for line in INTRODUCTIONS["fr"])
+        assert not any(line in token for line in INTRODUCTIONS["en"])
+        socket.close(code=1006)
+
+    with client.websocket_connect(path, headers=headers) as socket:
+        socket.send_text(_pstn_setup(connectionType="reconnect"))
+        socket.send_json(
+            {"type": "prompt", "voicePrompt": "Comment on this.", "lang": "en-US", "last": True}
+        )
+        token = next_token(socket)
+        assert any(line in token for line in INTRODUCTIONS["fr"])
+        assert not any(line in token for line in INTRODUCTIONS["en"])
 
 
 @pytest.mark.asyncio
@@ -1028,17 +1405,19 @@ async def test_story_switches_back_by_voice_only(orchestrator):
     socket = _ListSocket()
     try:
         await session.on_message(socket, _pstn_setup())
-        for digit in ("3", "3", "2"):
+        for digit in ("2", "2"):
             await session.on_message(socket, json.dumps({"type": "dtmf", "digit": digit}))
             assert session.language == "fr-FR"
         assert session.preferences["mode"] == "story"
         await asyncio.sleep(0)
-        for text, lang in [
-            ("Please speak English", "en-US"), ("Tell me more.", "en-US"),
-            ("Parlez français", "fr-FR"),
+        for text, tag, lang in [
+            ("english", "fr-FR", "en-US"),
+            ("Tell me more.", "fr-FR", "en-US"),
+            ("français", "en-US", "fr-FR"),
+            ("Parlez français", "en-US", "fr-FR"),
         ]:
             await session.on_message(socket, json.dumps({
-                "type": "prompt", "voicePrompt": text, "lang": "fr-FR", "last": True,
+                "type": "prompt", "voicePrompt": text, "lang": tag, "last": True,
             }))
             assert session.language == lang
             assert orchestrator.narration.language == lang[:2]
@@ -1061,9 +1440,9 @@ _REPEAT_FR = "Je n'ai pas entendu votre question. Pouvez-vous la répéter ?"
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path, expected", [
-    ("menu", _REPEAT_EN + " Pour le français, tapez 3."),
-    ("3", _REPEAT_FR),
-    ("1", _REPEAT_EN),
+    ("menu", _REPEAT_EN + " " + LANGUAGE_MENU_OPTIONS),
+    ("en", _REPEAT_EN + " " + MENU_OPTIONS_EN),
+    ("fr", _REPEAT_FR + " " + MENU_OPTIONS_FR),
     ("chat", _REPEAT_EN),
 ])
 async def test_reprompt_once_without_final_transcript(orchestrator, quick_reprompt, path, expected):
@@ -1072,12 +1451,161 @@ async def test_reprompt_once_without_final_transcript(orchestrator, quick_reprom
     try:
         params = {"mode": "chat"} if path == "chat" else {}
         await session.on_message(socket, _pstn_setup(customParameters=params))
-        if path in {"1", "3"}:
-            await session.on_message(socket, json.dumps({"type": "dtmf", "digit": path}))
+        if path in {"en", "fr"}:
+            await session.on_message(
+                socket, json.dumps({"type": "dtmf", "digit": "1" if path == "en" else "2"})
+            )
             socket.sent.clear()
         await asyncio.wait_for(session._input_timer, 1)
         await asyncio.sleep(0.05)
         assert _spoken(socket.sent) == expected
+        assert session._input_timer is None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, expected", [
+    ("menu", _REPEAT_FR + " " + LANGUAGE_MENU_OPTIONS),
+    ("chat", _REPEAT_FR),
+])
+async def test_directive_rearms_listen_when_timer_was_armed(
+    orchestrator, quick_reprompt, mode, expected
+):
+    """A directive clears the armed timer and arms a fresh one when listening."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        params = {"mode": "chat"} if mode == "chat" else {}
+        await session.on_message(socket, _pstn_setup(customParameters=params))
+        first = session._input_timer
+        assert first is not None and not first.done()
+        await session.on_message(
+            socket, json.dumps({"type": "directive", "language": "fr-FR"})
+        )
+        await asyncio.sleep(0)
+        assert first.cancelled()
+        second = session._input_timer
+        assert second is not None and second is not first and not second.done()
+        socket.sent.clear()
+        await asyncio.wait_for(second, 1)
+        await asyncio.sleep(0.05)
+        assert _spoken(socket.sent) == expected
+        assert session._input_timer is None
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_directive_during_story_does_not_arm_a_reprompt(orchestrator, quick_reprompt):
+    """A language directive mid-film restarts the film; it does not listen."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    blocked = True
+
+    class _BlockingSocket(_ListSocket):
+        async def send_json(self, payload: dict) -> None:
+            nonlocal blocked
+            await super().send_json(payload)
+            if blocked and payload.get("token"):
+                entered.set()
+                await release.wait()
+
+    session = CaptainRelaySession(orchestrator)
+    socket = _BlockingSocket()
+    try:
+        await session.on_message(
+            socket, _pstn_setup(customParameters={"mode": "story", "lang": "en"})
+        )
+        await asyncio.wait_for(entered.wait(), 1)
+        assert session._narrating
+        blocked = False
+        await session.on_message(
+            socket, json.dumps({"type": "directive", "language": "fr-FR"})
+        )
+        release.set()
+        await asyncio.sleep(0)
+        assert session._input_timer is None
+        await asyncio.sleep(0.05)
+        assert _REPEAT_EN not in _spoken(socket.sent)
+        assert _REPEAT_FR not in _spoken(socket.sent)
+        assert session._input_timer is None
+    finally:
+        release.set()
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_no_reprompt_during_holding_or_queued_answer(
+    orchestrator, fake_llm, monkeypatch
+):
+    """The timer stays off while the holding passage and model answer are pending."""
+    release = asyncio.Event()
+    entered = asyncio.Event()
+    original = fake_llm.stream
+
+    async def slow_stream(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        async for token in original(*args, **kwargs):
+            yield token
+
+    monkeypatch.setattr(fake_llm, "stream", slow_stream)
+    monkeypatch.setattr("voice_ai.orchestrator.relay._INPUT_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(
+        "voice_ai.orchestrator.relay.estimate_spoken_seconds", lambda *a, **k: 0.05
+    )
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(
+            socket, _pstn_setup(customParameters={"mode": "chat", "lang": "en"})
+        )
+        await session.on_message(
+            socket,
+            json.dumps(
+                {"type": "prompt", "voicePrompt": "Why this project?", "lang": "en-US", "last": True}
+            ),
+        )
+        task = session._stream_task
+        assert task is not None
+        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.sleep(0.06)
+        assert not task.done()
+        assert session._input_timer is None
+        spoken = _spoken(socket.sent)
+        assert CONTINUATION["en"] in spoken
+        assert _REPEAT_EN not in spoken
+        before_answer = _spoken(socket.sent)
+        release.set()
+        await asyncio.wait_for(task, 1)
+        assert len(_spoken(socket.sent)) > len(before_answer)
+        assert _REPEAT_EN not in _spoken(socket.sent)
+        timer = session._input_timer
+        assert timer is not None
+        await asyncio.wait_for(timer, 1)
+        await asyncio.sleep(0.05)
+        assert _spoken(socket.sent).count(_REPEAT_EN) == 1
+    finally:
+        release.set()
+        await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_no_reprompt_during_story(orchestrator, quick_reprompt):
+    """The film never re-arms the speech timer and never gets a reprompt."""
+    session = CaptainRelaySession(orchestrator)
+    socket = _ListSocket()
+    try:
+        await session.on_message(
+            socket, _pstn_setup(customParameters={"lang": "en"})
+        )
+        await session.on_message(socket, json.dumps({"type": "dtmf", "digit": "2"}))
+        assert session._stream_task is not None
+        assert session._input_timer is None
+        await asyncio.sleep(0.06)
+        assert _REPEAT_EN not in _spoken(socket.sent)
+        assert session._input_timer is None
     finally:
         await session.aclose()
 

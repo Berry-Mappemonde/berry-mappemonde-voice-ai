@@ -69,7 +69,9 @@ _FIGURE_UNITS = {
     "℃", "℉", "c", "f", "n", "s", "e", "w", "beaufort",
 }
 _PHRASES = {
-    "territoires": {"ultramarins"},
+    "territoires": {"ultramarins", "ultramarin"},
+    "territoire": {"ultramarin", "ultramarins"},
+    "les": {"ultramarins"},
     "berry": {"mappemonde"},
     # Hold "à la date" with the date after it, so the date is spoken as "du …".
     "à": {"la"},
@@ -318,7 +320,16 @@ def clean_speech(text: str, language: str, *, fragment: bool = False, before: st
         plain = _COORD_COMMA.sub(".", plain)
     else:
         plain = re.sub(
-            r"\bterritoires\s+ultramarins\b", "territoires d'outre-mer", plain, flags=re.IGNORECASE
+            r"\b(territoires?)\s+ultramarins?\b",
+            r"\1 d'outre-mer",
+            plain,
+            flags=re.IGNORECASE,
+        )
+        plain = re.sub(
+            r"\b(les)\s+ultramarins\b",
+            r"\1 territoires d'outre-mer",
+            plain,
+            flags=re.IGNORECASE,
         )
     expanded = apply_maritime_glossary(plain, lang)
     # The sanitizer otherwise closes each fragment and drops trailing clause punctuation.

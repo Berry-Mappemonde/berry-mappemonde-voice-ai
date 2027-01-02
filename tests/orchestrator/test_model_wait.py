@@ -12,17 +12,39 @@ from voice_ai.llm import RouteSlot, TieredRouter
 from voice_ai.orchestrator import CaptainOrchestrator
 from voice_ai.orchestrator.holding import CONTINUATION, INTRODUCTIONS
 from voice_ai.orchestrator.relay import CaptainRelaySession
-from voice_ai.orchestrator.speech import SpeechBuffer
+from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
 from voice_ai.resilience import canned_captain_reply
+
+
+def test_continuation_is_the_approved_saint_maur_passage():
+    """The second holding passage is pinned word for word in both languages."""
+    assert CONTINUATION == {
+        "en": (
+            "Our association is based in Saint-Maur, in central France. "
+            "The Berry-Mappemonde sailing expedition aims to link Berry with the "
+            "French overseas territories."
+        ),
+        "fr": (
+            "Notre association est basée à Saint-Maur, dans l'Indre. "
+            "L'expédition à la voile Berry-Mappemonde veut relier le Berry aux "
+            "territoires d'outre-mer."
+        ),
+    }
 
 
 @pytest.mark.parametrize("lang", ["en", "fr"])
 def test_holding_passages_describe_the_expedition(lang):
     assert "Saint-Maur" in CONTINUATION[lang]
     for line in (*INTRODUCTIONS[lang], CONTINUATION[lang]):
-        assert not re.search(r"school|class|exchange|[ée]cole|[ée]change", line, re.IGNORECASE)
+        assert not re.search(
+            r"school|class|exchange|scolaires?|écoliers?|élèves?|[ée]cole|[ée]change",
+            line,
+            re.IGNORECASE,
+        )
+        assert not re.search(r"\b20\d{2}\b|\b(?:mai|may|juin|june)\b", line, re.IGNORECASE)
         if lang == "fr":
             assert "territoires d'outre-mer" in line
+            assert "ultramarin" not in line.casefold()
 
 
 class Playback:
@@ -191,3 +213,18 @@ def test_territories_are_spoken_consistently_even_across_token_boundaries():
     assert "".join(buffer.feed(c) for c in words) + buffer.finish() == (
         "Relier le Berry aux territoires d'outre-mer français."
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Un territoire ultramarin français.", "Un territoire d'outre-mer français."),
+        ("Les territoires ultramarins français.", "Les territoires d'outre-mer français."),
+        ("Les ultramarins français.", "Les territoires d'outre-mer français."),
+    ],
+)
+def test_overseas_territories_always_use_the_approved_wording(text, expected):
+    assert clean_speech(text, "fr") == expected
+    buffer = SpeechBuffer("fr-FR")
+    streamed = "".join(buffer.feed(character) for character in text) + buffer.finish()
+    assert streamed == expected

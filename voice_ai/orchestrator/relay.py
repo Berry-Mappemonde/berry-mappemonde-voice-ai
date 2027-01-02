@@ -12,16 +12,22 @@ interrupt's ``utteranceUntilInterrupt`` rewinds the narration cursor to the
 sentence that was actually heard, and any chunk still queued is discarded.
 A resume then starts with a short English or French cue.
 
-DTMF 1 and 2 select chat and story on the configured PSTN number when mode is
-absent. Key 3 switches to French and keeps both options open.
+The configured PSTN number without mode uses a two-step menu. Step 1 asks the
+language, English first (1 English, 2 French). It is the same doubt question
+when the language is not yet known, and it locks nothing until a key or clear
+speech answers it. Step 2, in the chosen language only, selects chat (1) or the
+story (2); the story is always spoken in the chosen language.
 While that menu is open, a bare ``story``, ``the story``, ``récit``,
 or ``le récit`` starts the film the same way digit 2 does, including a polite
 "please" / "s'il vous plaît", a leading "tell me" / "raconte-moi", or a plain
-request such as "I'd like the story" / "je voudrais le récit". The first
-spoken turn that does not start the film closes the menu, with two exceptions:
-a turn that only switches language, and a turn that names the story without
-choosing it. Those leave the menu open, and the options are repeated in the
-current language. Digits pressed while a turn is still streaming are ignored.
+request such as "I'd like the story" / "je voudrais le récit". A clear spoken
+opening in either language skips step 1 but keeps step 2, unless the caller
+asks for chat or the story. A spoken ``français`` or ``english`` switches the
+whole call, including during the story. The first spoken turn that does not
+start the film closes the menu, with two exceptions: a turn that only switches
+language, and a turn that names the story without choosing it. Those leave the
+menu open, and the current step is repeated in the current language. Digits
+pressed while a turn is still streaming are ignored.
 
 "Forget me" (English or French) and DTMF 9 work at any moment of every call,
 menu or not. The app's data about the caller is deleted first, then the
@@ -64,6 +70,7 @@ from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.app.twiml import (
     AI_DISCLOSURE_EN,
     AI_DISCLOSURE_FR,
+    LANGUAGE_MENU_OPTIONS,
     MENU_OPTIONS_EN,
     MENU_OPTIONS_FR,
     call_parameters,
@@ -104,8 +111,11 @@ from voice_ai.orchestrator.routing import (
     mentions_contact,
     menu_names_story,
     menu_selects_story,
+    normalize_utterance,
+    opens_in_english,
     opens_in_french,
     story_duration_preference,
+    wants_handoff,
     wants_narration,
 )
 from voice_ai.orchestrator.speech import SpeechBuffer, clean_speech
@@ -142,6 +152,84 @@ def _spoken_story_request(voice: str) -> bool:
         story_duration_preference(voice, full_film_seconds=FULL_NARRATION_SECONDS)
         is not None
     )
+
+
+_CHAT_PHRASES = (
+    "chat",
+    "discuter",
+    "discussion",
+    "bavarder",
+    "talk to you",
+    "talk with you",
+    "speak to you",
+    "speak with you",
+    "ask a question",
+    "ask you a question",
+    "i have a question",
+    "poser une question",
+    "une question",
+    "i want to talk",
+    "je veux parler",
+    "parler avec vous",
+    "vous parler",
+)
+
+
+def _asks_for_chat(voice: str) -> bool:
+    """True when the caller explicitly asks for the chat, not a question or a transfer."""
+
+    if _spoken_story_request(voice) or menu_selects_story(voice) or wants_handoff(voice):
+        return False
+    folded = f" {normalize_utterance(voice)} "
+    return any(f" {normalize_utterance(phrase)} " in folded for phrase in _CHAT_PHRASES)
+
+
+_OPENING_GREETINGS = frozenset(
+    {"bonjour", "bonsoir", "salut", "hello", "hi", "hey", "good", "welcome", "bienvenue"}
+)
+_OPENING_STARTS = (("je", "m"), ("je", "suis"), ("i", "am"), ("my", "name"))
+
+
+def _after_greeting(voice: str) -> str:
+    """The words after a leading greeting and optional Captain, or an empty string."""
+
+    words = normalize_utterance(voice).replace("-", " ").split()
+    if not words:
+        return ""
+    if words[0] == "good" and len(words) > 1 and words[1] in {"morning", "evening"}:
+        words = words[2:]
+    elif words[0] in _OPENING_GREETINGS:
+        words = words[1:]
+    else:
+        return ""
+    if words and words[0] in {"captain", "capitaine"}:
+        words = words[1:]
+    return " ".join(words)
+
+
+def _asks_for_story(voice: str) -> bool:
+    return menu_selects_story(voice) or menu_selects_story(_after_greeting(voice))
+_OPENING_QUESTIONS = frozenset(
+    {
+        "what", "where", "who", "why", "how", "when", "which", "tell", "show", "give",
+        "explain", "comment", "pourquoi", "combien", "quel", "quelle", "quoi", "qui", "où",
+        "ou", "explique", "expliquez", "dis", "dites", "donne", "donnez", "raconte",
+        "racontez",
+    }
+)
+
+
+def _is_clear_opening(voice: str) -> bool:
+    """True for a greeting or introduction only, not a question or a request."""
+
+    if _asks_for_chat(voice) or _spoken_story_request(voice) or _asks_for_story(voice):
+        return False
+    if wants_handoff(voice) or "?" in voice:
+        return False
+    words = normalize_utterance(voice).replace("-", " ").split()
+    if not words or _OPENING_QUESTIONS.intersection(words):
+        return False
+    return words[0] in _OPENING_GREETINGS or tuple(words[:2]) in _OPENING_STARTS
 
 
 _UNAUTHORIZED_CLOSE = 1008
@@ -275,6 +363,7 @@ class CaptainRelaySession:
         self._resume_after_answer = False
         self._resume_cue = False
         self._welcome_menu = False
+        self._menu_step = 0
         self.chosen_language = reconnect.chosen_language if reconnect else None
         self._previous_intro = ""
         self._model_turn = False
@@ -408,21 +497,22 @@ class CaptainRelaySession:
             self.preferences = self._reconnect.preferences
         else:
             self.preferences = call_parameters(parameters) if isinstance(parameters, dict) else {}
-        if lang := self.preferences.get("lang"):
+        initial = canonical_language(self.preferences.get("lang"))
+        if initial is not None:
             # The parent TwiML already selected the same TTS and STT language.
-            # Lock the caller's language so a stale tag cannot flip it back.
-            code = canonical_language(lang)
-            if code is not None:
-                self.chosen_language = code
-            self.orchestrator.switch_language(lang)
+            # A known initial language is a lock, unless a reconnect already saved one.
+            self.orchestrator.switch_language(initial)
+            if self.chosen_language is None:
+                self.chosen_language = initial
         if duration := self.preferences.get("duration"):
             self.orchestrator.select_story_duration(duration)
+        reconnecting = self._reconnect is not None or _reconnect_requested(message)
         if _reconnect_requested(message):
             await self.orchestrator.restore_session(self.call_id)
             if self.chosen_language and self.chosen_language != self.language:
                 self.orchestrator.switch_language(self.chosen_language)
-            initial = canonical_language(self.preferences.get("lang")) or "en-US"
-            if self.language != initial:
+            expected = initial or "en-US"
+            if self.language != expected:
                 await self._send_json(websocket, language_message(self.orchestrator.bcp47))
         mode = self.preferences.get("mode")
         self._welcome_menu = use_pstn_welcome_menu(
@@ -431,6 +521,15 @@ class CaptainRelaySession:
             mode=mode,
             call_type=call_type,
         )
+        if self._welcome_menu:
+            if reconnecting:
+                saved = self.preferences.get("menu_step")
+                self._menu_step = int(saved) if saved in {"1", "2"} else (
+                    2 if (self.chosen_language or initial) else 1
+                )
+            else:
+                self._menu_step = 2 if initial else 1
+            self.preferences["menu_step"] = str(self._menu_step)
         if self._reconnect is None and not _reconnect_requested(message):
             self._start_intro(
                 welcome_greeting(self.preferences.get("lang"), menu=self._welcome_menu)
@@ -446,19 +545,19 @@ class CaptainRelaySession:
 
     async def _on_directive(self, websocket: WebSocket, message: Mapping[str, object]) -> None:
         resume = self._narrating
-        had_timer = self._input_timer is not None
+        listening = self._input_timer is not None and not self._input_timer.done()
         await self._cancel_stream()
         requested = directive_language(message)
         if requested is None:
             logger.warning("ignored conversation relay language directive")
+            if listening and not resume:
+                self._listen(websocket)
             return
         await self.switch_language(websocket, requested)
         if resume:
             generation = self._generation
             self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
-        elif had_timer:
-            # A language directive cancels the stream and its reprompt timer; re-arm
-            # so a caller who says nothing still gets a nudge in the new language.
+        elif listening and not self._narrating:
             self._listen(websocket)
 
     def _listen(self, websocket: WebSocket, prompt: str = "") -> None:
@@ -472,9 +571,13 @@ class CaptainRelaySession:
             await asyncio.sleep(remaining + estimate_spoken_seconds(prompt) + _INPUT_TIMEOUT_S)
             logger.warning("conversation relay received no final transcript")
             line = _REPEAT[self.language]
-            if self._welcome_menu and self.language == "en-US":
-                line += " Pour le français, tapez 3."
-            await self._send_text(websocket, generation, line, last=True)
+            if self._welcome_menu:
+                line += " " + self._menu_prompt()
+            try:
+                await self._send_text(websocket, generation, line, last=True)
+            finally:
+                if self._input_timer is asyncio.current_task():
+                    self._input_timer = None
 
         self._input_timer = asyncio.create_task(remind())
 
@@ -490,16 +593,62 @@ class CaptainRelaySession:
         # leave the question open for the next words.
         answer_window = self.orchestrator.take_question()
         resume_film = await self._stop_speaking(over_intro=self._spoke_over_intro(voice))
-        # Spoken choices and clear French take precedence over stale STT tags.
-        if requested := language_intent(voice):
-            await self.switch_language(websocket, requested)
-            if self._welcome_menu and len(voice.split()) == 1:
-                await self._repeat_menu(websocket)
+        requested = language_intent(voice)
+        language_handled = False
+        if self._welcome_menu and self._menu_step == 1:
+            # Step 1: the language question. Nothing is locked until a key or clear speech.
+            if (
+                requested is not None
+                and language_only_request(voice)
+                and not _asks_for_story(voice)
+                and not _asks_for_chat(voice)
+            ):
+                await self.switch_language(websocket, requested)
+                await self._show_menu_step2(websocket)
                 return
-        elif opens_in_french(voice):
-            await self.switch_language(websocket, "fr-FR")
-        elif not self.chosen_language and (tag := prompt_language(message, voice)):
-            await self.switch_language(websocket, tag, explicit=False)
+            if requested is not None:
+                await self.switch_language(websocket, requested)
+            elif opens_in_french(voice):
+                await self.switch_language(websocket, "fr-FR")
+            elif self.chosen_language is not None:
+                pass  # already locked by a directive or the call's initial language
+            elif opens_in_english(voice):
+                await self.switch_language(websocket, "en-US")
+            else:
+                if detect_opt_out(voice).opted_out:
+                    await self._forget_caller(websocket, resume_film)
+                    return
+                if _may_be_forget_request(voice):
+                    self._say_fixed(
+                        websocket, FORGET_HELP[self.orchestrator.language], resume_film
+                    )
+                    return
+                await self._ask_language_question(websocket)
+                return
+            self._set_menu_step(2)
+            language_handled = True
+        # Spoken choices and clear French take precedence over stale STT tags.
+        if not language_handled:
+            if requested is not None:
+                await self.switch_language(websocket, requested)
+                if (
+                    self._welcome_menu
+                    and language_only_request(voice)
+                    and not _asks_for_story(voice)
+                    and not _asks_for_chat(voice)
+                ):
+                    await self._repeat_menu(websocket)
+                    return
+                if not self._welcome_menu and resume_film and language_only_request(voice):
+                    generation = self._generation
+                    self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
+                    return
+            elif opens_in_french(voice):
+                await self.switch_language(websocket, "fr-FR")
+            elif not self.chosen_language and (tag := prompt_language(message, voice)):
+                await self.switch_language(websocket, tag, explicit=False)
+            elif self.chosen_language is None and opens_in_english(voice):
+                await self.switch_language(websocket, "en-US")
         if detect_opt_out(voice).opted_out:
             await self._forget_caller(websocket, resume_film)
             return
@@ -508,8 +657,14 @@ class CaptainRelaySession:
             # transfer, no note, no text, no model, and the words are not kept.
             self._say_fixed(websocket, FORGET_HELP[self.orchestrator.language], resume_film)
             return
-        if self._welcome_menu and menu_selects_story(voice):
+        if self._welcome_menu and _asks_for_story(voice):
             await self._begin_menu_story(websocket)
+            return
+        if self._welcome_menu and _is_clear_opening(voice):
+            await self._show_menu_step2(websocket)
+            return
+        if self._welcome_menu and _asks_for_chat(voice):
+            await self._enter_menu_chat(websocket)
             return
         if (
             self._welcome_menu
@@ -527,7 +682,7 @@ class CaptainRelaySession:
         )
 
     async def _on_dtmf(self, websocket: WebSocket, digit: str) -> None:
-        """9 forgets the caller on every call. 1, 2 and 3 answer the welcome menu.
+        """9 forgets the caller on every call. 1 and 2 answer the welcome menu.
 
         On any call, a digit pressed over the AI notice makes it due again.
         """
@@ -559,28 +714,47 @@ class CaptainRelaySession:
         if self._stream_task is not None and not self._stream_task.done():
             logger.info("dtmf digit ignored while a turn is in flight")
             return
+        if self._menu_step == 1:
+            if digit in {"1", "2"}:
+                await self.switch_language(websocket, "en-US" if digit == "1" else "fr-FR")
+                await self._show_menu_step2(websocket)
+                return
+            logger.info("dtmf digit ignored")
+            return
         if digit == "1":
-            self._select_menu_chat()
-            token = (
-                "Je vous écoute. Que puis-je pour vous ?"
-                if self.language == "fr-FR"
-                else "I'm listening. What would you like to know?"
-            )
-            await self._send_text(websocket, self._generation, token, last=True)
-            self._listen(websocket)
+            await self._enter_menu_chat(websocket)
             return
         if digit == "2":
             await self._begin_menu_story(websocket)
             return
-        if digit == "3":
-            await self.switch_language(websocket, "fr-FR")
-            await self._repeat_menu(websocket)
-            return
         logger.info("dtmf digit ignored")
 
     async def _repeat_menu(self, websocket: WebSocket) -> None:
-        welcome = "Bienvenue à bord." if self.language == "fr-FR" else "Welcome aboard."
-        token = f"{welcome} {self._menu_options()}"
+        if self._menu_step == 1:
+            token = LANGUAGE_MENU_OPTIONS
+        else:
+            welcome = "Bienvenue à bord." if self.language == "fr-FR" else "Welcome aboard."
+            token = f"{welcome} {self._menu_options()}"
+        await self._send_text(websocket, self._generation, token, last=True)
+        self._listen(websocket)
+
+    async def _show_menu_step2(self, websocket: WebSocket) -> None:
+        self._set_menu_step(2)
+        await self._repeat_menu(websocket)
+
+    async def _ask_language_question(self, websocket: WebSocket) -> None:
+        """Repeat the bilingual step-1 doubt question without locking a language."""
+
+        self._set_menu_step(1)
+        await self._repeat_menu(websocket)
+
+    async def _enter_menu_chat(self, websocket: WebSocket) -> None:
+        self._select_menu_chat()
+        token = (
+            "Je vous écoute. Que puis-je pour vous ?"
+            if self.language == "fr-FR"
+            else "I'm listening. What would you like to know?"
+        )
         await self._send_text(websocket, self._generation, token, last=True)
         self._listen(websocket)
 
@@ -638,7 +812,7 @@ class CaptainRelaySession:
             websocket, generation, reply, last=not menu, hold_notice=True, interruptible=False
         )
         if menu:
-            await self._send_text(websocket, generation, " " + self._menu_options(), last=True)
+            await self._send_text(websocket, generation, " " + self._menu_prompt(), last=True)
         self._resume_after_answer = resume_film
         if resume_film:
             self._stream_task = asyncio.create_task(self._narrate(websocket, generation))
@@ -688,7 +862,7 @@ class CaptainRelaySession:
     ) -> None:
         await self._send_text(websocket, generation, clean_speech(reply, self.language))
         if self._welcome_menu:
-            await self._send_text(websocket, generation, " " + self._menu_options())
+            await self._send_text(websocket, generation, " " + self._menu_prompt())
         await self._send_text(websocket, generation, "", last=True)
         if resume_film:
             await self._narrate_body(websocket, generation)
@@ -698,16 +872,32 @@ class CaptainRelaySession:
     def _menu_options(self) -> str:
         return MENU_OPTIONS_FR if self.language == "fr-FR" else MENU_OPTIONS_EN
 
+    def _menu_prompt(self) -> str:
+        if self._menu_step == 1:
+            return LANGUAGE_MENU_OPTIONS
+        return self._menu_options()
+
+    def _set_menu_step(self, step: int) -> None:
+        self._menu_step = step
+        if self.preferences is not None:
+            self.preferences["menu_step"] = str(step)
+
+    def _close_menu(self) -> None:
+        self._welcome_menu = False
+        self._menu_step = 0
+        if self.preferences is not None:
+            self.preferences.pop("menu_step", None)
+
     def _select_menu_chat(self) -> None:
         """Keep chat selected across reconnects for both speech and digit 1."""
-        self._welcome_menu = False
+        self._close_menu()
         if self.preferences is not None:
             self.preferences["mode"] = "chat"
 
     async def _begin_menu_story(self, websocket: WebSocket) -> None:
         """Start the film the way digit 2 does, and close the menu."""
 
-        self._welcome_menu = False
+        self._close_menu()
         if self.preferences is not None:
             self.preferences["mode"] = "story"
         self._resume_after_answer = False
@@ -842,7 +1032,7 @@ class CaptainRelaySession:
         if self._welcome_menu and self.preferences is not None and not menu_kept:
             if turn.story_duration is not None or turn.start_narration:
                 self.preferences["mode"] = "story"
-            self._welcome_menu = False
+            self._close_menu()
         self._ensure_current(generation)
         extra: dict[str, object] = (
             {"interruptible": False} if turn.money_refused or turn.crew_transfer else {}
@@ -860,7 +1050,7 @@ class CaptainRelaySession:
         if menu_kept:
             # Played in another language, or missed: repeat the options. The
             # caller may talk over them, even after a money refusal.
-            await self._send_text(websocket, generation, " " + self._menu_options())
+            await self._send_text(websocket, generation, " " + self._menu_prompt())
         await self._send_text(websocket, generation, "", last=True, **extra)
         self.orchestrator.reply_said(after_seconds=notice_seconds)
         stored = redact_stored_text(turn.text)
