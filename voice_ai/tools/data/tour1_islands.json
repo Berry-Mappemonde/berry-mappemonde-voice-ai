@@ -1,0 +1,244 @@
+{
+  "source": "3e91231ab0726a1eaecc53af4ab476e83f38a75f",
+  "seed": "64322c34c306c06ab8ff65c16cadc6f04b9d2f99",
+  "grids": {
+    "wave-01": "c8c73cabbbe5e7fbf6f71a37f1552ab9f208817f",
+    "wave-07": "1902333b2b9776dce51c7aa56d98e1359b5b5bce",
+    "wind-01": "1df65f1f52b74dc5d1ae854ad4d34138fa9bb7d1",
+    "wind-07": "057c91c269779a643a92f057b6974c5a65588b3e"
+  },
+  "status": "independent witness",
+  "ports": [
+    {
+      "city": "Horta",
+      "zone": "Azores",
+      "port": "Cais de Santa Cruz da Horta / Marina da Horta",
+      "id": "a5e6b832-ebbe-4d56-9065-b70e71c06315",
+      "note": "Poste frontière maritime PF 211 sur l'île de Faial.",
+      "lat": 38.5795831,
+      "lon": -28.7096295,
+      "wave-01": {
+        "lat": 38.6,
+        "lon": -28.8,
+        "hs_p50_m": 3.02,
+        "hs_p90_m": 4.79
+      },
+      "wave-07": {
+        "lat": 38.6,
+        "lon": -28.8,
+        "hs_p50_m": 1.17,
+        "hs_p90_m": 1.83
+      },
+      "wind-01": {
+        "lat": 38.625,
+        "lon": -28.875,
+        "from_deg": 225,
+        "frequency_pct": 25.5
+      },
+      "wind-07": {
+        "lat": 38.625,
+        "lon": -28.875,
+        "from_deg": 270,
+        "frequency_pct": 17.3
+      }
+    },
+    {
+      "city": "Angra do Heroísmo",
+      "zone": "Azores",
+      "port": "Porto de Angra do Heroísmo",
+      "id": "b82ef57d-7ef3-4f25-96ad-591eae8c4cc7",
+      "note": "Poste frontière maritime PF 224 sur l'île de Terceira.",
+      "lat": 38.6865021,
+      "lon": -27.1575193,
+      "wave-01": {
+        "lat": 38.6,
+        "lon": -27.2,
+        "hs_p50_m": 2.25,
+        "hs_p90_m": 3.55
+      },
+      "wave-07": {
+        "lat": 38.6,
+        "lon": -27.2,
+        "hs_p50_m": 0.96,
+        "hs_p90_m": 1.41
+      },
+      "wind-01": {
+        "lat": 38.625,
+        "lon": -27.375,
+        "from_deg": 225,
+        "frequency_pct": 25.3
+      },
+      "wind-07": {
+        "lat": 38.625,
+        "lon": -27.375,
+        "from_deg": 45,
+        "frequency_pct": 18.6
+      }
+    },
+    {
+      "city": "Praia da Vitória",
+      "zone": "Azores",
+      "port": "Porto da Praia da Vitória",
+      "id": "88788b0e-db5a-4c7b-a8f8-e3379475140d",
+      "note": "Poste frontière maritime PF 224 sur l'île de Terceira.",
+      "lat": 38.681636,
+      "lon": -27.0612244,
+      "wave-01": {
+        "lat": 38.6,
+        "lon": -27.2,
+        "hs_p50_m": 2.25,
+        "hs_p90_m": 3.55
+      },
+      "wave-07": {
+        "lat": 38.6,
+        "lon": -27.2,
+        "hs_p50_m": 0.96,
+        "hs_p90_m": 1.41
+      },
+      "wind-01": {
+        "lat": 38.625,
+        "lon": -26.875,
+        "from_deg": 225,
+        "frequency_pct": 25.4
+      },
+      "wind-07": {
+        "lat": 38.625,
+        "lon": -26.875,
+        "from_deg": 45,
+        "frequency_pct": 18.5
+      }
+    },
+    {
+      "city": "Ponta Delgada",
+      "zone": "Azores",
+      "port": "Porto / Marina de Ponta Delgada",
+      "id": "345b6f5c-0011-44f6-a702-3ca91328e849",
+      "note": "Poste frontière maritime PF 209 sur l'île de São Miguel.",
+      "lat": 37.7393398,
+      "lon": -25.6689503,
+      "wave-01": {
+        "lat": 37.8,
+        "lon": -25.6,
+        "hs_p50_m": 2.16,
+        "hs_p90_m": 3.48
+      },
+      "wave-07": {
+        "lat": 37.8,
+        "lon": -25.6,
+        "hs_p50_m": 0.97,
+        "hs_p90_m": 1.39
+      },
+      "wind-01": {
+        "lat": 37.625,
+        "lon": -25.875,
+        "from_deg": 225,
+        "frequency_pct": 21.3
+      },
+      "wind-07": {
+        "lat": 37.625,
+        "lon": -25.875,
+        "from_deg": 0,
+        "frequency_pct": 23.9
+      }
+    },
+    {
+      "city": "Porto Santo",
+      "zone": "Madeira",
+      "port": "Porto de Porto Santo",
+      "id": "d668c021-e088-48a3-b343-fbb81071a317",
+      "note": "Poste frontière désigné pour l'île de Porto Santo (inclut Porto Santo Marina).",
+      "lat": 33.0597299,
+      "lon": -16.3336636,
+      "wave-01": {
+        "lat": 33.0,
+        "lon": -16.4,
+        "hs_p50_m": 2.26,
+        "hs_p90_m": 3.65
+      },
+      "wave-07": {
+        "lat": 33.0,
+        "lon": -16.4,
+        "hs_p50_m": 1.38,
+        "hs_p90_m": 1.9
+      },
+      "wind-01": {
+        "lat": 33.125,
+        "lon": -16.375,
+        "from_deg": 45,
+        "frequency_pct": 23.5
+      },
+      "wind-07": {
+        "lat": 33.125,
+        "lon": -16.375,
+        "from_deg": 0,
+        "frequency_pct": 46.8
+      }
+    },
+    {
+      "city": "Caniçal",
+      "zone": "Madeira",
+      "port": "Porto do Caniçal",
+      "id": "64c0962d-3a48-4887-a055-86f9797eefa2",
+      "note": "Port commercial et industriel avec délégation douanière.",
+      "lat": 32.7425564,
+      "lon": -16.7367073,
+      "wave-01": {
+        "lat": 32.6,
+        "lon": -16.8,
+        "hs_p50_m": 1.54,
+        "hs_p90_m": 2.34
+      },
+      "wave-07": {
+        "lat": 32.6,
+        "lon": -16.8,
+        "hs_p50_m": 0.98,
+        "hs_p90_m": 1.33
+      },
+      "wind-01": {
+        "lat": 32.625,
+        "lon": -16.875,
+        "from_deg": 45,
+        "frequency_pct": 26.0
+      },
+      "wind-07": {
+        "lat": 32.625,
+        "lon": -16.875,
+        "from_deg": 45,
+        "frequency_pct": 55.8
+      }
+    },
+    {
+      "city": "Funchal",
+      "zone": "Madeira",
+      "port": "Porto do Funchal",
+      "id": "9f0cff5a-f4d3-4051-b91f-5e188bbe0572",
+      "note": "Port d'entrée principal pour l'archipel (inclut Marina do Funchal et Cais de Recreio).",
+      "lat": 32.642514,
+      "lon": -16.9159644,
+      "wave-01": {
+        "lat": 32.6,
+        "lon": -16.8,
+        "hs_p50_m": 1.54,
+        "hs_p90_m": 2.34
+      },
+      "wave-07": {
+        "lat": 32.6,
+        "lon": -16.8,
+        "hs_p50_m": 0.98,
+        "hs_p90_m": 1.33
+      },
+      "wind-01": {
+        "lat": 32.625,
+        "lon": -16.875,
+        "from_deg": 45,
+        "frequency_pct": 26.0
+      },
+      "wind-07": {
+        "lat": 32.625,
+        "lon": -16.875,
+        "from_deg": 45,
+        "frequency_pct": 55.8
+      }
+    }
+  ]
+}
