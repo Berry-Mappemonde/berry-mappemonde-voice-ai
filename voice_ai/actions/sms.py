@@ -21,10 +21,10 @@ import os
 import queue
 import re
 import threading
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from functools import partial
 from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
@@ -77,6 +77,8 @@ _TWILIO_MESSAGES_URL = (
     "https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
 )
 _HTTP_TIMEOUT_S = 10.0
+# How long a caller waits on the line for a text that is being sent.
+_FORGET_WAIT_S = 3.0
 
 
 class SmsLinkError(Exception):
@@ -229,6 +231,13 @@ class SmsLinkSender(Protocol):
         language: str,
     ) -> SmsDelivery:
         """Record an SMS whose body is the public-page template."""
+
+    def forget(self, *, call_id: str, to: str | None) -> None:
+        """Delete what is kept about this call's texts, and any text to this number."""
+
+
+def _texted(delivery: SmsDelivery, call_id: str, to: str | None) -> bool:
+    return delivery.call_id == call_id or (to is not None and delivery.to == to)
 
 
 def _require_limit(per_call_limit: int) -> int:
@@ -387,6 +396,11 @@ class MockSmsSender:
         )
         return delivery
 
+    def forget(self, *, call_id: str, to: str | None) -> None:
+        """Delete what is kept about this call's texts, and any text to this number."""
+        self.sent[:] = [item for item in self.sent if not _texted(item, call_id, to)]
+        self._counts.pop(call_id, None)
+
 
 class TwilioSmsSender:
     """``SmsLinkSender`` that posts to Twilio off the call thread.
@@ -435,7 +449,10 @@ class TwilioSmsSender:
         self._client = client
         self._owns_client = client is None
         self._counts: dict[str, int] = {}
-        self._lock = threading.Lock()
+        # Guards everything below. Notified each time a post ends.
+        self._lock = threading.Condition()
+        self._waiting: deque[SmsDelivery] = deque()
+        self._sending: SmsDelivery | None = None
         self._queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._thread: threading.Thread | None = None
 
@@ -463,8 +480,9 @@ class TwilioSmsSender:
                     logger.warning("sms_daily_cap limit=%s", self.daily_cap)
                 raise SmsRateLimitError(delivery.call_id, self.daily_cap)
             self._counts[delivery.call_id] = count + 1
+            self._waiting.append(delivery)
             self._start_worker_locked()
-        self._queue.put(partial(self._post, delivery))
+        self._queue.put(self._post_next)
         logger.info(
             "sms_link_accepted call_id=%s language=%s page=%s",
             delivery.call_id,
@@ -472,6 +490,24 @@ class TwilioSmsSender:
             delivery.page,
         )
         return delivery
+
+    def forget(self, *, call_id: str, to: str | None) -> None:
+        """Cancel this caller's unsent texts and drop what is kept about the call.
+
+        A text already on its way cannot be recalled. This waits for that post
+        to end, which releases the number, and raises ``TimeoutError`` when it
+        does not end in time.
+        """
+        with self._lock:
+            self._waiting = deque(
+                item for item in self._waiting if not _texted(item, call_id, to)
+            )
+            self._counts.pop(call_id, None)
+            if not self._lock.wait_for(
+                lambda: self._sending is None or not _texted(self._sending, call_id, to),
+                timeout=_FORGET_WAIT_S,
+            ):
+                raise TimeoutError("a text to this caller is still being sent")
 
     def flush(self, timeout: float = 5.0) -> None:
         """Wait until queued posts have finished. The call path does not call this."""
@@ -520,6 +556,19 @@ class TwilioSmsSender:
                 job()
             except Exception:  # noqa: BLE001 - the traceback can contain the number and the body
                 logger.warning("sms_send_failed twilio_code=internal")
+
+    def _post_next(self) -> None:
+        """Post the oldest waiting text. ``forget`` may have removed it."""
+        with self._lock:
+            if not self._waiting:
+                return
+            self._sending = self._waiting.popleft()
+        try:
+            self._post(self._sending)
+        finally:
+            with self._lock:
+                self._sending = None
+                self._lock.notify_all()
 
     def _http(self) -> httpx.Client:
         if self._client is None:

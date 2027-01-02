@@ -166,7 +166,7 @@ def architecture_body() -> str:
             ),
             (
                 "An SMS link stays on the public allowlist. The French expedition "
-                f"page is {PUBLIC_SMS_FR}. A handoff is a crew ticket. The raw "
+                f"page is {PUBLIC_SMS_FR}. A handoff is a live transfer or a callback note. The raw "
                 "caller number is not the memory key. No secret is written into "
                 "this pack."
             ),
@@ -360,7 +360,7 @@ def transparency_rows() -> tuple[TransparencyRow, ...]:
             "Public association pages on berrymappemonde.org already existed.",
             (
                 "The refusal runs before the model. SMS stays on the allowlist. "
-                "The crew path is a ticket."
+                "The crew path is a callback email, sent after a clear yes."
             ),
         ),
         TransparencyRow(
@@ -479,7 +479,7 @@ def video_beats() -> tuple[VideoBeat, ...]:
         VideoBeat(
             "2:15–2:40",
             JUDGE_LINES[3],
-            "Static French refusal. No payment is taken. A keypad press is discarded.",
+            "Static French refusal. No payment is taken. A keypad press cannot pay.",
         ),
         VideoBeat(
             "2:40–2:55",
@@ -518,7 +518,7 @@ def _what_it_does() -> str:
         "stop details, expedition facts, and the current film chapter. Spoken "
         "figures have to already be in those facts. The call can switch from "
         "`en-US` to `fr-FR` in the middle. At the end he can text a public "
-        "Berry-Mappemonde page or open a crew ticket. He does not take a payment, "
+        "Berry-Mappemonde page or offer a callback from the crew. He does not take a payment, "
         "a pledge, a card, a PayPal action, or a donation by voice or by keypad. "
         f"The English refusal is: {MONEY_REFUSAL_EN}"
     )
@@ -547,8 +547,8 @@ def _challenges() -> str:
         "each spoken sentence. The route length and the simulation sum are easy "
         "to mix, so tool speech says which number is which. The system prompt "
         "tells the model to refuse money. That sentence is not the gate. The gate "
-        "runs first. A keypad digit is logged and discarded. Sibling sites that "
-        "are submitted beside this repository stay off the call path."
+        "runs first. A keypad digit never reaches the model or a payment service. "
+        "Sibling sites that are submitted beside this repository stay off the call path."
     )
 
 

@@ -1,6 +1,6 @@
 # Deployment runbook
 
-This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It names what week 6 (SMS and crew handoff) and week 7 (freeze) need. Crew handoff is an in-memory callback ticket by default; with `CREW_DIAL_NUMBER` set, phone callers are transferred live to that number. SMS is the code and the blueprint in [SMS](#sms).
+This is the VA-14 deploy contract for Clément. It covers the Render blueprint, the Twilio Conversation Relay console, rollback, and the zero-money check. It names what week 6 (SMS and crew handoff) and week 7 (freeze) need. With `CREW_DIAL_NUMBER` set, phone callers are transferred live to the crew. With the [callback note](#callback-notes) settings, the Captain can email the crew a caller's number after a clear yes. With neither, he says he cannot take a note. SMS is the code and the blueprint in [SMS](#sms).
 
 No credential belongs in git. `.env.example` and `render.yaml` hold placeholders. Fill live values only in the Render dashboard or a local untracked `.env`.
 
@@ -28,13 +28,13 @@ Routes that do exist today:
 
 - `POST /twiml` checks `X-Twilio-Signature` with `TWILIO_AUTH_TOKEN` and returns Conversation Relay TwiML for admitted calls. A missing or bad signature is `403`. When calls are blocked, it returns a bilingual message and hangs up without issuing a token.
 - `/twiml` also accepts signed `GET` requests. Configure the TwiML App to use `POST`.
-- `POST /twiml/crew-transfer` checks the same Twilio signature before returning transfer TwiML. `POST /twiml/crew-transfer/result` handles signed dial outcomes and opens the callback note when the crew cannot be reached. Pending transfers use the same single-instance deployment as relay tokens.
+- `POST /twiml/crew-transfer` checks the same Twilio signature before returning transfer TwiML. `POST /twiml/crew-transfer/result` handles signed dial outcomes. When the crew cannot be reached, the caller is asked to call again later and no note is made. Pending transfers use the same single-instance deployment as relay tokens.
 - `/ws` accepts only a socket with a valid, unused token issued by that process in the last 120 seconds, and checks the call block again before accepting. The token store is in memory, so the web service must stay at one instance.
 - `POST /twilio/usage-trigger` accepts signed Twilio price callbacks and latches the cost guard when reported usage reaches the configured cap. `GET /health/cost-guard` reports the latch state. With the guard disabled, health and signed usage requests return `503`.
 - `GET /demo` exists only when `VOICE_AI_ENABLE_DEMO_UI` is `1`, `true`, or `yes`. It is a separate judge page. It does not replace the Captain behind `/twiml` and `/ws`. Leave the variable unset in production.
 - `GET /call` and `GET /webrtc/token` exist only when `WEBRTC_ENABLED` is `1`, `true`, or `yes`. Browser calls use the same Captain, TwiML App, and Conversation Relay as phone calls.
 
-`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings, `PUBLIC_BASE_URL` and `PSTN_WELCOME_MENU_NUMBER` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. Phone handoff opens a callback ticket by default.
+`TTS_PROVIDER` and `STT_PROVIDER` are documented for the dashboard. This revision hardcodes ElevenLabs and Deepgram in TwiML and does not read those variables. `POST /twiml` builds the ElevenLabs v4 bilingual voice from `ELEVENLABS_VOICE_ID_EN` and `ELEVENLABS_VOICE_ID_FR` (`{voice id}-v4-0.50_0.75` on `<ConversationRelay>` and on each `<Language>`), sets Deepgram `speechModel="nova-3-general"`, and sends the maritime STT `hints`. When `ELEVENLABS_VOICE_ID_EN` is unset, English falls back to `ELEVENLABS_VOICE_ID`. When `ELEVENLABS_VOICE_ID_FR` is unset, French uses that English voice id. At startup the process checks the voice settings, `PUBLIC_BASE_URL` and `PSTN_WELCOME_MENU_NUMBER` once and logs one error that names every bad setting (never its value). If `/twiml` still cannot build the Conversation Relay document, it logs the error and answers `200` with the bilingual unavailable message and a hangup, the same TwiML the cost guard uses. Twilio never gets a `500` from `/twiml`. `VOICE_AI_CALLER_SALT` is read on every call. When it is set to at least 8 characters, caller memory is stored under a salted SHA-256 hash. When it is unset, memory stays inside the call and the process logs a warning that does not include the salt. `VOICE_AI_MEMORY_DIR` decides where that memory lives: `<dir>/callers.json`, with the folder created when missing. Unset, or not writable (one error is logged), memory goes to a temporary folder and every returning caller is forgotten on restart. `VOICE_AI_ENABLE_DEMO_UI` is also read. The default is off: unset, empty, or `false` does not mount `/demo`. `1`, `true`, and `yes` mount `GET /demo` on an isolated captain that uses the fake language model and a demo-only salt. `POST /twiml` and WebSocket `/ws` keep the configured Captain provider and `VOICE_AI_CALLER_SALT`. A phone caller who asks for the crew is offered a [callback note](#callback-notes) by default.
 
 ## 1. Merge first
 
@@ -79,7 +79,8 @@ Set these in the dashboard when Render prompts and add the optional call-limit s
 | `VOICE_AI_COST_CAP_USD` | Optional non-negative decimal USD threshold (for example, `10.00`). Set the Twilio price trigger to the same threshold. An unset or invalid cap disables the guard and logs a startup warning |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | Writable file on the web disk (blueprint: `/var/data/cost_guard_state.json`). An unusable path disables persistence and logs a startup warning |
 | `TWILIO_VALIDATE_SIGNATURES` | Blueprint default `true`. Fail closed on unsigned webhooks |
-| `CREW_DIAL_NUMBER` | Optional fixed crew destination in E.164. Leave blank or unset to keep callback notes. An invalid value also keeps callback notes and logs a warning naming the setting only |
+| `CREW_DIAL_NUMBER` | Optional fixed crew destination in E.164. Leave blank or unset for no live transfer; a crew request then leads to a [callback note](#callback-notes). An invalid value does the same and logs a warning naming the setting only |
+| `BREVO_API_KEY`, `CALLBACK_NOTE_TO` and `CALLBACK_NOTE_FROM` | Optional. All three are needed for [callback notes](#callback-notes). Add them on the web service by hand |
 | `PSTN_WELCOME_MENU_NUMBER` | The Twilio number, in E.164, whose callers hear the welcome menu: 1 to chat, 2 for the story. Leave blank or unset for no menu, so every call starts directly. An invalid value also means no menu, and the startup error names the setting only |
 | `TWILIO_SMS_DAILY_CAP` | Daily cap for `TwilioSmsSender` only. The blueprint sets `50`. See [SMS](#sms) |
 | `BOAT_LATITUDE` and `BOAT_LONGITUDE` | Decimal degrees for the snapshot loop |
@@ -96,9 +97,21 @@ Already set by the blueprint, not secrets:
 | `WEBRTC_ENABLED` | Defaults to `false`. Set `true` and redeploy to expose browser calling |
 | `SNAPSHOT_DIR` | `/var/data/snapshots` on the mounted web disk |
 | `VOICE_AI_COST_GUARD_STATE_PATH` | `/var/data/cost_guard_state.json` on the same disk |
-| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it |
+| `VOICE_AI_MEMORY_DIR` | `/var/data/memory` on the same disk. Caller memory is `callers.json` inside it. A thread writes it after each reply, and a normal stop waits up to 5 seconds for the last write |
 
 Before setting `CREW_DIAL_NUMBER` in the web service environment, enable France under **Voice → Settings → Geo Permissions** in the Twilio Console. The Captain uses the Twilio number called as the outbound caller ID and limits the transfer to the time remaining on that call. [Twilio Voice Geo Permissions](https://www.twilio.com/docs/voice/api/dialing-permissions-resources)
+
+### Callback notes
+
+The Captain asks "May I give the crew your phone number so they can call you back?" Only a clear yes sends an email, through Brevo (`https://api.brevo.com/v3/smtp/email`). It holds the caller's number, the language, the Paris time and a random reference, and nothing the caller said.
+
+- He confirms only when Brevo answers `201`. There is no automatic second try.
+- One note per call, one per number per day, 20 a day in total. A restart resets these counts, because they are in memory only.
+- No notes for hidden numbers, browser calls or payment requests.
+- The app cannot delete an email it has sent. After "forget me" the Captain says that the crew has the note, and that the caller can write to the association.
+- Clément reads the callback emails in `contact@berrymappemonde.org` and deletes each one after the call back, within 30 days at most, or sooner if the caller asks. Nothing in the app does this or checks it.
+
+`CALLBACK_NOTE_FROM` has to be a sender that Brevo has verified. If a setting is missing or malformed, notes are off and the log names the setting only.
 
 `ELEVENLABS_VOICE_ID_EN`, `ELEVENLABS_VOICE_ID_FR` and `PSTN_WELCOME_MENU_NUMBER` are new `sync: false` keys. A service that already exists does not get a prompt for them: add them on the service by hand, then deploy.
 
@@ -140,7 +153,7 @@ To find the value, open `/call` a few times after deploying and request a call. 
 
 Keep Uvicorn's `--no-proxy-headers` flag so the app receives the actual socket peer. Set the public HTTPS origin in `PUBLIC_BASE_URL` so `/ws` can validate Twilio's signature against the external `wss://` URL after TLS termination.
 
-Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page passes `lang`, `mode`, and, for story calls, `duration` through Twilio. The Captain starts with the selected language and either waits for a question or starts the chosen edition of the story. Each token has a fresh identity. Browser calls skip SMS, crew callback tickets, and persistent caller memory.
+Open `/call` over HTTPS, allow microphone access, and check Call, Mute, and Hang up. The page passes `lang`, `mode`, and, for story calls, `duration` through Twilio. The Captain starts with the selected language and either waits for a question or starts the chosen edition of the story. Each token has a fresh identity. Browser calls skip SMS, crew callback notes, and persistent caller memory.
 
 ### SMS
 

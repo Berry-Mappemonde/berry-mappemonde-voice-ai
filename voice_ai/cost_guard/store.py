@@ -14,10 +14,12 @@ import re
 import stat
 import threading
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from time import monotonic
 
 from voice_ai.app.signatures import install_secret_redaction
 from voice_ai.cost_guard.config import CAP_ENV, STATE_PATH_ENV
@@ -29,6 +31,11 @@ install_secret_redaction(logger)
 _CENTS = Decimal("0.01")
 _MAX_COUNT = 1_000_000_000
 _MAX_STATE_BYTES = 4096
+# A watched file is read this often. A slow answer from the disk is logged. After
+# too long without an answer, the record counts as unreadable and blocks calls.
+_WATCH_SECONDS = 0.25
+_SLOW_ANSWER_SECONDS = 1.0
+_MAX_SILENCE_SECONDS = 10.0
 _USD_RE = re.compile(r"^(?:0|[1-9]\d{0,11})(?:\.\d{1,18})?$")
 _STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _FIELDS = frozenset({"active", "cap_usd", "last_triggered_at", "trigger_count"})
@@ -93,6 +100,8 @@ class KillSwitchStore:
         self._clock = clock or _utc_now
         self._lock = threading.Lock()
         self._memory: KillSwitchState | None = self._fresh() if self._path is None else None
+        self._unwritten: list[str] = []  # times of the trips that the file does not have
+        self._watch: _Watch | None = None
 
     @classmethod
     def from_env(cls) -> KillSwitchStore:
@@ -105,13 +114,32 @@ class KillSwitchStore:
 
     def status(self) -> KillSwitchState:
         """Return the current record. A missing file is an idle switch."""
+        watch = self._watch
+        if watch is not None:
+            return watch.status()
         with self._lock:
-            return self._load()
+            return self._settle()
+
+    def start_watching(self) -> None:
+        """Read the file in a thread from now on, so ``status`` never waits for the disk.
+
+        All calls share one event loop, and each one asks for the status several times
+        a second. A disk pause inside ``status`` would hold every call.
+        """
+        if self._path is not None and self._watch is None:
+            self._watch = _Watch(self._settle, self._lock)
+
+    def stop_watching(self) -> None:
+        """End the thread. ``status`` then reads the file itself, as before."""
+        if self._watch is not None:
+            self._watch.stop()
+            self._watch = None
 
     def observe(self, current_value: str, *, triggered_at: str | None = None) -> KillSwitchState:
         """Trip when ``current_value`` is greater than or equal to the cap.
 
-        A later value under the cap leaves an active switch latched.
+        A later value under the cap leaves an active switch latched. A trip that the
+        disk refuses still applies: it stays in memory until the file can be written.
         """
         try:
             amount = parse_usd(current_value)
@@ -120,27 +148,24 @@ class KillSwitchStore:
         if triggered_at is not None and not _STAMP_RE.fullmatch(triggered_at):
             raise UsagePayloadError("triggered_at is not a UTC timestamp")
         with self._lock:
-            state = self._load()
             if amount < self._cap:
-                return state
-            count = state.trigger_count
-            if count < _MAX_COUNT:
-                count += 1
+                return self._settle()
             moment = triggered_at if triggered_at is not None else format_timestamp(self._clock())
-            tripped = KillSwitchState(
-                active=True,
-                cap_usd=self._cap,
-                last_triggered_at=moment,
-                trigger_count=count,
-            )
-            self._save(tripped)
+            self._unwritten.append(moment)
             logger.warning("cost guard kill switch tripped")
-            return tripped
+            state = self._settle()
+            if self._unwritten:
+                logger.error(
+                    "cost guard trip not written: it applies from memory, "
+                    "and a restart before it is written loses it"
+                )
+            self._publish(state)
+            return state
 
     def reset(self) -> KillSwitchState:
         """Clear the shut-off. The trip count and last time stay in the record."""
         with self._lock:
-            state = self._load()
+            state = self._with_unwritten(self._load())
             cleared = KillSwitchState(
                 active=False,
                 cap_usd=self._cap,
@@ -148,8 +173,44 @@ class KillSwitchStore:
                 trigger_count=state.trigger_count,
             )
             self._save(cleared)
+            self._unwritten.clear()
             logger.warning("cost guard kill switch reset")
+            self._publish(cleared)
             return cleared
+
+    def _settle(self) -> KillSwitchState:
+        """Return the record, after writing the trips that the file does not have.
+
+        A trip that the disk refuses, for example because it is full, stays in memory.
+        It counts in the result all the same, and the next read tries to write it again.
+        A file that cannot be read is never overwritten. The caller holds the lock.
+        """
+        try:
+            state = self._with_unwritten(self._load())
+        except CostGuardStateError:
+            if not self._unwritten:
+                raise
+            return self._with_unwritten(self._fresh())
+        if self._unwritten:
+            with suppress(CostGuardStateError):
+                self._save(state)
+                self._unwritten.clear()
+        return state
+
+    def _with_unwritten(self, state: KillSwitchState) -> KillSwitchState:
+        if not self._unwritten:
+            return state
+        return KillSwitchState(
+            active=True,
+            cap_usd=self._cap,
+            last_triggered_at=self._unwritten[-1],
+            trigger_count=min(state.trigger_count + len(self._unwritten), _MAX_COUNT),
+        )
+
+    def _publish(self, state: KillSwitchState) -> None:
+        watch = self._watch
+        if watch is not None:
+            watch.answered(state)
 
     def _fresh(self) -> KillSwitchState:
         return KillSwitchState(
@@ -213,8 +274,54 @@ class KillSwitchStore:
             temporary.write_text(payload, encoding="utf-8")
             os.replace(temporary, self._path)
         except OSError as exc:
-            temporary.unlink(missing_ok=True)
+            with suppress(OSError):  # a read-only disk refuses this too
+                temporary.unlink(missing_ok=True)
             raise CostGuardStateError("state file cannot be written") from exc
+
+
+class _Watch:
+    """The last answer of the disk, kept in memory and renewed by a thread.
+
+    ``lock`` belongs to the store and is held during disk access, so ``status`` must
+    never take it. It keeps the answers in order: a read that began before a trip was
+    written cannot hide that trip.
+    """
+
+    def __init__(self, load: Callable[[], KillSwitchState], lock: threading.Lock) -> None:
+        self._load = load
+        self._lock = lock
+        self._stopped = threading.Event()
+        self._refresh()
+        threading.Thread(target=self._run, name="cost-guard", daemon=True).start()
+
+    def status(self) -> KillSwitchState:
+        state, answered_at = self._answer
+        if state is None or monotonic() - answered_at > _MAX_SILENCE_SECONDS:
+            raise CostGuardStateError("state file cannot be read")
+        return state
+
+    def answered(self, state: KillSwitchState | None) -> None:
+        """Keep the state that applies from now on. ``None`` is an unreadable file."""
+        self._answer = (state, monotonic())
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def _run(self) -> None:
+        while not self._stopped.wait(_WATCH_SECONDS):
+            self._refresh()
+
+    def _refresh(self) -> None:
+        asked_at = monotonic()
+        with self._lock:
+            try:
+                state = self._load()
+            except CostGuardStateError:
+                state = None
+            self.answered(state)
+        seconds = monotonic() - asked_at
+        if seconds > _SLOW_ANSWER_SECONDS:
+            logger.warning("the disk took %.1f s to give the cost guard state", seconds)
 
 
 def _state_path(path: str | Path | None) -> Path | None:

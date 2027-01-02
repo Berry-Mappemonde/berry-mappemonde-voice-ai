@@ -149,12 +149,16 @@ class HumanHandoffManager(Protocol):
     ) -> HandoffTicket:
         """Build a ticket for Clément and the crew."""
 
+    def forget(self, *, call_id: str, callback_number: str | None) -> None:
+        """Delete the tickets of this call, and those that would call this number."""
+
 
 class MockHandoffManager:
     """In-memory ``HumanHandoffManager``. Tickets stay on this instance."""
 
     def __init__(self) -> None:
         self.tickets: list[HandoffTicket] = []
+        self._opened = 0
 
     def open_ticket(
         self,
@@ -174,8 +178,9 @@ class MockHandoffManager:
             raise TypeError("summary must be a string")
         callback = _require_callback(callback_number)
         note = _summary_for(lang, reason, summary)
+        self._opened += 1
         ticket = HandoffTicket(
-            ticket_id=f"wh-{checked_call}-{len(self.tickets) + 1}",
+            ticket_id=f"wh-{checked_call}-{self._opened}",
             call_id=checked_call,
             language=lang,
             reason=reason,
@@ -185,12 +190,20 @@ class MockHandoffManager:
         self.tickets.append(ticket)
         logger.info(
             "handoff_ticket_opened ticket_id=%s call_id=%s language=%s reason=%s "
-            "callback_present=%s summary=%s",
+            "callback_present=%s",
             ticket.ticket_id,
             ticket.call_id,
             ticket.language,
             ticket.reason,
             ticket.callback_requested,
-            ticket.summary,
         )
         return ticket
+
+    def forget(self, *, call_id: str, callback_number: str | None) -> None:
+        """Delete the tickets of this call, and those that would call this number."""
+        self.tickets[:] = [
+            ticket
+            for ticket in self.tickets
+            if ticket.call_id != call_id
+            and (callback_number is None or ticket.callback_number != callback_number)
+        ]

@@ -7,6 +7,7 @@ Neither route places a call or opens a socket.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import NoReturn
@@ -51,7 +52,8 @@ def build_router(store: KillSwitchStore | None) -> APIRouter:
         if store is None:
             raise HTTPException(status_code=503, detail="Unavailable")
         try:
-            state = apply_usage_trigger(store, params)
+            # In a thread: the record goes to disk, and calls share this event loop.
+            state = await asyncio.to_thread(apply_usage_trigger, store, params)
         except UsagePayloadError:
             logger.warning("rejected usage trigger payload")
             raise HTTPException(status_code=400, detail="Bad Request") from None

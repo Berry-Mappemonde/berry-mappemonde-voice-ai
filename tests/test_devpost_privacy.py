@@ -7,10 +7,13 @@ import json
 import logging
 import re
 from pathlib import Path
+from time import monotonic
 
+import httpx
 import pytest
 from uvicorn.config import LOGGING_CONFIG
 
+from voice_ai.actions.callback_notes import CallbackNotes
 from voice_ai.app.llm import FakeLLMProvider
 from voice_ai.app.twiml import build_captain_twiml, build_crew_dial_twiml
 from voice_ai.demo_ui.app import packaged_snapshot_dir
@@ -166,29 +169,70 @@ def test_no_salt_means_no_record(tmp_path, monkeypatch, model) -> None:
     assert "Without the salt setting, no record is saved" in _section()
 
 
-def test_a_crew_ticket_and_the_test_sender_keep_the_number_in_memory(captain, caplog) -> None:
+def test_the_test_sender_keeps_the_number_in_memory(captain, caplog) -> None:
     caplog.set_level(_deployed_log_level())
     call = captain.fork_call()
-    _say(call, "I want to speak to a human in the crew, my name is Marie.")
-    _say(call, "Can you text me the link to the website?")
-    (ticket,) = captain.handoff.tickets
-    assert ticket.callback_number == NUMBER
-    assert "Marie" in ticket.summary
+    _say(call, "My name is Marie. Can you text me the link to the website?")
     assert [delivery.to for delivery in captain.sms.sent] == [NUMBER]
     assert "612345678" not in _disk(captain)
     assert "Marie" not in caplog.text
     assert "612345678" not in caplog.text
     (bucket,) = captain.anti_fraud._buckets
     assert re.fullmatch(r"[0-9a-f]{64}", bucket)
-    assert "callback ticket keeps the number" in _section()
+    assert "a test sender keeps the numbers in memory" in _section()
 
 
-def test_a_callback_request_opens_a_ticket_even_with_a_crew_line(captain) -> None:
-    _say(captain.fork_call(), "I want to speak to the crew.", crew_line=True)
+@pytest.mark.parametrize("crew_line", [False, True])
+def test_the_crew_gets_the_number_by_email_only_after_a_yes(captain, crew_line) -> None:
+    sent: list[dict] = []
+
+    def brevo(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(201)
+
+    captain.notes = CallbackNotes(
+        api_key="test", to="crew@example.org", sender="captain@example.org",
+        transport=httpx.MockTransport(brevo),
+    )
+    call = captain.fork_call()
+    call.identify(NUMBER)
+    _say(call, "My name is Marie, ask the crew to call me back.", crew_line=crew_line)
+    assert sent == []
+    now = monotonic()
+    asyncio.run(
+        call.handle_utterance(
+            "Yes", caller_id=NUMBER, call_id="CA1", sms_to=NUMBER,
+            answer_window=(now - 1, now + 30),
+        )
+    )
+    (note,) = sent
+    assert NUMBER in note["textContent"]
+    assert "Marie" not in json.dumps(note)
     assert captain.handoff.tickets == []
-    _say(captain.fork_call(), "Please ask the crew to call me back.", crew_line=True)
-    assert [ticket.callback_number for ticket in captain.handoff.tickets] == [NUMBER]
-    assert "If the call is transferred to a crew phone line instead" in _section()
+    assert NUMBER not in repr(vars(captain.notes))
+    assert "only after a clear yes" in _section()
+    assert "Nobody receives the ticket" not in _section()
+
+
+def test_the_caller_can_have_it_deleted(captain) -> None:
+    call = captain.fork_call()
+    call.identify(NUMBER)
+    _say(call, INTRODUCTION)
+    _say(call, "Can you text me the link to the website?")
+    call.checkpoint("CA1")
+    assert _disk(captain) and captain.sms.sent
+    assert asyncio.run(call.forget_caller(caller_id=NUMBER, call_id="CA1")) is True
+    assert json.loads(_disk(captain))["records"] == {}
+    assert captain.sms.sent == call.history == []
+    assert captain.sessions.active_sessions() == ()
+    assert "no way yet for a caller to delete" not in _section()
+    assert "or press 9 on a phone" in _section()
+
+
+def test_a_hidden_number_gets_no_record(captain) -> None:
+    _say(captain.fork_call(), INTRODUCTION, caller="anonymous")
+    assert _disk(captain) == ""
+    assert "None is saved either when the caller hides their number" in _section()
 
 
 def test_a_browser_call_leaves_no_record_and_no_ticket(captain) -> None:
@@ -207,8 +251,6 @@ def test_a_crew_transfer_holds_the_number_for_one_more_minute() -> None:
         caller=NUMBER,
         called_number="+33100000000",
         language="en-US",
-        summary="",
-        callback_number=NUMBER,
         call_usage=None,
     )
     assert transfer.expires_at == 160.0
@@ -255,3 +297,12 @@ def test_the_keypad_statements_allow_for_the_welcome_menu() -> None:
     assert "Keypad tones are discarded" not in draft
     assert "keypad tones never reach the model or a payment service" in draft
     assert "DTMF is logged and discarded" not in architecture
+
+
+def test_the_deletion_rule_for_callback_emails_names_clement() -> None:
+    for name in ("VA-27-COMPLIANCE-PRIVACY.md", "DEPLOYMENT.md"):
+        text = " ".join((ROOT / "docs" / name).read_text(encoding="utf-8").split())
+        assert "within 30 days at most" in text
+        assert "sooner if the caller asks" in text
+        assert "Clément reads the callback emails in `contact@berrymappemonde.org`" in text
+        assert "not been chosen" not in text

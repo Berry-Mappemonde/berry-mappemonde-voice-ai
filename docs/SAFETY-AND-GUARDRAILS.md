@@ -195,8 +195,13 @@ runs before free text is stored.
 **Record.** `MemoryRecord` holds the language preference, the film cursor
 `(chapter_id, sentence_index)`, and a short summary. `ConversationMemoryStore`
 is the protocol. `JsonMemoryStore` and `SqliteMemoryStore` implement
-`save`, `load`, and `forget`. Rows expire after a TTL. `forget(caller_hash)`
-deletes one caller and is idempotent. `voice_ai/resilience/normalize.py`
+`save`, `load`, and `forget`. The live Captain uses
+`BackgroundJsonMemoryStore`: the same JSON file, written by a thread, so a slow
+disk does not hold the calls. Rows expire after a TTL. `forget(caller_hash)`
+deletes one caller, a record still waiting to be written included, and a save
+that arrives while that delete is on disk, and is idempotent. A failed write
+is logged and not retried until the next save; if the call ends on that
+answer, the last record is lost. `voice_ai/resilience/normalize.py`
 clips the summary (280 characters), redacts phone numbers inside it, and
 rejects a chapter id or session id that is phone-shaped.
 
@@ -218,6 +223,8 @@ as a session id (`require_session_id`).
 | `tests/resilience/test_memory.py::test_raw_phone_number_never_appears_on_disk_or_in_logs` | Disk and logs |
 | `tests/resilience/test_memory.py::test_summary_is_clipped_to_a_short_line` | 280-character clip |
 | `tests/resilience/test_memory.py::test_invalid_film_and_language_are_rejected` | Cursor and language validators |
+| `tests/resilience/test_background_memory.py::test_a_forgotten_caller_does_not_come_back` | `forget` against a save that is waiting, being written, or arriving during the disk delete |
+| `tests/orchestrator/test_slow_memory_disk.py::test_a_stalled_disk_holds_neither_this_call_nor_another` | No call waits for the memory file |
 | `tests/resilience/test_reconnect.py::test_restore_returns_language_history_and_cursor` | In-window restore |
 | `tests/resilience/test_reconnect.py::test_tuple_cursor_and_exact_window_boundary` | Window edge |
 | `tests/resilience/test_reconnect.py::test_expire_drops_only_stale_sessions` | Expired sessions |
